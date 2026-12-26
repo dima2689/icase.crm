@@ -21,7 +21,7 @@ const DEFAULT_BROWSER_UA =
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RECENT_MESSAGES = 20;
-const REQUEST_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = Math.max(3_000, Number(process.env.PRICE_MONITOR_TELEGRAM_TIMEOUT_MS || process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 15_000));
 
 export function normalizeTelegramUsername(target: string): string {
   const trimmed = String(target ?? '').trim();

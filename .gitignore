@@ -7,8 +7,10 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+!.env.*.example
 ops/.env
 ops/*.env
 !ops/.env.example
+logs/
 test-results/
 playwright-report/

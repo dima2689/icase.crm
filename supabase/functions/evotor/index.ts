@@ -12,6 +12,7 @@ initBackendTracker();
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-cron-token" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+const ADMIN_ROLES = new Set(["owner", "admin", "superadmin", "manager"]);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -35,18 +36,25 @@ Deno.serve(async (req) => {
     }
     // --- кто вызывает ---
     const cron = req.headers.get("x-cron-token");
-    let allowed = cron ? await rpc("site_check_cron", { p_token: cron }) : false;
+    let allowed = cron ? Boolean(await rpc("site_check_cron", { p_token: cron })) : false;
+    let isAuthenticated = false;
     if (!allowed) {
       const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       if (jwt) {
         const { data } = await db.auth.getUser(jwt);
         if (data && data.user) {
+          isAuthenticated = true;
           const { data: st } = await db.from("staff").select("role,is_active").eq("id", data.user.id).maybeSingle();
-          allowed = !!st && st.is_active !== false && ["owner", "manager"].includes(st.role);
+          const normRole = String(st?.role || "").trim().toLowerCase();
+          allowed = !!st && st.is_active !== false && ADMIN_ROLES.has(normRole);
         }
       }
     }
-    if (!allowed) return json({ error: "Нет доступа" }, 401);
+    if (!allowed) {
+      return isAuthenticated
+        ? json({ error: "Нет доступа" }, 403)
+        : json({ error: "Нужно войти" }, 401);
+    }
     if (!cfg.token) return json({ error: "Токен Эвотора не задан: «Настройки → Эвотор»" }, 400);
     let body: any = {}; try { body = await req.json(); } catch { body = {}; }
     const action = body.action || "pull";

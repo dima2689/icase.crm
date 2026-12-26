@@ -8,7 +8,11 @@ import {
   type UnifiedStockPhotoEntry,
 } from '../stock/stockPhotoStorage';
 import {
+  EXT_WC_PROXY_BASE,
+  EXT_WP_MEDIA_PROXY_BASE,
   encodeBasicAuthHeader,
+  isExtProxyDefaultEnabled,
+  isExtProxyRouteUnavailable,
   loadWpMediaConfig,
   normalizeWpSiteUrl,
   translateWpRestError,
@@ -48,6 +52,7 @@ export interface UsedStockSyncTarget {
 export interface WpUploadedMediaResult {
   wpMediaId: number;
   url: string;
+  viaProxy?: boolean;
 }
 
 export interface SyncUsedItemPhotosResult {
@@ -140,7 +145,9 @@ async function ensureCompressedJpegFile(
 }
 
 /**
- * Загружает сжатый JPEG в Медиабиблиотеку WordPress (`POST {siteUrl}/wp-json/wp/v2/media`).
+ * Загружает сжатый JPEG в Медиабиблиотеку WordPress:
+ * - через серверный Zero-CORS прокси `POST /ext/wp-media/media` (ключи подставляет Nginx, в браузере секреты не нужны);
+ * - либо напрямую `POST {siteUrl}/wp-json/wp/v2/media` с плавным автоматическим fallback в обе стороны.
  */
 export async function uploadImageToWordPress(
   file: File,
@@ -158,39 +165,97 @@ export async function uploadImageToWordPress(
   const wpAppPassword = String(
     options?.configOverride?.wpAppPassword ?? savedCfg.wpAppPassword,
   ).trim();
-
-  if (!siteUrl) {
-    throw new Error('Не указан URL сайта WordPress в Настройках → WooCommerce / Сайт.');
-  }
-  if (!wpUsername || !wpAppPassword) {
-    throw new Error(
-      'Укажите логин и Пароль приложения WordPress в разделе Настройки → Сайт (WooCommerce).',
-    );
-  }
+  const preferProxy = Boolean(
+    options?.configOverride?.useServerProxy ??
+      savedCfg.useServerProxy ??
+      isExtProxyDefaultEnabled(),
+  );
+  const hasDirect = Boolean(siteUrl && wpUsername && wpAppPassword);
 
   const prepared = await ensureCompressedJpegFile(file, file.name);
   const safeImei = sanitizeAsciiSlug(meta.imei, 'item');
   const timestamp = Date.now();
   const attachmentFilename = `used-${safeImei}-${timestamp}.jpg`;
-  const authHeader = encodeBasicAuthHeader(wpUsername, wpAppPassword);
+  const directAuthHeader = hasDirect ? encodeBasicAuthHeader(wpUsername, wpAppPassword) : '';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WP_UPLOAD_TIMEOUT_MS);
 
-  try {
-    const uploadRes = await fetcher(`${siteUrl}/wp-json/wp/v2/media`, {
+  const postMedia = async (
+    baseUrl: string,
+    authHeader?: string,
+  ): Promise<{ res: Response; rawText: string }> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'image/jpeg',
+      'Content-Disposition': `attachment; filename="${attachmentFilename}"`,
+      Accept: 'application/json',
+    };
+    if (authHeader) {
+      headers.Authorization = authHeader;
+    }
+    const res = await fetcher(`${baseUrl}/media`, {
       method: 'POST',
-      headers: {
-        Authorization: authHeader,
-        'Content-Type': 'image/jpeg',
-        'Content-Disposition': `attachment; filename="${attachmentFilename}"`,
-        Accept: 'application/json',
-      },
+      headers,
       body: prepared.file,
       signal: controller.signal,
     });
+    const rawText = await res.text();
+    return { res, rawText };
+  };
 
-    const rawText = await uploadRes.text();
+  try {
+    let usedProxy = false;
+    let outcome: { res: Response; rawText: string } | null = null;
+
+    if (preferProxy || !hasDirect) {
+      try {
+        const proxyTry = await postMedia(EXT_WP_MEDIA_PROXY_BASE);
+        if (!isExtProxyRouteUnavailable(proxyTry.res, proxyTry.rawText)) {
+          outcome = proxyTry;
+          usedProxy = true;
+        }
+      } catch {
+        // Если локальный прокси ещё не поднят и есть прямые ключи — ниже выполним fallback
+      }
+
+      if (!outcome && !hasDirect) {
+        if (!siteUrl) {
+          throw new Error(
+            'Не указан URL сайта WordPress в Настройках → WooCommerce / Сайт (и серверный прокси /ext/wp-media ещё не активирован).',
+          );
+        }
+        throw new Error(
+          'Укажите логин и Пароль приложения WordPress в разделе Настройки → Сайт (либо активируйте серверный прокси /ext/wp-media в Nginx).',
+        );
+      }
+    }
+
+    if (!outcome && hasDirect) {
+      try {
+        outcome = await postMedia(`${siteUrl}/wp-json/wp/v2`, directAuthHeader);
+        usedProxy = false;
+      } catch (directErr) {
+        // Если браузер заблокировал прямой запрос из-за CORS — прозрачно повторяем через /ext/wp-media
+        try {
+          const proxyFallback = await postMedia(EXT_WP_MEDIA_PROXY_BASE);
+          if (!isExtProxyRouteUnavailable(proxyFallback.res, proxyFallback.rawText)) {
+            outcome = proxyFallback;
+            usedProxy = true;
+          }
+        } catch {
+          // ignore fallback error, rethrow original
+        }
+        if (!outcome) {
+          throw directErr;
+        }
+      }
+    }
+
+    if (!outcome) {
+      throw new Error('Не удалось загрузить фото в WordPress REST API.');
+    }
+
+    const { res: uploadRes, rawText } = outcome;
     let parsed: Record<string, unknown> = {};
     try {
       parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
@@ -216,13 +281,17 @@ export async function uploadImageToWordPress(
 
     // Дополняем SEO-заголовок и alt-текст медиафайла (не прерывая процесс, если эндпоинт метаданных ограничен)
     if (meta.title.trim() || meta.altText.trim()) {
-      void fetcher(`${siteUrl}/wp-json/wp/v2/media/${wpMediaId}`, {
+      const metaBaseUrl = usedProxy ? EXT_WP_MEDIA_PROXY_BASE : `${siteUrl}/wp-json/wp/v2`;
+      const metaHeaders: Record<string, string> = {
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      };
+      if (!usedProxy && directAuthHeader) {
+        metaHeaders.Authorization = directAuthHeader;
+      }
+      void fetcher(`${metaBaseUrl}/media/${wpMediaId}`, {
         method: 'POST',
-        headers: {
-          Authorization: authHeader,
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'application/json',
-        },
+        headers: metaHeaders,
         body: JSON.stringify({
           title: meta.title.trim(),
           alt_text: meta.altText.trim(),
@@ -230,9 +299,17 @@ export async function uploadImageToWordPress(
       }).catch(() => undefined);
     }
 
-    return { wpMediaId, url };
+    return { wpMediaId, url, viaProxy: usedProxy };
   } catch (err) {
-    if (err instanceof Error && (err.message.includes('WordPress') || err.message.includes('Доступ') || err.message.includes('Эндпоинт') || err.message.includes('Браузер'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('WordPress') ||
+        err.message.includes('Доступ') ||
+        err.message.includes('Эндпоинт') ||
+        err.message.includes('Браузер') ||
+        err.message.includes('Не указан URL') ||
+        err.message.includes('Укажите логин'))
+    ) {
       throw err;
     }
     throw new Error(translateWpRestError(err));
@@ -252,18 +329,87 @@ function buildWooAuthCandidates(cfg: WpMediaClientConfig): string[] {
   return Array.from(new Set(candidates));
 }
 
+function toExtWcRelativePath(wpJsonPath: string): string {
+  const stripped = wpJsonPath.replace(/^\/wp-json\/wc\/v3\b/i, '');
+  return `${EXT_WC_PROXY_BASE}${stripped.startsWith('/') ? stripped : `/${stripped}`}`;
+}
+
 async function wooRestRequest<T>(params: {
   siteUrl: string;
   authHeaders: string[];
+  preferProxy: boolean;
   method: 'GET' | 'PUT';
   path: string;
   body?: unknown;
   fetcher: typeof fetch;
 }): Promise<T> {
-  if (params.authHeaders.length === 0) {
-    throw new Error(
-      'Не настроены ключи авторизации WordPress / WooCommerce. Заполните Пароль приложения WordPress в Настройках.',
-    );
+  const invokeFetch = params.fetcher;
+  const hasDirect = Boolean(params.siteUrl && params.authHeaders.length > 0);
+
+  const tryProxyOnce = async (): Promise<{ matched: boolean; data?: T }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WC_API_TIMEOUT_MS);
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+      };
+      let payloadBody: string | undefined;
+      if (params.body !== undefined && params.method !== 'GET') {
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+        payloadBody = JSON.stringify(params.body);
+      }
+
+      const res = await invokeFetch(toExtWcRelativePath(params.path), {
+        method: params.method,
+        headers,
+        body: payloadBody,
+        signal: controller.signal,
+      });
+      const rawText = await res.text();
+      if (isExtProxyRouteUnavailable(res, rawText)) {
+        return { matched: false };
+      }
+
+      let parsed: unknown = null;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!res.ok) {
+        const apiMsg =
+          parsed && typeof parsed === 'object' && 'message' in parsed
+            ? String((parsed as { message?: unknown }).message)
+            : '';
+        throw new Error(translateWpRestError(null, res.status, apiMsg));
+      }
+
+      return { matched: true, data: parsed as T };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (params.preferProxy || !hasDirect) {
+    let proxyErr: Error | null = null;
+    try {
+      const proxyRes = await tryProxyOnce();
+      if (proxyRes.matched) {
+        return proxyRes.data as T;
+      }
+    } catch (err) {
+      proxyErr = err instanceof Error ? err : new Error(translateWpRestError(err));
+      if (!hasDirect) {
+        throw proxyErr;
+      }
+    }
+
+    if (!hasDirect) {
+      throw new Error(
+        'Не настроены ключи авторизации WordPress / WooCommerce (активируйте серверный прокси /ext/wc в Nginx или заполните Пароль приложения WordPress в Настройках).',
+      );
+    }
   }
 
   let lastError: Error | null = null;
@@ -284,7 +430,6 @@ async function wooRestRequest<T>(params: {
         payloadBody = JSON.stringify(params.body);
       }
 
-      const invokeFetch = params.fetcher;
       const res = await invokeFetch(`${params.siteUrl}${params.path}`, {
         method: params.method,
         headers,
@@ -317,6 +462,17 @@ async function wooRestRequest<T>(params: {
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(translateWpRestError(err));
       if (idx + 1 >= params.authHeaders.length) {
+        // Автоматический fallback на серверный прокси /ext/wc при блокировке прямого запроса CORS
+        if (!params.preferProxy) {
+          try {
+            const proxyFallback = await tryProxyOnce();
+            if (proxyFallback.matched) {
+              return proxyFallback.data as T;
+            }
+          } catch {
+            // ignore fallback failure, throw original error
+          }
+        }
         throw lastError;
       }
     } finally {
@@ -332,9 +488,10 @@ async function resolveWooProductIdForUsedItem(params: {
   itemId: string;
   siteUrl: string;
   authHeaders: string[];
+  preferProxy: boolean;
   fetcher: typeof fetch;
 }): Promise<number> {
-  const { item, itemId, siteUrl, authHeaders, fetcher } = params;
+  const { item, itemId, siteUrl, authHeaders, preferProxy, fetcher } = params;
 
   // 1. Явно переданный или ранее сохранённый wcProductId данного Б/У экземпляра
   const cachedMeta = getUsedItemMetaRecord(itemId, item.imei);
@@ -376,6 +533,7 @@ async function resolveWooProductIdForUsedItem(params: {
     const found = await wooRestRequest<Array<{ id?: number; sku?: string }>>({
       siteUrl,
       authHeaders,
+      preferProxy,
       method: 'GET',
       path: `/wp-json/wc/v3/products?sku=${encodeURIComponent(candidate)}&per_page=5`,
       fetcher,
@@ -403,7 +561,8 @@ async function resolveWooProductIdForUsedItem(params: {
 }
 
 /**
- * Загружает новые сжатые фото Б/У товара в WordPress Media и обновляет обложку + галерею карточки в WooCommerce (`PUT /wp-json/wc/v3/products/{id}`).
+ * Загружает новые сжатые фото Б/У товара в WordPress Media и обновляет обложку + галерею карточки в WooCommerce (`PUT /products/{id}`).
+ * Поддерживает как серверный Zero-CORS прокси Nginx (`/ext/wp-media` + `/ext/wc`), так и прямые ключи с fallback.
  * ЖЁСТКОЕ ПРАВИЛО: если товар НЕ является Б/У (`condition !== 'used'`) — немедленно прерывает выполнение без единого запроса к сайту.
  */
 export async function syncUsedItemPhotosToWooCommerce(
@@ -434,22 +593,17 @@ export async function syncUsedItemPhotosToWooCommerce(
     ...(options?.configOverride ?? {}),
     siteUrl: normalizeWpSiteUrl(options?.configOverride?.siteUrl ?? savedCfg.siteUrl),
   };
-
-  if (!mergedCfg.siteUrl || !mergedCfg.wpUsername.trim() || !mergedCfg.wpAppPassword.trim()) {
-    throw new Error(
-      'Настройте логин и пароль приложения WordPress в Настройках → WooCommerce / Сайт для выгрузки фото на сайт.',
-    );
-  }
-
+  const preferProxy = Boolean(mergedCfg.useServerProxy ?? isExtProxyDefaultEnabled());
   const itemId = resolveSyncTargetItemId(item);
   const authHeaders = buildWooAuthCandidates(mergedCfg);
 
-  // 1. Находим карточку Б/У товара в WooCommerce
+  // 1. Находим карточку Б/У товара в WooCommerce (через /ext/wc или прямой REST API с fallback)
   const wcProductId = await resolveWooProductIdForUsedItem({
     item,
     itemId,
     siteUrl: mergedCfg.siteUrl,
     authHeaders,
+    preferProxy,
     fetcher,
   });
 
@@ -564,6 +718,7 @@ export async function syncUsedItemPhotosToWooCommerce(
   }>({
     siteUrl: mergedCfg.siteUrl,
     authHeaders,
+    preferProxy,
     method: 'PUT',
     path: `/wp-json/wc/v3/products/${wcProductId}`,
     body: {

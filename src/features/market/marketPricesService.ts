@@ -176,8 +176,12 @@ function getCandidateWorkerEndpoints(pathSuffix: string): string[] {
   if (envBase) {
     endpoints.push(`${envBase}${pathSuffix}`);
   }
-  // 1. Обратный прокси на том же домене (например, Caddy handle /api/market-prices* -> 127.0.0.1:4090)
+  // 1. Обратный прокси на том же домене: Nginx /price-monitor/* и /api/market-prices* (-> 127.0.0.1:4090)
   endpoints.push(pathSuffix);
+  if (pathSuffix.startsWith('/api/market-prices')) {
+    const sub = pathSuffix.slice('/api/market-prices'.length);
+    endpoints.push(`/price-monitor${sub || '/prices'}`);
+  }
 
   // 2. Локальный воркер на порту 4090 (только если CRM не открыта по внешнему HTTPS или открыта на localhost)
   if (

@@ -2,6 +2,34 @@ import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export const TELEGRAM_ALERTS_STORAGE_KEY = 'crm_telegram_alerts_config';
+export const EXT_TELEGRAM_PROXY_BASE = '/ext/telegram';
+
+function isTelegramProxyDefaultEnabled(): boolean {
+  const raw = String(
+    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+function isTelegramProxyRouteMissing(res: Response, contentType: string, rawBody: string): boolean {
+  const ct = contentType.toLowerCase();
+  const trimmed = rawBody.trim();
+  if (ct.includes('text/html') || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
+    return true;
+  }
+  if (res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504) {
+    return true;
+  }
+  if (res.status === 404) {
+    if (trimmed.startsWith('{') && trimmed.includes('"error_code"')) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 export interface TelegramAlertsEventsConfig {
   onShiftOpen: boolean;
@@ -182,9 +210,15 @@ function humanizeTelegramApiError(
  */
 export async function sendTelegramAlert(
   messageHtml: string,
-  overrideConfig?: Partial<TelegramAlertsConfig> & { ignoreEnabledFlag?: boolean },
+  overrideConfig?: Partial<TelegramAlertsConfig> & {
+    ignoreEnabledFlag?: boolean;
+    useServerProxy?: boolean;
+    fetcher?: typeof fetch;
+  },
 ): Promise<SendTelegramAlertResult> {
   try {
+    const fetcher: typeof fetch =
+      overrideConfig?.fetcher ?? ((input, init) => globalThis.fetch(input, init));
     const stored = loadTelegramAlertsConfig();
     const effective: TelegramAlertsConfig = {
       ...stored,
@@ -200,63 +234,102 @@ export async function sendTelegramAlert(
     }
 
     const token = normalizeBotToken(effective.botToken);
-    if (!token) {
-      return { ok: false, error: 'Не указан Bot Token (получите токен у @BotFather)' };
-    }
+    const preferProxy = Boolean(
+      overrideConfig?.useServerProxy ?? isTelegramProxyDefaultEnabled(),
+    );
 
     const chatIds = parseTelegramChatIds(effective.chatId);
     if (chatIds.length === 0) {
       return { ok: false, error: 'Не указан Chat ID получателя (узнайте свой ID через @userinfobot)' };
     }
 
-    const endpoint = `https://api.telegram.org/bot${token}/sendMessage`;
+    const proxyEndpoint = `${EXT_TELEGRAM_PROXY_BASE}/sendMessage`;
+    const directEndpoint = token ? `https://api.telegram.org/bot${token}/sendMessage` : '';
+    const candidateEndpoints =
+      preferProxy || !directEndpoint
+        ? [proxyEndpoint, ...(directEndpoint ? [directEndpoint] : [])]
+        : [directEndpoint, proxyEndpoint];
 
     const settled = await Promise.allSettled(
       chatIds.map(async (targetChatId) => {
         const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+        const timeoutId = globalThis.setTimeout(() => controller.abort(), 8000);
+        const bodyJson = JSON.stringify({
+          chat_id: targetChatId,
+          text: messageHtml,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        });
+
         try {
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              chat_id: targetChatId,
-              text: messageHtml,
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-            }),
-            signal: controller.signal,
-          });
+          let lastAttemptErr: Error | null = null;
 
-          let payload: { ok?: boolean; description?: string } | null = null;
-          try {
-            payload = (await res.json()) as { ok?: boolean; description?: string };
-          } catch {
-            payload = null;
+          for (let idx = 0; idx < candidateEndpoints.length; idx += 1) {
+            const endpoint = candidateEndpoints[idx];
+            const isProxyUrl = endpoint.startsWith('/');
+            try {
+              const res = await fetcher(endpoint, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                },
+                body: bodyJson,
+                signal: controller.signal,
+              });
+
+              const rawBody = await res.text();
+              if (isProxyUrl && isTelegramProxyRouteMissing(res, res.headers.get('content-type') || '', rawBody)) {
+                if (idx + 1 < candidateEndpoints.length) {
+                  continue;
+                }
+                if (!token) {
+                  throw new Error(
+                    'Не указан Bot Token (получите токен у @BotFather или активируйте серверный прокси /ext/telegram в Nginx)',
+                  );
+                }
+              }
+
+              let payload: { ok?: boolean; description?: string } | null = null;
+              try {
+                payload = rawBody ? (JSON.parse(rawBody) as { ok?: boolean; description?: string }) : null;
+              } catch {
+                payload = null;
+              }
+
+              if (!res.ok || !payload?.ok) {
+                throw new Error(
+                  humanizeTelegramApiError(targetChatId, res.status, payload?.description),
+                );
+              }
+              return targetChatId;
+            } catch (err) {
+              if (err instanceof DOMException && err.name === 'AbortError') {
+                throw new Error(
+                  `Превышено время ожидания ответа от Telegram API для Chat ID ${targetChatId}`,
+                );
+              }
+              if (err instanceof TypeError && idx + 1 < candidateEndpoints.length) {
+                lastAttemptErr = new Error(
+                  'Не удалось подключиться к api.telegram.org (проверьте интернет-соединение или серверный прокси /ext/telegram)',
+                );
+                continue;
+              }
+              if (err instanceof TypeError) {
+                throw new Error(
+                  'Не удалось подключиться к api.telegram.org (проверьте интернет-соединение или блокировку сети)',
+                );
+              }
+              lastAttemptErr = err instanceof Error ? err : new Error(String(err));
+              throw lastAttemptErr;
+            }
           }
 
-          if (!res.ok || !payload?.ok) {
-            throw new Error(
-              humanizeTelegramApiError(targetChatId, res.status, payload?.description),
-            );
-          }
-          return targetChatId;
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') {
-            throw new Error(
-              `Превышено время ожидания ответа от api.telegram.org для Chat ID ${targetChatId}`,
-            );
-          }
-          if (err instanceof TypeError) {
-            throw new Error(
-              'Не удалось подключиться к api.telegram.org (проверьте интернет-соединение или блокировку сети)',
-            );
-          }
-          throw err;
+          throw (
+            lastAttemptErr ??
+            new Error('Не указан Bot Token (получите токен у @BotFather)')
+          );
         } finally {
-          window.clearTimeout(timeoutId);
+          globalThis.clearTimeout(timeoutId);
         }
       }),
     );

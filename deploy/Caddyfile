@@ -32,6 +32,9 @@
 		gzip 6
 	}
 	root * /srv/icase/crm
+	request_body {
+		max_size 25MB
+	}
 	header {
 		X-Frame-Options "DENY"
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' data: blob: https://{$API_DOMAIN} wss://{$API_DOMAIN} https://api.telegram.org https://cms.icase52.ru https://icase52.ru https://*.icase52.ru wss://localhost:* ws://localhost:* wss://127.0.0.1:* ws://127.0.0.1:* wss://localhost.qz.io:* ws://localhost.qz.io:*; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
@@ -43,7 +46,7 @@
 
 	# Удалённые после деплоя старые чанки отдают чистый 404 (не подменяясь на index.html и не кэшируясь)
 	@missing_static {
-		path /js/* /fonts/* /icons/*
+		path /assets/* /js/* /fonts/* /icons/*
 		not file
 	}
 	respond @missing_static 404
@@ -54,8 +57,14 @@
 			header_up X-Forwarded-Proto https
 		}
 	}
-	handle /api/market-prices* {
-		reverse_proxy icase-price-monitor:4090
+	@price_monitor path /api/market-prices* /price-monitor /price-monitor/*
+	handle @price_monitor {
+		reverse_proxy icase-price-monitor:4090 {
+			transport http {
+				read_timeout 90s
+				write_timeout 90s
+			}
+		}
 	}
 
 	# index.html, Service Worker, runtime config.js, манифесты и снимок цен никогда не кэшируем
@@ -67,7 +76,7 @@
 
 	# Хэшированные ассеты Vite из /js/* (кроме /js/config.js) и шрифты /fonts/* кэшируем на 30 дней (immutable)
 	@immutable_assets {
-		path /js/* /fonts/*
+		path /assets/* /js/* /fonts/*
 		not path /js/config.js
 	}
 	handle @immutable_assets {

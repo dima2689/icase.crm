@@ -18,7 +18,7 @@ const DEFAULT_BROWSER_UA =
   process.env.PRICE_MONITOR_USER_AGENT ||
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = Math.max(3_000, Number(process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 12_000));
 
 const IPHORIYA_PATHS: readonly string[] = [
   '/sale/',

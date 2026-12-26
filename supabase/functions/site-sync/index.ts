@@ -72,30 +72,36 @@ Deno.serve(async (req) => {
   const isCronAllowed = cronToken ? Boolean(await rpc("site_check_cron", { p_token: cronToken })) : false;
 
   let staffRole: string | null = null;
+  let isAuthenticated = false;
   if (!isCronAllowed) {
     const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     if (jwt) {
       const { data: userRes } = await db.auth.getUser(jwt);
       if (userRes?.user) {
+        isAuthenticated = true;
         const { data: st } = await db
           .from("staff")
           .select("role,is_active")
           .eq("id", userRes.user.id)
           .maybeSingle();
         if (st && st.is_active !== false) {
-          staffRole = String(st.role || "");
+          staffRole = String(st.role || "").trim().toLowerCase();
         }
       }
     }
   }
 
-  const isAdminAllowed = isCronAllowed || (staffRole !== null && ["owner", "manager"].includes(staffRole));
+  const isAdminAllowed =
+    isCronAllowed ||
+    (staffRole !== null && ["owner", "admin", "superadmin", "manager"].includes(staffRole));
   const isBackgroundStaffAllowed =
     isAdminAllowed ||
     (staffRole !== null && ["storekeeper", "seller"].includes(staffRole) && action === "woo_background_trigger");
 
   if (!isBackgroundStaffAllowed) {
-    return json({ error: "Нет доступа" }, 401);
+    return isAuthenticated
+      ? json({ error: "Нет доступа" }, 403)
+      : json({ error: "Нужно войти" }, 401);
   }
 
   const appendLog = async (entry: Omit<WooSyncLogEntry, "id" | "at">): Promise<WooSyncLogEntry[]> => {

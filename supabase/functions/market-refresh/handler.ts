@@ -2,7 +2,7 @@ import { collectSource, makeRead, poolMap, SOURCES, SOURCE_BUDGET_MS, type Read,
 import { combine, type SourceState } from "./model.ts";
 
 type Rpc=(name:string,args?:Record<string,unknown>)=>Promise<unknown>;
-type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron">; reader?:(source:Source)=>Read;
+type Depends={rpc:Rpc; allowed:(req:Request)=>Promise<boolean|"cron"|"unauth">; reader?:(source:Source)=>Read;
   now?:()=>number; uuid?:()=>string; log?:(text:string)=>void; defer?:(task:Promise<unknown>)=>void; budgetMs?:number};
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"POST, OPTIONS",
   "Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-cron-token"};
@@ -12,6 +12,7 @@ export async function refresh(req:Request,d:Depends):Promise<Response>{
   if(req.method!=="POST")return json({error:"Только POST"},405);
   try{
     const caller=await d.allowed(req);
+    if(caller==="unauth")return json({error:"Нужно войти"},401);
     if(!caller)return json({error:"Нет доступа"},403);
     const now=d.now??Date.now;
     const run=(d.uuid??(()=>crypto.randomUUID()))();

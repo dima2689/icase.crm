@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 
 export const WP_MEDIA_CONFIG_STORAGE_KEY = 'crm_wp_media_config_v1';
 export const WP_MEDIA_CONFIG_UPDATED_EVENT = 'crm-wp-media-config-updated';
+export const EXT_WP_MEDIA_PROXY_BASE = '/ext/wp-media';
+export const EXT_WC_PROXY_BASE = '/ext/wc';
 
 export interface WpMediaClientConfig {
   /** Базовый адрес сайта WordPress / WooCommerce, например https://icase52.ru */
@@ -15,6 +17,8 @@ export interface WpMediaClientConfig {
   wcConsumerKey: string;
   /** Опционально сохранённый Consumer Secret WooCommerce для прямых запросов wc/v3 */
   wcConsumerSecret: string;
+  /** Использовать серверный Zero-CORS прокси Nginx (/ext/wp-media и /ext/wc) без передачи ключей из браузера */
+  useServerProxy?: boolean;
   /** Состояние чекбокса «Сразу обновить фото на сайте (icase52.ru)» по умолчанию */
   autoSyncUsedPhotos: boolean;
   updatedAt: string;
@@ -27,7 +31,44 @@ export interface WpMediaAccessCheckResult {
   userSlug?: string;
   roles?: string[];
   siteUrl?: string;
+  viaProxy?: boolean;
   error?: string;
+}
+
+export function isExtProxyDefaultEnabled(): boolean {
+  const raw = String(
+    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+/**
+ * Определяет, что ответ от относительного пути `/ext/*` означает отсутствие настроенного Nginx-прокси
+ * (например, SPA вернула `index.html`, либо dev-сервер / старый прокси ответил `404`/`405`/`502`),
+ * в отличие от настоящего JSON-ответа WordPress REST API (`{"code":"rest_..."}`).
+ */
+export function isExtProxyRouteUnavailable(res: Response, rawText: string): boolean {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const trimmed = rawText.trim();
+  if (ct.includes('text/html') || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
+    return true;
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504) {
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (typeof parsed.code === 'string' && parsed.code.startsWith('rest_')) {
+          return false;
+        }
+      } catch {
+        // not valid WP REST JSON
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 export function normalizeWpSiteUrl(rawUrl: string | null | undefined): string {
@@ -49,6 +90,7 @@ export function createDefaultWpMediaConfig(): WpMediaClientConfig {
     wpAppPassword: '',
     wcConsumerKey: '',
     wcConsumerSecret: '',
+    useServerProxy: isExtProxyDefaultEnabled(),
     autoSyncUsedPhotos: true,
     updatedAt: '',
   };
@@ -66,6 +108,8 @@ export function normalizeWpMediaConfig(raw: unknown): WpMediaClientConfig {
     wpAppPassword: typeof rec.wpAppPassword === 'string' ? rec.wpAppPassword.trim() : '',
     wcConsumerKey: typeof rec.wcConsumerKey === 'string' ? rec.wcConsumerKey.trim() : '',
     wcConsumerSecret: typeof rec.wcConsumerSecret === 'string' ? rec.wcConsumerSecret.trim() : '',
+    useServerProxy:
+      typeof rec.useServerProxy === 'boolean' ? rec.useServerProxy : defaults.useServerProxy,
     autoSyncUsedPhotos:
       typeof rec.autoSyncUsedPhotos === 'boolean' ? rec.autoSyncUsedPhotos : true,
     updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : '',
@@ -138,13 +182,21 @@ export function syncWpMediaSiteUrlIfEmpty(remoteSiteUrl: string | null | undefin
   }
 }
 
-export function isWpMediaConfigured(cfg?: Partial<WpMediaClientConfig> | null): boolean {
+export function hasDirectWpCredentials(cfg?: Partial<WpMediaClientConfig> | null): boolean {
   const effective = cfg ?? loadWpMediaConfig();
   return Boolean(
     normalizeWpSiteUrl(effective.siteUrl) &&
       String(effective.wpUsername ?? '').trim() &&
       String(effective.wpAppPassword ?? '').trim(),
   );
+}
+
+export function isWpMediaConfigured(cfg?: Partial<WpMediaClientConfig> | null): boolean {
+  const effective = cfg ?? loadWpMediaConfig();
+  if (effective.useServerProxy || isExtProxyDefaultEnabled()) {
+    return true;
+  }
+  return hasDirectWpCredentials(effective);
 }
 
 /**
@@ -191,14 +243,15 @@ export function translateWpRestError(err: unknown, status?: number, bodyMessage?
     lower.includes('load failed') ||
     lower.includes('cors')
   ) {
-    return 'Браузер не смог подключиться к WordPress REST API (CORS или недоступен URL сайта). Разрешите заголовки Authorization и Content-Disposition для домена CRM на сервере WordPress.';
+    return 'Браузер не смог подключиться к WordPress REST API (CORS или недоступен URL сайта). Включите серверный прокси Nginx (/ext/wp-media/) или разрешите заголовки Authorization и Content-Disposition.';
   }
 
   return msg || 'Не удалось выполнить запрос к WordPress REST API.';
 }
 
 /**
- * Тестовый запрос `GET {siteUrl}/wp-json/wp/v2/users/me` с Basic Auth для проверки Пароля приложения WordPress.
+ * Тестовый запрос `GET /users/me` через серверный Zero-CORS прокси `/ext/wp-media/users/me`
+ * либо напрямую `${siteUrl}/wp-json/wp/v2/users/me` с автоматическим fallback.
  */
 export async function testWordPressMediaAccess(
   override?: Partial<WpMediaClientConfig>,
@@ -210,21 +263,35 @@ export async function testWordPressMediaAccess(
   const siteUrl = normalizeWpSiteUrl(override?.siteUrl ?? saved.siteUrl);
   const wpUsername = String(override?.wpUsername ?? saved.wpUsername).trim();
   const wpAppPassword = String(override?.wpAppPassword ?? saved.wpAppPassword).trim();
+  const preferProxy = Boolean(
+    override?.useServerProxy ?? saved.useServerProxy ?? isExtProxyDefaultEnabled(),
+  );
+  const hasDirect = Boolean(siteUrl && wpUsername && wpAppPassword);
 
-  if (!siteUrl) {
-    return { ok: false, error: 'Укажите URL сайта WordPress (например, https://icase52.ru).' };
-  }
-  if (!wpUsername) {
-    return { ok: false, error: 'Укажите логин пользователя WordPress.' };
-  }
-  if (!wpAppPassword) {
-    return {
-      ok: false,
-      error: 'Укажите пароль приложения WordPress (Пользователи → Профиль → Пароли приложений).',
-    };
-  }
+  const probeEndpoint = async (
+    baseUrl: string,
+    authHeader?: string,
+  ): Promise<{ res: Response; rawText: string }> => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (authHeader) {
+      headers.Authorization = authHeader;
+    }
+    let res = await fetcher(`${baseUrl}/users/me?context=edit`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (res.status === 403) {
+      res = await fetcher(`${baseUrl}/users/me`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+    }
+    const rawText = await res.text();
+    return { res, rawText };
+  };
 
-  const authHeader = encodeBasicAuthHeader(wpUsername, wpAppPassword);
   const controller = new AbortController();
   const timer =
     typeof window !== 'undefined'
@@ -232,28 +299,70 @@ export async function testWordPressMediaAccess(
       : setTimeout(() => controller.abort(), 14_000);
 
   try {
-    let res = await fetcher(`${siteUrl}/wp-json/wp/v2/users/me?context=edit`, {
-      method: 'GET',
-      headers: {
-        Authorization: authHeader,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
+    let usedProxy = false;
+    let outcome: { res: Response; rawText: string } | null = null;
 
-    // Некоторые кастомные роли закрывают context=edit, но пускают на базовый /users/me
-    if (res.status === 403) {
-      res = await fetcher(`${siteUrl}/wp-json/wp/v2/users/me`, {
-        method: 'GET',
-        headers: {
-          Authorization: authHeader,
-          Accept: 'application/json',
-        },
-        signal: controller.signal,
-      });
+    if (preferProxy || !hasDirect) {
+      try {
+        const proxyAttempt = await probeEndpoint(EXT_WP_MEDIA_PROXY_BASE);
+        if (!isExtProxyRouteUnavailable(proxyAttempt.res, proxyAttempt.rawText)) {
+          outcome = proxyAttempt;
+          usedProxy = true;
+        }
+      } catch {
+        // Если локальный прокси недоступен и есть прямые ключи — ниже выполним fallback
+      }
+
+      if (!outcome && !hasDirect) {
+        if (!siteUrl) {
+          return {
+            ok: false,
+            error:
+              'Серверный прокси /ext/wp-media ещё не активирован, а URL сайта WordPress не указан.',
+          };
+        }
+        if (!wpUsername) {
+          return { ok: false, error: 'Укажите логин пользователя WordPress.' };
+        }
+        return {
+          ok: false,
+          error:
+            'Укажите пароль приложения WordPress (или активируйте серверный прокси /ext/wp-media в Nginx).',
+        };
+      }
     }
 
-    const rawText = await res.text();
+    if (!outcome && hasDirect) {
+      const authHeader = encodeBasicAuthHeader(wpUsername, wpAppPassword);
+      try {
+        outcome = await probeEndpoint(`${siteUrl}/wp-json/wp/v2`, authHeader);
+        usedProxy = false;
+      } catch (directErr) {
+        // Автоматический fallback на серверный прокси /ext/wp-media при блокировке CORS в браузере
+        try {
+          const proxyFallback = await probeEndpoint(EXT_WP_MEDIA_PROXY_BASE);
+          if (!isExtProxyRouteUnavailable(proxyFallback.res, proxyFallback.rawText)) {
+            outcome = proxyFallback;
+            usedProxy = true;
+          }
+        } catch {
+          // отдадим исходную ошибку прямого подключения
+        }
+        if (!outcome) {
+          throw directErr;
+        }
+      }
+    }
+
+    if (!outcome) {
+      return {
+        ok: false,
+        siteUrl,
+        error: 'Не удалось подключиться к WordPress REST API.',
+      };
+    }
+
+    const { res, rawText } = outcome;
     let parsed: Record<string, unknown> = {};
     try {
       parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
@@ -266,6 +375,7 @@ export async function testWordPressMediaAccess(
       return {
         ok: false,
         siteUrl,
+        viaProxy: usedProxy,
         error: translateWpRestError(null, res.status, apiMsg),
       };
     }
@@ -279,7 +389,8 @@ export async function testWordPressMediaAccess(
       return {
         ok: false,
         siteUrl,
-        error: `Пользователь «${String(parsed.name || wpUsername)}» авторизован, но у него нет права upload_files в Медиабиблиотеку WP.`,
+        viaProxy: usedProxy,
+        error: `Пользователь «${String(parsed.name || wpUsername || 'WP')}» авторизован, но у него нет права upload_files в Медиабиблиотеку WP.`,
       };
     }
 
@@ -287,10 +398,11 @@ export async function testWordPressMediaAccess(
 
     return {
       ok: true,
-      siteUrl,
+      siteUrl: siteUrl || EXT_WP_MEDIA_PROXY_BASE,
+      viaProxy: usedProxy,
       userId: typeof parsed.id === 'number' ? parsed.id : undefined,
-      userName: String(parsed.name || parsed.slug || wpUsername),
-      userSlug: String(parsed.slug || wpUsername),
+      userName: String(parsed.name || parsed.slug || wpUsername || 'wp-proxy'),
+      userSlug: String(parsed.slug || wpUsername || 'wp-proxy'),
       roles,
     };
   } catch (err) {

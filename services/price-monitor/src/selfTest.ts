@@ -239,11 +239,30 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   const addr = srv.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
 
+  const healthRes = await fetch(`http://127.0.0.1:${port}/price-monitor/health`);
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as { ok: boolean; service: string; itemsCount: number };
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.service, 'icase-price-monitor');
+  assert.ok(healthJson.itemsCount >= 4);
+
   const getRes = await fetch(`http://127.0.0.1:${port}/api/market-prices`);
   assert.equal(getRes.status, 200);
   const getJson = (await getRes.json()) as { items: unknown[]; sourcesStatus: unknown[] };
   assert.ok(getJson.items.length >= 4);
   assert.equal(getJson.sourcesStatus.length, 8);
+
+  const proxyAliasRes = await fetch(`http://127.0.0.1:${port}/price-monitor`);
+  assert.equal(proxyAliasRes.status, 200);
+  const proxyAliasJson = (await proxyAliasRes.json()) as { items: unknown[] };
+  assert.equal(proxyAliasJson.items.length, getJson.items.length);
+
+  const badJsonRes = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{broken-json',
+  });
+  assert.equal(badJsonRes.status, 400);
 
   await new Promise<void>((resolve) => srv.close(() => resolve()));
   fs.rmSync(tmpDir, { recursive: true, force: true });

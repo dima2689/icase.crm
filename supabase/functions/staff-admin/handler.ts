@@ -18,12 +18,14 @@ export type Db = {
   removeRequest(id: string): Promise<void>;
 };
 export const ROLES = ["manager", "seller", "master", "storekeeper"];
+const OWNER_ROLES = new Set(["owner", "admin", "superadmin"]);
 const NEED_POINT = ["seller", "master", "storekeeper"];
 const RU: Record<string, string> = { manager: "Управляющий", seller: "Продавец", master: "Мастер", storekeeper: "Кладовщик" };
 const okEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const okRedirect = (u: string) => /^https:\/\//.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(u);
 const fail = (msg: string, status = 400) => ({ status, body: { error: msg } });
 const done = (body: any) => ({ status: 200, body });
+const isOwnerRole = (role: unknown): boolean => OWNER_ROLES.has(String(role || "").trim().toLowerCase());
 const tr = (e: any) => {
   const m = String(e?.message || e || "");
   if (/already been registered|already registered|exists/i.test(m)) return "Пользователь с таким email уже зарегистрирован";
@@ -34,7 +36,7 @@ const tr = (e: any) => {
 
 export async function run(callerId: string, body: any, admin: Admin, db: Db): Promise<{ status: number; body: any }> {
   const me = await db.staff(callerId);
-  if (!me || !me.is_active || me.must_change_password || me.role !== "owner") return fail("Управлять сотрудниками может только владелец", 403);
+  if (!me || !me.is_active || me.must_change_password || !isOwnerRole(me.role)) return fail("Управлять сотрудниками может только владелец", 403);
   const a = String(body?.action || "");
   const redirect = String(body?.redirect || "");
   if (["invite", "reset_email", "reset_link"].includes(a) && !okRedirect(redirect)) return fail("Некорректный адрес возврата");
@@ -86,7 +88,7 @@ export async function run(callerId: string, body: any, admin: Admin, db: Db): Pr
   if (!t) return fail("Сотрудник не найден", 404);
   const { data: ud } = await admin.getUserById(t.id);
   const email = ud?.user?.email || t.email;
-  const isOwner = t.role === "owner";
+  const isOwner = isOwnerRole(t.role);
 
   if (a === "reset_email") {
     if (!email) return fail("У сотрудника нет email");

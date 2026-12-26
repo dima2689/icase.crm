@@ -98,14 +98,45 @@ function translateTelegramChannelError(rawDescription: string, status?: number):
   return rawDescription || 'Не удалось отправить сообщение через Telegram Bot API.';
 }
 
+function isTelegramChannelProxyDefaultEnabled(): boolean {
+  const raw = String(
+    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+function isTelegramChannelProxyUnavailable(res: Response, rawText: string): boolean {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const trimmed = rawText.trim();
+  if (ct.includes('text/html') || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
+    return true;
+  }
+  if (res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504) {
+    return true;
+  }
+  if (res.status === 404 && !(trimmed.startsWith('{') && trimmed.includes('"error_code"'))) {
+    return true;
+  }
+  return false;
+}
+
 export async function publishPostToTelegramChannel(params: {
   botToken: string;
   channelId: string;
   text: string;
   photos?: File[];
   mediaItems?: TelegramMediaUploadItem[];
+  useServerProxy?: boolean;
+  fetcher?: typeof fetch;
 }): Promise<{ ok: boolean; error?: string }> {
+  const fetcher: typeof fetch =
+    params.fetcher ?? ((input, init) => globalThis.fetch(input, init));
   const token = normalizeTelegramBotToken(params.botToken);
+  const preferProxy = Boolean(
+    params.useServerProxy ?? isTelegramChannelProxyDefaultEnabled(),
+  );
   const chatId = params.channelId.trim();
   const cleanText = params.text.trim();
   const rawItems: TelegramMediaUploadItem[] =
@@ -116,12 +147,6 @@ export async function publishPostToTelegramChannel(params: {
     .filter((it) => it.file instanceof File || (it.remoteUrl && /^https?:\/\//i.test(it.remoteUrl)))
     .slice(0, MAX_TELEGRAM_PHOTOS);
 
-  if (!token) {
-    return {
-      ok: false,
-      error: 'Не задан Bot Token. Укажите его в Настройках или в поле быстрого подключения ниже.',
-    };
-  }
   if (!chatId) {
     return {
       ok: false,
@@ -135,12 +160,69 @@ export async function publishPostToTelegramChannel(params: {
     };
   }
 
-  const baseUrl = `https://api.telegram.org/bot${token}`;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), TELEGRAM_UPLOAD_TIMEOUT_MS);
+  const proxyBase = '/ext/telegram';
+  const directBase = token ? `https://api.telegram.org/bot${token}` : '';
+  const baseCandidates =
+    preferProxy || !directBase
+      ? [proxyBase, ...(directBase ? [directBase] : [])]
+      : [directBase, proxyBase];
 
-  const sendTextOnly = async (messageText: string): Promise<{ ok: boolean; error?: string }> => {
-    const res = await fetch(`${baseUrl}/sendMessage`, {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), TELEGRAM_UPLOAD_TIMEOUT_MS);
+
+  const invokeTelegramMethod = async (
+    methodName: 'sendMessage' | 'sendPhoto' | 'sendMediaGroup',
+    buildInit: () => RequestInit,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    for (let idx = 0; idx < baseCandidates.length; idx += 1) {
+      const base = baseCandidates[idx];
+      const isProxy = base.startsWith('/');
+      try {
+        const res = await fetcher(`${base}/${methodName}`, {
+          ...buildInit(),
+          signal: controller.signal,
+        });
+        const rawText = await res.text();
+        if (isProxy && isTelegramChannelProxyUnavailable(res, rawText)) {
+          if (idx + 1 < baseCandidates.length) {
+            continue;
+          }
+          if (!token) {
+            return {
+              ok: false,
+              error:
+                'Не задан Bot Token. Укажите его в Настройках или активируйте серверный прокси /ext/telegram в Nginx.',
+            };
+          }
+        }
+        let data: { ok?: boolean; description?: string } = {};
+        try {
+          data = rawText ? (JSON.parse(rawText) as { ok?: boolean; description?: string }) : {};
+        } catch {
+          data = {};
+        }
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            error: translateTelegramChannelError(data.description || `HTTP ${res.status}`, res.status),
+          };
+        }
+        return { ok: true };
+      } catch (err) {
+        if (err instanceof TypeError && idx + 1 < baseCandidates.length) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return {
+      ok: false,
+      error: 'Не задан Bot Token. Укажите его в Настройках или в поле быстрого подключения ниже.',
+    };
+  };
+
+  const sendTextOnly = (messageText: string): Promise<{ ok: boolean; error?: string }> =>
+    invokeTelegramMethod('sendMessage', () => ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -148,20 +230,7 @@ export async function publishPostToTelegramChannel(params: {
         text: messageText,
         disable_web_page_preview: true,
       }),
-      signal: controller.signal,
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      description?: string;
-    };
-    if (!res.ok || !data.ok) {
-      return {
-        ok: false,
-        error: translateTelegramChannelError(data.description || `HTTP ${res.status}`, res.status),
-      };
-    }
-    return { ok: true };
-  };
+    }));
 
   try {
     // Режим 1: без фото -> sendMessage
@@ -174,21 +243,17 @@ export async function publishPostToTelegramChannel(params: {
     // Режим 2: 1 фото -> sendPhoto (FormData для локального File или JSON для публичного URL сайта)
     if (files.length === 1) {
       const single = files[0];
-      let res: Response;
-      if (single.file instanceof File) {
-        const formData = new FormData();
-        formData.append('chat_id', chatId);
-        formData.append('photo', single.file, single.file.name || 'device-photo.jpg');
-        if (cleanText && fitsInCaption) {
-          formData.append('caption', cleanText);
+      const photoOutcome = await invokeTelegramMethod('sendPhoto', () => {
+        if (single.file instanceof File) {
+          const formData = new FormData();
+          formData.append('chat_id', chatId);
+          formData.append('photo', single.file, single.file.name || 'device-photo.jpg');
+          if (cleanText && fitsInCaption) {
+            formData.append('caption', cleanText);
+          }
+          return { method: 'POST', body: formData };
         }
-        res = await fetch(`${baseUrl}/sendPhoto`, {
-          method: 'POST',
-          body: formData,
-          signal: controller.signal,
-        });
-      } else {
-        res = await fetch(`${baseUrl}/sendPhoto`, {
+        return {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -196,21 +261,10 @@ export async function publishPostToTelegramChannel(params: {
             photo: single.remoteUrl,
             ...(cleanText && fitsInCaption ? { caption: cleanText } : {}),
           }),
-          signal: controller.signal,
-        });
-      }
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        description?: string;
-      };
-      if (!res.ok || !data.ok) {
-        return {
-          ok: false,
-          error: translateTelegramChannelError(
-            data.description || `HTTP ${res.status}`,
-            res.status,
-          ),
         };
+      });
+      if (!photoOutcome.ok) {
+        return photoOutcome;
       }
 
       if (cleanText && !fitsInCaption) {
@@ -220,40 +274,31 @@ export async function publishPostToTelegramChannel(params: {
     }
 
     // Режим 3: 2..10 фото -> sendMediaGroup (FormData + attach://photo_i или публичный URL с сайта)
-    const formData = new FormData();
-    formData.append('chat_id', chatId);
-    const mediaSpec = files.map((item, idx) => {
-      if (item.file instanceof File) {
-        const fieldName = `photo_${idx}`;
-        formData.append(fieldName, item.file, item.file.name || `device-photo-${idx + 1}.jpg`);
+    const groupOutcome = await invokeTelegramMethod('sendMediaGroup', () => {
+      const formData = new FormData();
+      formData.append('chat_id', chatId);
+      const mediaSpec = files.map((item, idx) => {
+        if (item.file instanceof File) {
+          const fieldName = `photo_${idx}`;
+          formData.append(fieldName, item.file, item.file.name || `device-photo-${idx + 1}.jpg`);
+          return {
+            type: 'photo',
+            media: `attach://${fieldName}`,
+            ...(idx === 0 && cleanText && fitsInCaption ? { caption: cleanText } : {}),
+          };
+        }
         return {
           type: 'photo',
-          media: `attach://${fieldName}`,
+          media: String(item.remoteUrl || ''),
           ...(idx === 0 && cleanText && fitsInCaption ? { caption: cleanText } : {}),
         };
-      }
-      return {
-        type: 'photo',
-        media: String(item.remoteUrl || ''),
-        ...(idx === 0 && cleanText && fitsInCaption ? { caption: cleanText } : {}),
-      };
+      });
+      formData.append('media', JSON.stringify(mediaSpec));
+      return { method: 'POST', body: formData };
     });
-    formData.append('media', JSON.stringify(mediaSpec));
 
-    const res = await fetch(`${baseUrl}/sendMediaGroup`, {
-      method: 'POST',
-      body: formData,
-      signal: controller.signal,
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      description?: string;
-    };
-    if (!res.ok || !data.ok) {
-      return {
-        ok: false,
-        error: translateTelegramChannelError(data.description || `HTTP ${res.status}`, res.status),
-      };
+    if (!groupOutcome.ok) {
+      return groupOutcome;
     }
 
     if (cleanText && !fitsInCaption) {
@@ -269,7 +314,7 @@ export async function publishPostToTelegramChannel(params: {
         : 'Ошибка сети при обращении к api.telegram.org. Вы можете скопировать готовый текст поста кнопкой ниже.',
     };
   } finally {
-    window.clearTimeout(timeoutId);
+    globalThis.clearTimeout(timeoutId);
   }
 }
 
