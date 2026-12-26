@@ -218,6 +218,8 @@ export function classifyScannedCode(raw: string): ClassifiedBarcode {
     alnum = alnum.slice(2);
   } else if (
     alnum.startsWith('S') &&
+    !alnum.startsWith('SM') &&
+    !/^SN\d/.test(alnum) &&
     (alnum.length === 11 || alnum.length === 13) &&
     /^[A-Z0-9]+$/.test(alnum) &&
     /[A-Z]/.test(alnum.slice(1)) &&

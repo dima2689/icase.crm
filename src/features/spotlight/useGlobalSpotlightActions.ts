@@ -3,6 +3,7 @@ import { Badge, Group, Text, type BadgeProps, type TextProps } from '@mantine/co
 import { useDebouncedValue } from '@mantine/hooks';
 import type { SpotlightActionData, SpotlightActionGroupData } from '@mantine/spotlight';
 import {
+  AlertTriangle,
   BarChart3,
   CalendarCheck,
   LayoutDashboard,
@@ -35,6 +36,18 @@ import { usePermissions } from '../../auth/permissions';
 import { useVisibleLocations } from '../locations/useVisibleLocations';
 import { formatDateShort, formatMoney } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  classifyScannedCode,
+  isEsimEidBarcode,
+  isValidImeiLuhn,
+} from '../../utils/barcodeClassifier';
+import {
+  formatSuggestedTacProductName,
+  isAccessoryOrSparePartName,
+  lookupTacModel,
+} from '../stock/tacDatabase';
 import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
@@ -169,38 +182,88 @@ export function useGlobalSpotlightActions({
 
   return useMemo<SpotlightActionGroupData[]>(() => {
     const trimmed = debouncedQuery.trim();
-    const hasExplicitSerialLabel = /^(?:s\/n|с\/н|imei|имей|sn|сн|ser(?:ial)?)\b/i.test(trimmed);
-    const cleanedSerialCandidate = cleanScannedSerialOrImei(trimmed);
+    const isScannedEid = isEsimEidBarcode(trimmed);
+    const classifiedScan =
+      !isScannedEid && trimmed.length >= 4 && !/\s/.test(trimmed)
+        ? classifyScannedCode(trimmed)
+        : null;
+    const hasExplicitSerialLabel =
+      /^(?:\(s\)\s*)?(?:s\/n|с\/н|imei|имей|sn|сн|mpn|ean|upc|ser(?:ial)?)\b/i.test(trimmed);
+    const cleanedSerialCandidate =
+      (classifiedScan &&
+      (classifiedScan.type === 'imei' ||
+        classifiedScan.type === 'serial' ||
+        classifiedScan.type === 'mpn' ||
+        classifiedScan.type === 'ean')
+        ? classifiedScan.value
+        : cleanScannedSerialOrImei(trimmed)) || trimmed;
     const effectiveSearchQuery =
-      hasExplicitSerialLabel && cleanedSerialCandidate ? cleanedSerialCandidate : trimmed;
+      (hasExplicitSerialLabel ||
+        (classifiedScan &&
+          (classifiedScan.type === 'mpn' || classifiedScan.type === 'serial'))) &&
+      cleanedSerialCandidate
+        ? cleanedSerialCandidate
+        : trimmed;
     const variants = buildNormalizedVariants(effectiveSearchQuery);
     const queryCompact = effectiveSearchQuery.toLowerCase().replace(/[\s\-–—]+/g, '');
-    const querySerialNorm = normalizeSerialComparisonKey(trimmed);
+    const querySerialNorm = normalizeSerialComparisonKey(cleanedSerialCandidate);
     const queryDigits = extractDigits(effectiveSearchQuery);
     const isExact15DigitImei =
-      /^\d{15}$/.test(queryDigits) &&
-      effectiveSearchQuery.replace(/[\s\-–—/]/g, '') === queryDigits;
+      !isScannedEid &&
+      ((classifiedScan?.type === 'imei' && /^\d{15}$/.test(classifiedScan.value)) ||
+        (/^\d{15}$/.test(queryDigits) &&
+          effectiveSearchQuery.replace(/[\s\-–—/]/g, '') === queryDigits));
+    const exact15ImeiValue =
+      classifiedScan?.type === 'imei' ? classifiedScan.value : queryDigits;
     const isSearchActive = effectiveSearchQuery.length >= 2 || trimmed.length >= 2;
 
     const groups: SpotlightActionGroupData[] = [];
 
     // =========================================================================
-    // ГРУППА 1: БЫСТРЫЕ ДЕЙСТВИЯ (+ спец-действие для 15-значного IMEI сверху)
+    // ГРУППА 1: БЫСТРЫЕ ДЕЙСТВИЯ (+ защита от eSIM EID и распознавание TAC для 15-значного IMEI)
     // =========================================================================
     const quickActions: SpotlightActionData[] = [];
 
-    if (isExact15DigitImei) {
+    if (isScannedEid) {
       quickActions.push({
-        id: `warranty-imei-${queryDigits}`,
-        label: `Проверить гарантию для IMEI ${queryDigits}`,
-        description: 'Открыть гарантийный чекер и найти историю продаж и ремонтов по этому IMEI',
+        id: 'eid-warning-spotlight',
+        label: 'Отсканирован 32-значный EID (eSIM), а не IMEI',
+        description:
+          'Наведите сканер на 15-значный штрихкод IMEI, серийный номер S/N или EAN/UPC коробки',
+        leftSection: createElement(AlertTriangle, { size: 18, color: '#EA580C' }),
+        rightSection: createElement(
+          TypedBadge,
+          { size: 'xs', color: 'orange', variant: 'light' },
+          'eSIM EID',
+        ),
+        onClick: () => undefined,
+      });
+    }
+
+    if (isExact15DigitImei) {
+      const luhnOk = isValidImeiLuhn(exact15ImeiValue);
+      const tacHit = lookupTacModel(exact15ImeiValue);
+      const tacModelLabel =
+        tacHit && !isAccessoryOrSparePartName(tacHit.model)
+          ? formatSuggestedTacProductName(tacHit)
+          : '';
+      const tacDescription = tacModelLabel
+        ? `Модель по TAC ${exact15ImeiValue.slice(0, 8)}: ${tacModelLabel} (${luhnOk ? '✓ Luhn OK' : 'ошибка Luhn'}) — открыть досье гарантии, чека и сервиса`
+        : `Открыть гарантийный чекер (${luhnOk ? '✓ Luhn OK' : 'проверьте контрольную цифру Luhn'}) и найти историю продаж и ремонтов`;
+
+      quickActions.push({
+        id: `warranty-imei-${exact15ImeiValue}`,
+        label: tacModelLabel
+          ? `Проверить гарантию: ${tacModelLabel} (${exact15ImeiValue})`
+          : `Проверить гарантию для IMEI ${exact15ImeiValue}`,
+        description: tacDescription,
         leftSection: createElement(ShieldCheck, { size: 18, color: '#0D9488' }),
         rightSection: createElement(
           TypedBadge,
-          { size: 'xs', color: 'teal', variant: 'light' },
-          'IMEI · F9',
+          { size: 'xs', color: luhnOk ? 'teal' : 'orange', variant: 'light' },
+          luhnOk ? 'IMEI · F9' : 'Проверьте Luhn',
         ),
-        onClick: () => onOpenWarrantyChecker(queryDigits),
+        onClick: () => onOpenWarrantyChecker(exact15ImeiValue),
       });
     }
 
@@ -371,8 +434,17 @@ export function useGlobalSpotlightActions({
 
         const codeMatched =
           matchesCodeOrDigits(row.imei, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(row.imei2 ?? '', queryCompact, queryDigits, querySerialNorm) ||
           matchesCodeOrDigits(row.serialNo, queryCompact, queryDigits, querySerialNorm) ||
-          matchesCodeOrDigits(row.sku, queryCompact, queryDigits, querySerialNorm);
+          matchesCodeOrDigits(row.sku, queryCompact, queryDigits, querySerialNorm) ||
+          matchesCodeOrDigits(row.barcode, queryCompact, queryDigits, querySerialNorm) ||
+          (!/\s/.test(trimmed) &&
+            trimmed.length >= 4 &&
+            (areSerialOrImeiCodesEquivalent(trimmed, row.imei) ||
+              areSerialOrImeiCodesEquivalent(trimmed, row.imei2) ||
+              areSerialOrImeiCodesEquivalent(trimmed, row.serialNo) ||
+              areProductBarcodesEquivalent(trimmed, row.barcode) ||
+              areProductBarcodesEquivalent(trimmed, row.sku)));
 
         if (codeMatched || matchesAnyVariant(textHaystack, variants)) {
           matchedStock.push(row);

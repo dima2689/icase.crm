@@ -15,6 +15,7 @@ import { AlertTriangle, Barcode, Camera, Check } from 'lucide-react';
 import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { isEsimEidBarcode, isValidImeiLuhn } from '../../utils/barcodeClassifier';
 import { formatMoney } from '../../utils/format';
 import {
   cleanScannedSerialOrImei,
@@ -63,12 +64,14 @@ export function PosSerialInputModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [rawValue, setRawValue] = useState(initialSerial);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [eidRejectedWarning, setEidRejectedWarning] = useState(false);
 
   useEffect(() => {
     if (!opened) {
       setCameraOpen(false);
       return;
     }
+    setEidRejectedWarning(false);
     setRawValue(initialSerial ? cleanScannedSerialOrImei(initialSerial) : '');
     if (isTouchDevice) return;
     const timer = window.setTimeout(() => {
@@ -112,12 +115,24 @@ export function PosSerialInputModal({
 
   const handleIncomingScannedCode = useCallback(
     (scannedRaw: string) => {
+      if (isEsimEidBarcode(scannedRaw)) {
+        playScannerBeep('error');
+        setEidRejectedWarning(true);
+        setRawValue('');
+        return;
+      }
+      setEidRejectedWarning(false);
       const cleaned = cleanScannedSerialOrImei(scannedRaw);
       if (!cleaned) return;
       setRawValue(cleaned);
 
       if (cleaned.length < 4) {
         playScannerBeep('warning');
+        return;
+      }
+
+      if (/^\d{15}$/.test(cleaned) && !isValidImeiLuhn(cleaned)) {
+        playScannerBeep('error');
         return;
       }
 
@@ -140,8 +155,10 @@ export function PosSerialInputModal({
     onScan: handleIncomingScannedCode,
   });
 
-  const canConfirm = cleanValue.length >= 4 && !duplicateInCart;
+  const isEidInput = isEsimEidBarcode(rawValue);
   const isImei15 = /^\d{15}$/.test(cleanValue);
+  const isImeiLuhnInvalid = isImei15 && !isValidImeiLuhn(cleanValue);
+  const canConfirm = cleanValue.length >= 4 && !duplicateInCart && !isEidInput && !isImeiLuhnInvalid;
 
   const handleFormSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -201,14 +218,24 @@ export function PosSerialInputModal({
                 <Text size="xs" fw={600} c="dark.7">
                   IMEI (15 цифр) или S/N с коробки
                 </Text>
-                {cleanValue.length >= 4 && (
+                {cleanValue.length >= 4 && !isEidInput && (
                   <Badge
                     size="xs"
                     variant="light"
-                    color={duplicateInCart ? 'orange' : isImei15 ? 'teal' : 'blue'}
+                    color={
+                      duplicateInCart || isImeiLuhnInvalid
+                        ? 'orange'
+                        : isImei15
+                          ? 'teal'
+                          : 'blue'
+                    }
                     className="tabular-nums"
                   >
-                    {isImei15 ? 'IMEI · 15 цифр' : `S/N · ${cleanValue.length} симв.`}
+                    {isImei15
+                      ? isImeiLuhnInvalid
+                        ? 'IMEI · ошибка Luhn'
+                        : 'IMEI · 15 цифр ✓ Luhn'
+                      : `S/N · ${cleanValue.length} симв.`}
                   </Badge>
                 )}
               </Group>
@@ -223,7 +250,17 @@ export function PosSerialInputModal({
                   aria-label="IMEI или серийный номер"
                   leftSection={<Barcode size={18} color="#2563EB" />}
                   value={rawValue}
-                  onChange={(event) => setRawValue(normalizeScannerCode(event.currentTarget.value))}
+                  onChange={(event) => {
+                    const val = normalizeScannerCode(event.currentTarget.value);
+                    if (isEsimEidBarcode(val)) {
+                      playScannerBeep('error');
+                      setEidRejectedWarning(true);
+                      setRawValue('');
+                      return;
+                    }
+                    setEidRejectedWarning(false);
+                    setRawValue(val);
+                  }}
                   styles={{
                     input: {
                       fontFamily:
@@ -260,6 +297,38 @@ export function PosSerialInputModal({
                 )}
               </Text>
             </Stack>
+
+            {(eidRejectedWarning || isEidInput) && (
+              <Alert
+                variant="light"
+                color="orange"
+                radius="md"
+                py="xs"
+                px="sm"
+                icon={<AlertTriangle size={16} />}
+                data-testid="pos-serial-eid-warning"
+              >
+                <Text size="xs" fw={600}>
+                  Отсканирован 32-значный EID (eSIM), а не IMEI. Наведите сканер на штрихкод IMEI (15 цифр) или S/N.
+                </Text>
+              </Alert>
+            )}
+
+            {isImeiLuhnInvalid && (
+              <Alert
+                variant="light"
+                color="orange"
+                radius="md"
+                py="xs"
+                px="sm"
+                icon={<AlertTriangle size={16} />}
+                data-testid="pos-serial-luhn-warning"
+              >
+                <Text size="xs" fw={600}>
+                  Контрольная сумма 15-значного IMEI (алгоритм Луна) не сходится — проверьте цифры или отсканируйте штрихкод.
+                </Text>
+              </Alert>
+            )}
 
             {duplicateInCart && (
               <Alert

@@ -4,6 +4,10 @@ import { mapBackendError, supabase } from '../../api/client';
 import type { StaffProfile, StockListResponse } from '../../api/types';
 import { triggerWooSyncInBackground } from '../../api/woo';
 import { checkPermissionForStaff } from '../../auth/permissions';
+import {
+  isAccessoryOrSparePartName,
+  stripRecognizedColorsFromText,
+} from '../stock/tacDatabase';
 
 export type MarketSourceRole = 'supplier' | 'competitor';
 export type MarketSourceType = 'telegram' | 'website';
@@ -532,8 +536,9 @@ const MARKET_MATCH_STOPWORDS = new Set([
 ]);
 
 function stripColorAndNoiseForMatching(rawName: string): string {
-  const normalized = rawName
+  const normalized = stripRecognizedColorsFromText(rawName)
     .toLowerCase()
+    .replace(/ё/g, 'е')
     .replace(/айфон/g, 'iphone')
     .replace(/макбук/g, 'macbook')
     .replace(/айпад/g, 'ipad')
@@ -571,9 +576,11 @@ interface CrmFuseCandidate {
 function extractCriticalModelTokens(cleanLabel: string): string[] {
   const critical: string[] = [];
   const patterns = [
-    /\b1[345678]e?\b/g,
-    /\bs2[3456]\b/g,
-    /\ba[35][56]\b/g,
+    /\b1[12345678]e?\b/g,
+    /\bs2[23456]\b/g,
+    /\ba[235][456]\b/g,
+    /\bfold[34567]?\b/g,
+    /\bflip[34567]?\b/g,
     /\bbuds[234]?\b/g,
     /\bfe\b/g,
     /\bse\b/g,
@@ -584,7 +591,7 @@ function extractCriticalModelTokens(cleanLabel: string): string[] {
     /\bair\b/g,
     /\bmini\b/g,
     /\banc\b/g,
-    /\bm[12345]\b/g,
+    /\bm[123456]\b/g,
     /\bhs0[589]\b/g,
     /\bhd[01][56789]\b/g,
     /\bht01\b/g,
@@ -642,7 +649,11 @@ export function matchMarketItemsWithCrmCatalog(
   const groupedCandidates = new Map<string, CrmFuseCandidate>();
 
   for (const prod of stockData.products) {
-    if (isUsedConditionLabel(prod.condition) || isUsedConditionLabel(prod.name)) {
+    if (
+      isUsedConditionLabel(prod.condition) ||
+      isUsedConditionLabel(prod.name) ||
+      isAccessoryOrSparePartName(prod.name)
+    ) {
       continue;
     }
     const fullText = [prod.brand, prod.name, prod.model, prod.memory].filter(Boolean).join(' ');
@@ -920,7 +931,12 @@ export function findMarketBenchmarkForReceiving(params: {
   marketItems: MarketPriceItem[];
 }): ReceivingMarketBenchmarkResult | null {
   const rawModel = String(params.modelName ?? '').trim();
-  if (rawModel.length < 3 || !Array.isArray(params.marketItems) || params.marketItems.length === 0) {
+  if (
+    rawModel.length < 3 ||
+    isAccessoryOrSparePartName(rawModel) ||
+    !Array.isArray(params.marketItems) ||
+    params.marketItems.length === 0
+  ) {
     return null;
   }
 

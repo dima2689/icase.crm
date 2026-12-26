@@ -13,6 +13,12 @@ import {
 import Fuse from 'fuse.js';
 import { BellRing, BookmarkCheck, Phone, User } from 'lucide-react';
 import { formatMoney, formatPhoneDisplay } from '../../utils/format';
+import {
+  areColorsEquivalent,
+  extractColorFromText,
+  isAccessoryOrSparePartName,
+  stripRecognizedColorsFromText,
+} from './tacDatabase';
 
 export interface PreorderMatchCandidate {
   id: string;
@@ -126,28 +132,41 @@ const NOISE_COLOR_WORDS = [
 export function normalizePreorderStorageToken(raw: string | null | undefined): string {
   const text = String(raw ?? '').toUpperCase();
   if (!text) return '';
-  if (/\b2\s*(?:TB|ТБ)\b|2048\s*(?:GB|ГБ)?\b/.test(text)) return '2TB';
-  if (/\b1\s*(?:TB|ТБ)\b|1024\s*(?:GB|ГБ)?\b/.test(text)) return '1TB';
-  const match = /\b(64|128|256|512)\s*(?:GB|ГБ)?\b/.exec(text);
+  if (/(?<![A-ZА-ЯЁ0-9])(?:2\s*(?:TB|ТБ)|2048(?:\s*(?:GB|ГБ))?)(?![A-ZА-ЯЁ0-9])/iu.test(text)) {
+    return '2TB';
+  }
+  if (/(?<![A-ZА-ЯЁ0-9])(?:1\s*(?:TB|ТБ)|1024(?:\s*(?:GB|ГБ))?)(?![A-ZА-ЯЁ0-9])/iu.test(text)) {
+    return '1TB';
+  }
+  const match = /(?<![A-ZА-ЯЁ0-9])(64|128|256|512)(?:\s*(?:GB|ГБ))?(?![A-ZА-ЯЁ0-9])/iu.exec(text);
   return match ? `${match[1]}GB` : '';
 }
 
 function normalizeModelCore(rawTitle: string): string {
-  let s = String(rawTitle ?? '')
+  let s = stripRecognizedColorsFromText(rawTitle)
     .toLowerCase()
     .replace(/ё/g, 'е');
 
-  // Убираем брендовые и служебные приставки
-  s = s.replace(/\b(смартфон|телефон|планшет|ноутбук|часы|наушники|apple|samsung)\b/g, ' ');
+  // Убираем брендовые и служебные приставки (с поддержкой кириллических границ)
+  s = s.replace(
+    /(?<![a-zа-я0-9])(?:смартфон|телефон|планшет|ноутбук|часы|наушники|apple|samsung)(?![a-zа-я0-9])/giu,
+    ' ',
+  );
 
   // Убираем объём памяти и тип SIM
-  s = s.replace(/\b(64|128|256|512|1024|2048)\s*(gb|гб)?\b/g, ' ');
-  s = s.replace(/\b(1|2)\s*(tb|тб)\b/g, ' ');
-  s = s.replace(/\b(dual\s*sim|nano[\s-]*sim|esim|sim\s*\+\s*esim|2\s*sim|global|ru|eu|usa|jp)\b/g, ' ');
+  s = s.replace(/(?<![a-zа-я0-9])(?:64|128|256|512|1024|2048)(?:\s*(?:gb|гб))?(?![a-zа-я0-9])/giu, ' ');
+  s = s.replace(/(?<![a-zа-я0-9])(?:1|2)\s*(?:tb|тб)(?![a-zа-я0-9])/giu, ' ');
+  s = s.replace(
+    /(?<![a-zа-я0-9])(?:dual\s*sim|nano[\s-]*sim|esim|sim\s*\+\s*esim|2\s*sim|global|ростест|eac|рст|ru|eu|usa|jp)(?![a-zа-я0-9])/giu,
+    ' ',
+  );
 
-  // Убираем названия цветов, чтобы сравнивать чистое семейство модели
+  // Убираем оставшиеся названия цветов с поддержкой кириллических границ
   for (const col of NOISE_COLOR_WORDS) {
-    s = s.replace(new RegExp(`\\b${col.replace(/\s+/g, '\\s+')}\\b`, 'g'), ' ');
+    s = s.replace(
+      new RegExp(`(?<![a-zа-я0-9])${col.replace(/\s+/g, '\\s+')}(?![a-zа-я0-9])`, 'giu'),
+      ' ',
+    );
   }
 
   s = s.replace(/[^a-zа-я0-9+]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -195,10 +214,12 @@ export function findMatchingPreorders<T extends PreorderMatchCandidate>(
   const rawQueryName = String(params.modelName ?? '').trim();
   if (!queryId && rawQueryName.length < 2) return [];
 
+  const queryIsAccessory = isAccessoryOrSparePartName(rawQueryName);
   const queryStorage =
     normalizePreorderStorageToken(params.storage) ||
     normalizePreorderStorageToken(rawQueryName);
-  const queryColor = String(params.color ?? '').trim().toLowerCase();
+  const queryColorRaw = String(params.color ?? '').trim() || extractColorFromText(rawQueryName);
+  const queryColor = queryColorRaw.toLowerCase();
   const queryCore = normalizeModelCore(rawQueryName);
   const queryTier = extractTierSignature(queryCore);
   const queryNums = extractGenerationNumbers(queryCore);
@@ -219,11 +240,16 @@ export function findMatchingPreorders<T extends PreorderMatchCandidate>(
     if (!isPreorderActive(po)) continue;
     const rawTitle =
       po.displayModelName || po.modelName || po.productName || '';
+    // Аксессуары (чехол / защитное стекло iPhone 16 Pro) никогда не должны матчиться на предзаказ смартфона и наоборот
+    if (rawQueryName && rawTitle && queryIsAccessory !== isAccessoryOrSparePartName(rawTitle)) {
+      continue;
+    }
     const poId = String(po.productId ?? po.modelId ?? '').trim();
     const poStorage =
       normalizePreorderStorageToken(po.memory || po.storage) ||
       normalizePreorderStorageToken(rawTitle);
-    const poColor = String(po.color ?? '').trim().toLowerCase();
+    const poColorResolved = String(po.color ?? '').trim() || extractColorFromText(rawTitle);
+    const poColor = poColorResolved.toLowerCase();
     const coreTitle = normalizeModelCore(rawTitle);
 
     activeIndexed.push({
@@ -303,9 +329,15 @@ export function findMatchingPreorders<T extends PreorderMatchCandidate>(
       totalScore += 5;
     }
 
-    // Дополнительный приоритет при совпадении цвета и ожидающего статуса 'waiting'
-    if (queryColor && cand.poColor && (cand.poColor.includes(queryColor) || queryColor.includes(cand.poColor))) {
-      totalScore += 12;
+    // Приоритет при двуязычном RU <-> EN совпадении цвета (например Blue Titanium <-> Синий титан)
+    if (
+      queryColor &&
+      cand.poColor &&
+      (areColorsEquivalent(queryColor, cand.poColor) ||
+        cand.poColor.includes(queryColor) ||
+        queryColor.includes(cand.poColor))
+    ) {
+      totalScore += 20;
     }
     const statusLow = String(cand.po.status ?? cand.po.dbStatus ?? 'waiting').toLowerCase();
     if (statusLow === 'waiting' || statusLow === 'pending' || statusLow === 'active') {

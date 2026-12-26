@@ -78,6 +78,7 @@ export function normalizeWarrantyCode(raw: string | null | undefined): string {
   if (
     strippedAlnum.startsWith('S') &&
     !strippedAlnum.startsWith('SM') &&
+    !/^SN\d/.test(strippedAlnum) &&
     (strippedAlnum.length === 11 || strippedAlnum.length === 13) &&
     /^[A-Z0-9]+$/.test(strippedAlnum) &&
     /[A-Z]/.test(strippedAlnum.slice(1)) &&

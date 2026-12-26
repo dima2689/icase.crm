@@ -1,5 +1,13 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { notifications } from '@mantine/notifications';
+import {
+  areSerialOrImeiCodesEquivalent,
+  classifyScannedCode,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
+import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
 import {
   Badge,
   Box,
@@ -40,21 +48,85 @@ export function ImeiPickerModal({
 
   const filteredUnits = useMemo(() => {
     if (!item) return [];
-    const q = filterQuery.trim().toLowerCase();
-    if (!q) return item.units;
+    const rawTrimmed = filterQuery.trim();
+    if (!rawTrimmed) return item.units;
+    const q = rawTrimmed.toLowerCase();
+    const classified = classifyScannedCode(rawTrimmed);
+    const canonLow = classified.value.toLowerCase();
     return item.units.filter(
       (u) =>
         u.imei.toLowerCase().includes(q) ||
         u.imei2.toLowerCase().includes(q) ||
         u.serialNo.toLowerCase().includes(q) ||
-        u.condition.toLowerCase().includes(q),
+        u.condition.toLowerCase().includes(q) ||
+        (canonLow.length >= 4 &&
+          (u.imei.toLowerCase().includes(canonLow) ||
+            u.imei2.toLowerCase().includes(canonLow) ||
+            u.serialNo.toLowerCase().includes(canonLow))) ||
+        areSerialOrImeiCodesEquivalent(rawTrimmed, u.imei) ||
+        areSerialOrImeiCodesEquivalent(rawTrimmed, u.imei2) ||
+        areSerialOrImeiCodesEquivalent(rawTrimmed, u.serialNo),
     );
   }, [item, filterQuery]);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setFilterQuery('');
     onClose();
-  };
+  }, [onClose]);
+
+  const tryAutoSelectByScan = useCallback(
+    (rawScanned: string): boolean => {
+      if (!item) return false;
+      const trimmed = normalizeScannerCode(String(rawScanned ?? '').trim());
+      if (trimmed.length < 4) return false;
+
+      if (isEsimEidBarcode(trimmed)) {
+        playScanError();
+        notifications.show({
+          color: 'orange',
+          title: 'Отсканирован EID (eSIM, 32 цифры)',
+          message: 'Наведите сканер на штрихкод IMEI (15 цифр) или серийный номер S/N экземпляра',
+        });
+        setFilterQuery('');
+        return false;
+      }
+
+      const matchedUnit = item.units.find(
+        (u) =>
+          areSerialOrImeiCodesEquivalent(trimmed, u.imei) ||
+          areSerialOrImeiCodesEquivalent(trimmed, u.imei2) ||
+          areSerialOrImeiCodesEquivalent(trimmed, u.serialNo),
+      );
+
+      if (matchedUnit) {
+        if (selectedUnitIds.has(matchedUnit.id)) {
+          playScanError();
+          notifications.show({
+            color: 'orange',
+            title: 'Экземпляр уже в чеке',
+            message: `${item.name} (${matchedUnit.imei || matchedUnit.serialNo}) уже добавлен в чек`,
+          });
+          return false;
+        }
+        playScanSuccess();
+        onSelectUnit(item, matchedUnit);
+        handleClose();
+        return true;
+      }
+      return false;
+    },
+    [item, selectedUnitIds, onSelectUnit, handleClose],
+  );
+
+  useBarcodeScanner({
+    enabled: Boolean(item),
+    minLength: 6,
+    onScan: (scanned) => {
+      if (!tryAutoSelectByScan(scanned)) {
+        setFilterQuery(normalizeScannerCode(scanned));
+      }
+    },
+  });
 
   return (
     <Modal
@@ -87,10 +159,29 @@ export function ImeiPickerModal({
 
           <TextInput
             {...(!isTouchDevice ? { 'data-autofocus': true } : {})}
-            placeholder="Быстрый фильтр по последним цифрам IMEI или серийному номеру…"
+            placeholder="Скан или фильтр по цифрам IMEI / серийному номеру…"
             leftSection={<Search size={16} />}
             value={filterQuery}
-            onChange={(e) => setFilterQuery(normalizeScannerCode(e.currentTarget.value))}
+            onChange={(e) => {
+              const val = normalizeScannerCode(e.currentTarget.value);
+              if (isEsimEidBarcode(val)) {
+                tryAutoSelectByScan(val);
+                return;
+              }
+              setFilterQuery(val);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filterQuery.trim().length >= 4) {
+                e.preventDefault();
+                if (tryAutoSelectByScan(filterQuery)) return;
+                const freeFiltered = filteredUnits.filter((u) => !selectedUnitIds.has(u.id));
+                if (freeFiltered.length === 1) {
+                  playScanSuccess();
+                  onSelectUnit(item, freeFiltered[0]);
+                  handleClose();
+                }
+              }
+            }}
           />
 
           <ScrollArea.Autosize mah={isMobile ? 'calc(100dvh - 230px)' : 380} offsetScrollbars>

@@ -28,7 +28,13 @@ import { useUpdateStockItem } from '../../api/stock';
 import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
-import { isValidImeiLuhn } from './tacDatabase';
+import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
+import { cleanScannedSerialOrImei } from '../pos/posSerialPromptConfig';
+import {
+  areColorsEquivalent,
+  getOfficialModelSpecs,
+  isValidImeiLuhn,
+} from './tacDatabase';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
 import { isWpMediaConfigured, loadWpMediaConfig } from '../woocommerce/wpMediaConfig';
 import {
@@ -48,6 +54,7 @@ const MEMORY_CHIPS = [
   { label: '256', value: '256GB' },
   { label: '512', value: '512GB' },
   { label: '1TB', value: '1TB' },
+  { label: '2TB', value: '2TB' },
 ] as const;
 
 export const EditStockItemSchema = z
@@ -244,6 +251,21 @@ export function EditStockItemModal({
   const watchedModel = watch('model') || '';
   const watchedCondition = watch('conditionLabel');
   const watchedMemory = watch('memory') || '';
+  const watchedColor = watch('color') || '';
+
+  const officialModelSpecs = useMemo(
+    () => getOfficialModelSpecs(watchedModel),
+    [watchedModel],
+  );
+  const effectiveMemoryChips = useMemo(() => {
+    if (officialModelSpecs && officialModelSpecs.memories.length > 0) {
+      return officialModelSpecs.memories.map((mem) => ({
+        label: mem === '1TB' || mem === '2TB' ? mem : mem.replace(/GB$/i, ''),
+        value: mem,
+      }));
+    }
+    return MEMORY_CHIPS;
+  }, [officialModelSpecs]);
   const watchedSku = watch('sku') || '';
   const watchedImei = watch('imei') || '';
   const watchedSerial = watch('serialNo') || '';
@@ -514,24 +536,53 @@ export function EditStockItemModal({
                     size={isMobile ? 'md' : 'sm'}
                     placeholder="15 цифр IMEI"
                     classNames={{ input: 'mono-imei' }}
-                    {...register('imei')}
+                    error={errors.imei?.message}
+                    {...register('imei', {
+                      onChange: (e) => {
+                        const raw = String(e.target.value ?? '');
+                        if (isEsimEidBarcode(raw)) {
+                          notifications.show({
+                            color: 'orange',
+                            title: 'Отсканирован EID (eSIM, 32 цифры)',
+                            message: 'Отсканируйте штрихкод IMEI (15 цифр), а не EID',
+                          });
+                          setValue('imei', '', { shouldDirty: true, shouldValidate: true });
+                          return;
+                        }
+                        setValue('imei', normalizeScannerCode(raw), { shouldDirty: true });
+                      },
+                    })}
                   />
                   <TextInput
                     label="Серийный номер (S/N)"
                     size={isMobile ? 'md' : 'sm'}
                     placeholder="Серийный номер"
                     classNames={{ input: 'mono-imei' }}
-                    {...register('serialNo', { onChange: (e) => setValue('serialNo', normalizeScannerCode(e.target.value), { shouldDirty: true }) })}
+                    {...register('serialNo', {
+                      onChange: (e) => {
+                        const raw = String(e.target.value ?? '');
+                        if (isEsimEidBarcode(raw)) {
+                          notifications.show({
+                            color: 'orange',
+                            title: 'Отсканирован EID (eSIM, 32 цифры)',
+                            message: 'Отсканируйте штрихкод серийного номера S/N',
+                          });
+                          setValue('serialNo', '', { shouldDirty: true });
+                          return;
+                        }
+                        setValue('serialNo', cleanScannedSerialOrImei(raw), { shouldDirty: true });
+                      },
+                    })}
                   />
                 </SimpleGrid>
               )}
 
               <Box>
                 <Text size="xs" fw={600} mb={6}>
-                  Память (быстрые чипсы)
+                  {officialModelSpecs ? 'Память (официальные объёмы модели)' : 'Память (быстрые чипсы)'}
                 </Text>
                 <Group gap={6} wrap="wrap">
-                  {MEMORY_CHIPS.map((chip) => {
+                  {effectiveMemoryChips.map((chip) => {
                     const active = isMemoryChipSelected(watchedMemory, chip.value, chip.label);
                     return (
                       <Button
@@ -565,12 +616,36 @@ export function EditStockItemModal({
                 cols={{ base: 1, sm: watchedCondition === 'Б/У' ? 2 : 1 }}
                 spacing="sm"
               >
-                <TextInput
-                  label="Цвет"
-                  size={isMobile ? 'md' : 'sm'}
-                  placeholder="Например: Natural Titanium"
-                  {...register('color')}
-                />
+                <Box>
+                  <TextInput
+                    label="Цвет"
+                    size={isMobile ? 'md' : 'sm'}
+                    placeholder="Например: Natural Titanium"
+                    {...register('color')}
+                  />
+                  {officialModelSpecs && officialModelSpecs.colors.length > 0 && (
+                    <Group gap={4} mt={4} wrap="wrap">
+                      {officialModelSpecs.colors.map((col) => {
+                        const active =
+                          Boolean(watchedColor.trim()) && areColorsEquivalent(watchedColor, col);
+                        return (
+                          <Badge
+                            key={col}
+                            size="xs"
+                            variant={active ? 'filled' : 'outline'}
+                            color={active ? 'blue' : 'gray'}
+                            style={{ cursor: 'pointer', textTransform: 'none' }}
+                            onClick={() =>
+                              setValue('color', active ? '' : col, { shouldDirty: true })
+                            }
+                          >
+                            {col}
+                          </Badge>
+                        );
+                      })}
+                    </Group>
+                  )}
+                </Box>
 
                 {watchedCondition === 'Б/У' && (
                   <Controller

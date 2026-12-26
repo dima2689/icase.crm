@@ -44,6 +44,11 @@ import {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import {
+  areColorsEquivalent,
+  getOfficialModelSpecs,
+  stripRecognizedColorsFromText,
+} from '../../features/stock/tacDatabase';
 import { preorderToReceiptPrintData } from '../../features/printing/presets';
 import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -75,14 +80,15 @@ function stripTrailingSpecsFromBaseModel(
 
   if (color.trim()) {
     const escapedColor = color.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    base = base.replace(new RegExp(`\\s+${escapedColor}$`, 'i'), '').trim();
+    base = base.replace(new RegExp(`\\s+${escapedColor}$`, 'iu'), '').trim();
+    base = stripRecognizedColorsFromText(base);
   }
   const normMem = normalizeMemoryLabel(memory);
   if (normMem) {
-    const memDigits = normMem.replace(/GB$/i, '');
     base = base
-      .replace(new RegExp(`\\s+${normMem}$`, 'i'), '')
-      .replace(new RegExp(`\\s+${memDigits}\\s*(?:GB|ГБ)?$`, 'i'), '')
+      .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024|2048)(?:\s*(?:gb|гб))?(?![a-zа-яё0-9])/giu, ' ')
+      .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, ' ')
+      .replace(/\s+/g, ' ')
       .trim();
   }
   return base || String(rawTitle ?? '').trim();
@@ -191,6 +197,15 @@ export function EditPreorderModal({
     setConfirmDeleteStep(false);
     setFormError(null);
   }, [opened, order, currentStore?.id, storeOptions]);
+
+  const officialSpecs = useMemo(() => getOfficialModelSpecs(modelName), [modelName]);
+  const effectiveMemoryChips = useMemo<readonly string[]>(
+    () =>
+      officialSpecs && officialSpecs.memories.length > 0
+        ? officialSpecs.memories
+        : MEMORY_QUICK_CHIPS,
+    [officialSpecs],
+  );
 
   if (!order) return null;
 
@@ -413,7 +428,7 @@ export function EditPreorderModal({
                 />
                 {!isClosed && (
                   <Group gap={4} mt={4} wrap="wrap">
-                    {MEMORY_QUICK_CHIPS.map((chip) => {
+                    {effectiveMemoryChips.map((chip) => {
                       const active = normalizeMemoryLabel(memory) === chip;
                       return (
                         <Button
@@ -432,14 +447,36 @@ export function EditPreorderModal({
                 )}
               </Box>
 
-              <TextInput
-                label="Цвет"
-                placeholder="Например: Desert Titanium"
-                size="sm"
-                disabled={isClosed}
-                value={color}
-                onChange={(e) => setColor(e.currentTarget.value)}
-              />
+              <Box>
+                <TextInput
+                  label="Цвет"
+                  placeholder="Например: Desert Titanium"
+                  size="sm"
+                  disabled={isClosed}
+                  value={color}
+                  onChange={(e) => setColor(e.currentTarget.value)}
+                />
+                {!isClosed && officialSpecs && officialSpecs.colors.length > 0 && (
+                  <Group gap={4} mt={4} wrap="wrap">
+                    {officialSpecs.colors.map((col) => {
+                      const active =
+                        Boolean(color.trim()) && areColorsEquivalent(color, col);
+                      return (
+                        <Badge
+                          key={col}
+                          size="xs"
+                          variant={active ? 'filled' : 'outline'}
+                          color={active ? 'blue' : 'gray'}
+                          style={{ cursor: 'pointer', textTransform: 'none' }}
+                          onClick={() => setColor(active ? '' : col)}
+                        >
+                          {col}
+                        </Badge>
+                      );
+                    })}
+                  </Group>
+                )}
+              </Box>
             </SimpleGrid>
 
             {order.reservedImei && (

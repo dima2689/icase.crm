@@ -188,7 +188,7 @@ export function cleanScannedSerialOrImei(raw: string): string {
 
   const strippedPrefix = withoutControl
     .replace(
-      /^(?:(?:s\/n|с\/н)\s*[:#-]?\s*|(?:imei(?:\s*[12])?|имей(?:\s*[12])?|sn|сн|ser(?:ial)?(?:\s*no\.?|\s*number)?|серийный(?:\s*номер)?)(?:\s*[:#-]\s*|\s+))/i,
+      /^(?:(?:\(s\)\s*)?(?:s\/n|с\/н)\s*[:#\-=]?\s*|(?:\(s\)\s*)?(?:imei(?:\s*\/\s*meid)?(?:\s*[12])?|имей(?:\s*[12])?|sn|сн|ser(?:ial)?(?:\s*no\.?|\s*number)?|серийный(?:\s*номер)?)(?:\s*[:#\-=]\s*|\s+))/i,
       '',
     )
     .replace(/\s+/g, '');
@@ -201,6 +201,20 @@ export function cleanScannedSerialOrImei(raw: string): string {
       return digitsOnly;
     }
   }
+
+  // Штрихкод серийного номера на коробках Apple имеет ведущий GS1-символ 'S' + 10/12 символов S/N (не затрагивая SN20... и SM...)
+  if (
+    upper.startsWith('S') &&
+    !upper.startsWith('SM') &&
+    !/^SN\d/.test(upper) &&
+    (upper.length === 11 || upper.length === 13) &&
+    /^[A-Z0-9]+$/.test(upper) &&
+    /[A-Z]/.test(upper.slice(1)) &&
+    /\d/.test(upper.slice(1))
+  ) {
+    return upper.slice(1);
+  }
+
   return upper;
 }
 
