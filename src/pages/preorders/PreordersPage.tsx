@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
@@ -39,7 +39,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { parsePreorderNote, useCancelPreorder, usePreorders, useTogglePreorderReady } from '../../api/preorders';
+import {
+  findMatchingPreorderUnitByScan,
+  matchPreorderQuery,
+  parsePreorderNote,
+  useCancelPreorder,
+  usePreorders,
+  useTogglePreorderReady,
+} from '../../api/preorders';
+import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
 import {
   PREORDER_PAYMENT_METHOD_LABELS,
   PREORDER_STATUS_META,
@@ -125,6 +133,8 @@ export function PreordersPage({
   const [cancelReason, setCancelReason] = useState('');
   const [unitPickerOrder, setUnitPickerOrder] = useState<PreorderRecord | null>(null);
   const [selectedUnitIdForPos, setSelectedUnitIdForPos] = useState<string>('');
+  const [unitScanQuery, setUnitScanQuery] = useState<string>('');
+  const lastWarnedPreorderEidRef = useRef<string>('');
 
   const preordersQuery = usePreorders(currentStore?.id ?? null, currentStore?.cashWh ?? null);
   const toggleReadyMutation = useTogglePreorderReady();
@@ -190,15 +200,11 @@ export function PreordersPage({
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
-    const q = effectivePreorderQuery.trim().toLowerCase();
-    const digits = q.replace(/\D+/g, '');
+    const q = effectivePreorderQuery.trim();
     return orders.filter((o) => {
       if (activeTab !== 'all' && o.status !== activeTab) return false;
       if (!q) return true;
-      const hay = `${o.num} ${o.customerName} ${o.customerPhoneDisplay} ${o.displayModelName} ${o.reservedImei} ${o.comment}`.toLowerCase();
-      if (hay.includes(q)) return true;
-      if (digits.length >= 3 && o.customerPhone.includes(digits)) return true;
-      return false;
+      return matchPreorderQuery(o, q);
     });
   }, [orders, activeTab, effectivePreorderQuery]);
 
@@ -247,7 +253,7 @@ export function PreordersPage({
       rawNote: order.rawNote,
       cleanComment: parsed.cleanComment,
       noteMeta: parsed.meta,
-      productId: order.productId,
+      productId: chosenUnit?.productId || order.productId,
       productName: order.displayModelName,
       unitId: chosenUnit?.unitId ?? order.unitId,
       imei: chosenUnit?.imei ?? order.reservedImei,
@@ -267,6 +273,7 @@ export function PreordersPage({
       const defaultUnit =
         order.availableUnits.find((u) => u.unitId === order.unitId) ?? order.availableUnits[0];
       setSelectedUnitIdForPos(defaultUnit?.unitId ?? '');
+      setUnitScanQuery('');
       setUnitPickerOrder(order);
       return;
     }
@@ -571,7 +578,25 @@ export function PreordersPage({
               ) : undefined
             }
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.currentTarget.value)}
+            onChange={(e) => {
+              const val = e.currentTarget.value;
+              setSearchQuery(val);
+              const trimmed = val.trim();
+              if (!trimmed) {
+                lastWarnedPreorderEidRef.current = '';
+              } else if (
+                isEsimEidBarcode(trimmed) &&
+                lastWarnedPreorderEidRef.current !== trimmed
+              ) {
+                lastWarnedPreorderEidRef.current = trimmed;
+                notifications.show({
+                  color: 'orange',
+                  title: 'Отсканирован 32-значный EID чипа eSIM',
+                  message:
+                    'Для поиска предзаказа отсканируйте 15-значный штрихкод IMEI или серийный номер S/N с коробки.',
+                });
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -922,8 +947,65 @@ export function PreordersPage({
           <Stack gap="sm">
             <Text size="xs" c="dimmed">
               На складе найдено несколько экземпляров «{unitPickerOrder.displayModelName}».
-              Выберите IMEI / серийный номер, который передаёте клиенту:
+              Отсканируйте штрихкод IMEI / S/N с коробки или выберите вручную:
             </Text>
+
+            <TextInput
+              size="sm"
+              data-autofocus
+              leftSection={<Search size={15} color="#64748B" />}
+              placeholder="Сканируйте IMEI / IMEI 2 / S/N с коробки…"
+              value={unitScanQuery}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setUnitScanQuery(val);
+                const trimmed = val.trim();
+                if (!trimmed) return;
+                if (isEsimEidBarcode(trimmed)) {
+                  notifications.show({
+                    color: 'orange',
+                    title: 'Это 32-значный EID чипа eSIM',
+                    message: 'Отсканируйте 15-значный IMEI или серийный номер S/N с коробки.',
+                  });
+                  setUnitScanQuery('');
+                  return;
+                }
+                const exactHit = findMatchingPreorderUnitByScan(
+                  unitPickerOrder.availableUnits,
+                  trimmed,
+                  false,
+                );
+                if (exactHit) {
+                  setSelectedUnitIdForPos(exactHit.unitId);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const hit = findMatchingPreorderUnitByScan(
+                    unitPickerOrder.availableUnits,
+                    unitScanQuery,
+                    true,
+                  );
+                  if (hit) {
+                    setSelectedUnitIdForPos(hit.unitId);
+                  }
+                }
+              }}
+              rightSection={
+                unitScanQuery ? (
+                  <ActionIcon
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    aria-label="Очистить скан"
+                    onClick={() => setUnitScanQuery('')}
+                  >
+                    <X size={13} />
+                  </ActionIcon>
+                ) : undefined
+              }
+            />
 
             <Radio.Group value={selectedUnitIdForPos} onChange={setSelectedUnitIdForPos}>
               <Stack gap="xs">
@@ -945,9 +1027,16 @@ export function PreordersPage({
                       <Radio
                         value={u.unitId}
                         label={
-                          <Text size="xs" fw={700} className="mono-imei">
-                            {u.imei || u.serialNo || u.unitId.slice(0, 8)}
-                          </Text>
+                          <Box>
+                            <Text size="xs" fw={700} className="mono-imei">
+                              {u.imei || u.serialNo || u.unitId.slice(0, 8)}
+                            </Text>
+                            {u.imei2 && u.imei2 !== u.imei && (
+                              <Text size="11px" c="dimmed" className="mono-imei">
+                                IMEI 2: {u.imei2}
+                              </Text>
+                            )}
+                          </Box>
                         }
                       />
                       <Badge

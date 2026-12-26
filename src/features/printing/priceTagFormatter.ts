@@ -1,4 +1,9 @@
 import type { StockRow } from '../../api/types';
+import {
+  extractColorFromText,
+  extractStorageFromText,
+  isAccessoryOrSparePartName,
+} from '../stock/tacDatabase';
 import type { PrintDataMap } from './types';
 
 export interface PriceTagStoreConfig {
@@ -21,6 +26,7 @@ export type PriceTagItemInput =
       oldPrice?: number | string | null;
       old_price?: number | string | null;
       imei?: string | null;
+      imei2?: string | null;
       serialNo?: string | null;
       serialOrImei?: string | null;
       sku?: string | null;
@@ -44,6 +50,10 @@ export type PriceTagItemInput =
       warranty?: string | null;
     };
 
+const WARRANTY_DEFAULTS_STORAGE_KEY = 'crm_warranty_defaults';
+const DEFAULT_NEW_DEVICE_WARRANTY_DAYS = 365;
+const DEFAULT_USED_DEVICE_WARRANTY_DAYS = 30;
+
 function cleanStr(val: unknown): string {
   if (val === undefined || val === null) return '';
   const s = String(val)
@@ -51,10 +61,104 @@ function cleanStr(val: unknown): string {
     .trim();
   if (!s) return '';
   const lower = s.toLowerCase();
-  if (lower === 'undefined' || lower === 'null' || lower === 'nan' || s === '—' || lower === 'без imei') {
+  if (
+    lower === 'undefined' ||
+    lower === 'null' ||
+    lower === 'nan' ||
+    s === '—' ||
+    lower === 'без imei'
+  ) {
     return '';
   }
   return s;
+}
+
+/**
+ * Убирает дублирование бренда вида «iCase · iCase ТЦ Союз» -> «iCase ТЦ Союз».
+ */
+export function dedupeStoreBrandPrefix(rawName: string | null | undefined): string {
+  const cleaned = cleanStr(rawName);
+  if (!cleaned) return '';
+  return cleaned
+    .replace(/^(?:iCase\s*[·•|\-–—]\s*)+(?=iCase(?![A-Za-zА-Яа-яЁё0-9]))/iu, '')
+    .trim();
+}
+
+/**
+ * Читает настроенные сроки гарантии магазина из localStorage (`crm_warranty_defaults`)
+ * без циклических зависимостей с модулем гарантии.
+ */
+export function readConfiguredWarrantyDays(): {
+  newDeviceDays: number;
+  usedDeviceDays: number;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      newDeviceDays: DEFAULT_NEW_DEVICE_WARRANTY_DAYS,
+      usedDeviceDays: DEFAULT_USED_DEVICE_WARRANTY_DAYS,
+    };
+  }
+  try {
+    const raw = window.localStorage.getItem(WARRANTY_DEFAULTS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        newDeviceDays: DEFAULT_NEW_DEVICE_WARRANTY_DAYS,
+        usedDeviceDays: DEFAULT_USED_DEVICE_WARRANTY_DAYS,
+      };
+    }
+    const parsed = JSON.parse(raw) as { newDeviceDays?: unknown; usedDeviceDays?: unknown };
+    const newDays = Number(parsed.newDeviceDays);
+    const usedDays = Number(parsed.usedDeviceDays);
+    return {
+      newDeviceDays:
+        Number.isFinite(newDays) && newDays >= 1 && newDays <= 3650
+          ? Math.round(newDays)
+          : DEFAULT_NEW_DEVICE_WARRANTY_DAYS,
+      usedDeviceDays:
+        Number.isFinite(usedDays) && usedDays >= 0 && usedDays <= 1825
+          ? Math.round(usedDays)
+          : DEFAULT_USED_DEVICE_WARRANTY_DAYS,
+    };
+  } catch {
+    return {
+      newDeviceDays: DEFAULT_NEW_DEVICE_WARRANTY_DAYS,
+      usedDeviceDays: DEFAULT_USED_DEVICE_WARRANTY_DAYS,
+    };
+  }
+}
+
+/**
+ * Форматирует срок гарантии в днях в человекочитаемую русскую строку:
+ * - 365 -> «Гарантия 1 год» / «1 год»
+ * - 730 -> «Гарантия 2 года» / «2 года»
+ * - 180 -> «Гарантия 6 мес.» / «6 мес.»
+ * - 30  -> «Гарантия 30 дней» / «30 дней»
+ * - 90  -> «Гарантия 90 дней» / «90 дней»
+ */
+export function formatWarrantyDaysLabel(days: number, withPrefix = true): string {
+  if (!Number.isFinite(days) || days <= 0) return 'Без гарантии';
+  const rounded = Math.round(days);
+  let period: string;
+  if (rounded === 365 || rounded === 366) {
+    period = '1 год';
+  } else if (rounded === 730 || rounded === 731) {
+    period = '2 года';
+  } else if (rounded === 180) {
+    period = '6 мес.';
+  } else {
+    const mod100 = rounded % 100;
+    const mod10 = rounded % 10;
+    const word =
+      mod100 >= 11 && mod100 <= 14
+        ? 'дней'
+        : mod10 === 1
+          ? 'день'
+          : mod10 >= 2 && mod10 <= 4
+            ? 'дня'
+            : 'дней';
+    period = `${rounded} ${word}`;
+  }
+  return withPrefix ? `Гарантия ${period}` : period;
 }
 
 export function parseRubAmount(raw: unknown): number {
@@ -112,11 +216,22 @@ export function formatPriceTagInputs(
 
   const model = cleanStr(rec.model) || cleanStr(rec.modelName);
   const category = cleanStr(rec.categoryName) || cleanStr(rec.category);
-  const storage = cleanStr(rec.storage) || cleanStr(rec.memory);
-  const color = cleanStr(rec.color);
+  const isAccessory =
+    isAccessoryOrSparePartName(model) || (Boolean(category) && isAccessoryOrSparePartName(category));
+
+  const storage =
+    cleanStr(rec.storage) ||
+    cleanStr(rec.memory) ||
+    (!isAccessory && model ? extractStorageFromText(model) : '');
+  const color =
+    cleanStr(rec.color) ||
+    (!isAccessory && model ? extractColorFromText(model) : '');
 
   const rawImei =
-    cleanStr(rec.imei) || cleanStr(rec.serialNo) || cleanStr(rec.serialOrImei);
+    cleanStr(rec.imei) ||
+    cleanStr(rec.imei2) ||
+    cleanStr(rec.serialNo) ||
+    cleanStr(rec.serialOrImei);
   const rawSku = cleanStr(rec.sku) || cleanStr(rec.barcode);
   const primaryCode = rawImei || rawSku;
 
@@ -135,11 +250,12 @@ export function formatPriceTagInputs(
   const isUsed =
     rawCondKind === 'used' ||
     rawCondLabel.toLowerCase() === 'used' ||
-    /б\/у|трейд|trade|витрин/i.test(rawCondLabel);
+    /б\/у|трейд|trade|витрин/iu.test(rawCondLabel);
 
-  const rawBattery = rec.batteryHealth !== undefined && rec.batteryHealth !== null
-    ? rec.batteryHealth
-    : rec.battery;
+  const rawBattery =
+    rec.batteryHealth !== undefined && rec.batteryHealth !== null
+      ? rec.batteryHealth
+      : rec.battery;
   const batteryDigits = parseBatteryPercent(rawBattery);
 
   const conditionDisplay = isUsed
@@ -194,11 +310,14 @@ export function formatPriceTagInputs(
 
   const storePoint = cleanStr(rec.pointName) || cleanStr(rec.storeName);
   const cfgStore = cleanStr(ctx.storeName);
-  const storeName = cfgStore || storePoint || 'iCase';
+  const storeName = dedupeStoreBrandPrefix(cfgStore || storePoint) || 'iCase';
   const storeAddress = cleanStr(ctx.storeAddress);
   const storePhone = cleanStr(ctx.storePhone);
+
+  const warrantyCfg = readConfiguredWarrantyDays();
+  const defaultWarrantyDays = isUsed ? warrantyCfg.usedDeviceDays : warrantyCfg.newDeviceDays;
   const warrantyText =
-    cleanStr(rec.warranty) || (isUsed ? 'Гарантия 90 дней' : 'Гарантия 1 год');
+    cleanStr(rec.warranty) || formatWarrantyDaysLabel(defaultWarrantyDays, true);
   const nowStr = new Date().toLocaleDateString('ru-RU');
 
   const qty = Math.max(1, Number(rec.qty) || 1);

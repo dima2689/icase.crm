@@ -444,6 +444,7 @@ export interface ReceiveStockLineInput {
   serialOrImei: string;
   quantity: number;
   imei?: string;
+  imei2?: string;
   condition: 'new' | 'used';
   batteryHealth?: number | null;
   storage?: string;
@@ -884,7 +885,9 @@ export interface PreorderNoteMetadata {
 
 export interface PreorderAvailableUnitOption {
   unitId: string;
+  productId?: string;
   imei: string;
+  imei2?: string;
   serialNo: string;
   status: 'reserved' | 'in_stock';
   warehouseId: string;

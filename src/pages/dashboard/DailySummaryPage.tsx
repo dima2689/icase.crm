@@ -18,6 +18,7 @@ import {
   Skeleton,
   Stack,
   Text,
+  TextInput,
   ThemeIcon,
   Title,
   Tooltip,
@@ -37,6 +38,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingCart,
   Store,
@@ -46,7 +48,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAnalyticsData } from '../../api/analytics';
-import { parsePreorderNote, usePreorders } from '../../api/preorders';
+import { findMatchingPreorderUnitByScan, parsePreorderNote, usePreorders } from '../../api/preorders';
+import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
 import { useRepairsList } from '../../api/repairs';
 import { useReceiptsList } from '../../api/shifts';
 import { setStockUnitStatus, useStockList } from '../../api/stock';
@@ -192,6 +195,7 @@ export function DailySummaryPage({
   const [planInputValue, setPlanInputValue] = useState<number>(150_000);
   const [unitPickerOrder, setUnitPickerOrder] = useState<PreorderRecord | null>(null);
   const [selectedUnitIdForPos, setSelectedUnitIdForPos] = useState<string>('');
+  const [unitScanQuery, setUnitScanQuery] = useState<string>('');
   const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
     loadStockReservationsMap(),
   );
@@ -510,7 +514,7 @@ export function DailySummaryPage({
       rawNote: order.rawNote,
       cleanComment: parsed.cleanComment,
       noteMeta: parsed.meta,
-      productId: order.productId,
+      productId: chosenUnit?.productId || order.productId,
       productName: order.displayModelName,
       unitId: chosenUnit?.unitId ?? order.unitId,
       imei: chosenUnit?.imei ?? order.reservedImei,
@@ -531,6 +535,7 @@ export function DailySummaryPage({
       const defaultUnit =
         order.availableUnits.find((u) => u.unitId === order.unitId) ?? order.availableUnits[0];
       setSelectedUnitIdForPos(defaultUnit?.unitId ?? '');
+      setUnitScanQuery('');
       setUnitPickerOrder(order);
       return;
     }
@@ -1298,6 +1303,63 @@ export function DailySummaryPage({
               {unitPickerOrder.displayModelName} · Клиент: <b>{unitPickerOrder.customerName}</b>
             </Text>
 
+            <TextInput
+              size="sm"
+              data-autofocus
+              leftSection={<Search size={15} color="#64748B" />}
+              placeholder="Сканируйте IMEI / IMEI 2 / S/N с коробки…"
+              value={unitScanQuery}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setUnitScanQuery(val);
+                const trimmed = val.trim();
+                if (!trimmed) return;
+                if (isEsimEidBarcode(trimmed)) {
+                  notifications.show({
+                    color: 'orange',
+                    title: 'Это 32-значный EID чипа eSIM',
+                    message: 'Отсканируйте 15-значный IMEI или серийный номер S/N с коробки.',
+                  });
+                  setUnitScanQuery('');
+                  return;
+                }
+                const exactHit = findMatchingPreorderUnitByScan(
+                  unitPickerOrder.availableUnits,
+                  trimmed,
+                  false,
+                );
+                if (exactHit) {
+                  setSelectedUnitIdForPos(exactHit.unitId);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const hit = findMatchingPreorderUnitByScan(
+                    unitPickerOrder.availableUnits,
+                    unitScanQuery,
+                    true,
+                  );
+                  if (hit) {
+                    setSelectedUnitIdForPos(hit.unitId);
+                  }
+                }
+              }}
+              rightSection={
+                unitScanQuery ? (
+                  <ActionIcon
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    aria-label="Очистить скан"
+                    onClick={() => setUnitScanQuery('')}
+                  >
+                    <X size={13} />
+                  </ActionIcon>
+                ) : undefined
+              }
+            />
+
             <Radio.Group value={selectedUnitIdForPos} onChange={setSelectedUnitIdForPos}>
               <Stack gap="xs">
                 {unitPickerOrder.availableUnits.map((u) => (
@@ -1306,16 +1368,25 @@ export function DailySummaryPage({
                     p="xs"
                     radius="md"
                     withBorder
-                    style={{ borderColor: '#E2E8F0', cursor: 'pointer' }}
+                    style={{
+                      borderColor: selectedUnitIdForPos === u.unitId ? '#2563EB' : '#E2E8F0',
+                      backgroundColor: selectedUnitIdForPos === u.unitId ? '#EFF6FF' : '#FFFFFF',
+                      cursor: 'pointer',
+                    }}
                     onClick={() => setSelectedUnitIdForPos(u.unitId)}
                   >
                     <Radio
                       value={u.unitId}
                       label={
-                        <Group gap="xs">
+                        <Group gap="xs" wrap="wrap">
                           <Text size="xs" fw={600} className="mono-imei">
                             {u.imei || u.serialNo || u.unitId}
                           </Text>
+                          {u.imei2 && u.imei2 !== u.imei && (
+                            <Text size="11px" c="dimmed" className="mono-imei">
+                              IMEI 2: {u.imei2}
+                            </Text>
+                          )}
                           {u.price != null && (
                             <Text size="xs" c="dimmed" className="tabular-nums">
                               {formatMoney(u.price)}

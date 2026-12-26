@@ -7,6 +7,12 @@ import {
   toKopeks,
 } from '../utils/format';
 import { isOwnerOrAdminUser } from '../auth/permissions';
+import { normalizeSerialComparisonKey } from '../features/pos/posSerialPromptConfig';
+import {
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../utils/barcodeClassifier';
+import { buildLayoutVariants } from '../utils/keyboardLayout';
 import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
 import {
   canEditClientDiscount,
@@ -153,26 +159,11 @@ export function matchClientQuery(client: ClientRecord, rawQuery: string): Client
     return { matched: true, matchedCode: null };
   }
 
-  const qLower = trimmed.toLowerCase();
-  const qDigits = trimmed.replace(/\D+/g, '');
-  const qAlnumUpper = trimmed.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  const isPhoneOrDigitsOnly = /^[+\d\s().-]+$/.test(trimmed);
-
-  // 1. Точный и частичный поиск по IMEI / S/N устройств клиента
-  if (qAlnumUpper.length >= 4 || qDigits.length >= 5) {
-    for (const code of client.deviceCodes) {
-      const codeCleanUpper = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-      const codeDigits = code.replace(/\D+/g, '');
-      if (
-        (qDigits.length >= 5 && codeDigits.includes(qDigits)) ||
-        (qAlnumUpper.length >= 4 && !isPhoneOrDigitsOnly && codeCleanUpper.includes(qAlnumUpper))
-      ) {
-        return { matched: true, matchedCode: code };
-      }
-    }
+  // 32-значный EID чипа eSIM никогда не должен матчиться на хвосты телефонов или IMEI
+  if (isEsimEidBarcode(trimmed)) {
+    return { matched: false, matchedCode: null };
   }
 
-  // 2. Поиск по телефону в любом формате (+7..., 8..., скобки, дефисы, без префикса)
   const phoneKeys = [extractPhone10(client.phone) || client.phone.replace(/\D+/g, '')];
   if (client.phone2) {
     phoneKeys.push(extractPhone10(client.phone2) || client.phone2.replace(/\D+/g, ''));
@@ -181,22 +172,6 @@ export function matchClientQuery(client: ClientRecord, rawQuery: string): Client
     .filter(Boolean)
     .flatMap((p) => (p.length === 10 ? [p, `7${p}`, `8${p}`] : [p]));
 
-  if (isPhoneOrDigitsOnly && qDigits.length >= 3) {
-    if (qDigits.length <= 11 && validPhoneVariants.some((variant) => variant.includes(qDigits))) {
-      return { matched: true, matchedCode: null };
-    }
-    // Если введено 4+ цифр и не совпало с телефоном, проверим также серийники с коротким хвостом
-    if (qDigits.length >= 4) {
-      for (const code of client.deviceCodes) {
-        if (code.replace(/\D+/g, '').includes(qDigits)) {
-          return { matched: true, matchedCode: code };
-        }
-      }
-    }
-    return { matched: false, matchedCode: null };
-  }
-
-  // 3. Полнотекстовый поиск по ФИО, заметке, email, источнику, тегам + смешанный запрос "Иван 4567"
   const textHaystack = [
     client.name,
     client.email,
@@ -209,36 +184,96 @@ export function matchClientQuery(client: ClientRecord, rawQuery: string): Client
     .join(' ')
     .toLowerCase();
 
-  const tokens = qLower.split(/\s+/).filter(Boolean);
-  let matchedDeviceCode: string | null = null;
+  const queryVariants = buildLayoutVariants(trimmed);
 
-  const allTokensMatch = tokens.every((token) => {
-    if (textHaystack.includes(token)) return true;
-    const tokenDigits = token.replace(/\D+/g, '');
-    if (
-      tokenDigits.length >= 3 &&
-      tokenDigits.length <= 11 &&
-      validPhoneVariants.some((variant) => variant.includes(tokenDigits))
-    ) {
-      return true;
-    }
-    const tokenAlnum = token.replace(/[^a-z0-9]/gi, '').toUpperCase();
-    if (tokenAlnum.length >= 4) {
-      const hit = client.deviceCodes.find((c) =>
-        c.replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes(tokenAlnum),
-      );
-      if (hit) {
-        matchedDeviceCode = hit;
-        return true;
+  for (const qVariant of queryVariants) {
+    const qLower = qVariant.toLowerCase();
+    const qDigits = qVariant.replace(/\D+/g, '');
+    const qAlnumUpper = qVariant.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const qSerialKey = normalizeSerialComparisonKey(qVariant);
+    const isPhoneOrDigitsOnly = /^[+\d\s().\-]+$/.test(qVariant);
+
+    // 1. Точный (включая коробочный S+Serial / 1P MPN / IMEI2) и частичный поиск по кодам устройств клиента
+    if (qSerialKey.length >= 4 || qAlnumUpper.length >= 4 || qDigits.length >= 5) {
+      for (const code of client.deviceCodes) {
+        if (areSerialOrImeiCodesEquivalent(qVariant, code)) {
+          return { matched: true, matchedCode: code };
+        }
+        const codeCleanUpper = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const codeSerialKey = normalizeSerialComparisonKey(code);
+        const codeDigits = code.replace(/\D+/g, '');
+        if (
+          (qDigits.length >= 5 && codeDigits.includes(qDigits)) ||
+          (!isPhoneOrDigitsOnly &&
+            ((qSerialKey.length >= 4 &&
+              (codeCleanUpper.includes(qSerialKey) || codeSerialKey.includes(qSerialKey))) ||
+              (qAlnumUpper.length >= 4 && codeCleanUpper.includes(qAlnumUpper))))
+        ) {
+          return { matched: true, matchedCode: code };
+        }
       }
     }
-    return false;
-  });
 
-  return {
-    matched: allTokensMatch,
-    matchedCode: allTokensMatch ? matchedDeviceCode : null,
-  };
+    // 2. Поиск по телефону в любом формате (+7..., 8..., скобки, дефисы, без префикса)
+    if (isPhoneOrDigitsOnly && qDigits.length >= 3) {
+      if (qDigits.length <= 11 && validPhoneVariants.some((variant) => variant.includes(qDigits))) {
+        return { matched: true, matchedCode: null };
+      }
+      if (qDigits.length >= 4) {
+        for (const code of client.deviceCodes) {
+          if (code.replace(/\D+/g, '').includes(qDigits)) {
+            return { matched: true, matchedCode: code };
+          }
+        }
+      }
+      continue;
+    }
+
+    // 3. Полнотекстовый поиск по ФИО, заметке, email, источнику, тегам + смешанный запрос («Иван 4567» / «Bdfy SDX3FRDHNN73F»)
+    const tokens = qLower.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+
+    let matchedDeviceCode: string | null = null;
+    const allTokensMatch = tokens.every((token) => {
+      if (textHaystack.includes(token)) return true;
+      const tokenDigits = token.replace(/\D+/g, '');
+      if (
+        tokenDigits.length >= 3 &&
+        tokenDigits.length <= 11 &&
+        validPhoneVariants.some((variant) => variant.includes(tokenDigits))
+      ) {
+        return true;
+      }
+      const tokenSerialKey = normalizeSerialComparisonKey(token);
+      const tokenAlnum = token.replace(/[^a-z0-9]/gi, '').toUpperCase();
+      if (tokenSerialKey.length >= 4 || tokenAlnum.length >= 4) {
+        const hit = client.deviceCodes.find((c) => {
+          if (areSerialOrImeiCodesEquivalent(token, c)) return true;
+          const cUpper = c.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          const cKey = normalizeSerialComparisonKey(c);
+          return (
+            (tokenSerialKey.length >= 4 &&
+              (cUpper.includes(tokenSerialKey) || cKey.includes(tokenSerialKey))) ||
+            (tokenAlnum.length >= 4 && cUpper.includes(tokenAlnum))
+          );
+        });
+        if (hit) {
+          matchedDeviceCode = hit;
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (allTokensMatch) {
+      return {
+        matched: true,
+        matchedCode: matchedDeviceCode,
+      };
+    }
+  }
+
+  return { matched: false, matchedCode: null };
 }
 
 export async function fetchClientsList(): Promise<ClientRecord[]> {
@@ -286,7 +321,7 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
           supabase
             .from('sale_items')
             .select('sale_id,unit_id,serial')
-            .not('serial', 'is', null)
+            .or('serial.not.is.null,unit_id.not.is.null')
             .order('id', { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
         );
@@ -385,6 +420,7 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
     bumpDate(b, String(s.created_at ?? ''));
   }
 
+  const soldUnitToCustomer = new Map<string, string>();
   for (const item of saleItemsRows) {
     const sid = String(item.sale_id ?? '');
     const cid = saleToCustomer.get(sid);
@@ -392,6 +428,47 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
     const serial = String(item.serial ?? '').trim();
     if (serial) {
       ensureBucket(cid).codes.add(serial);
+    }
+    const uid = item.unit_id ? String(item.unit_id).trim() : '';
+    if (uid) {
+      soldUnitToCustomer.set(uid, cid);
+    }
+  }
+
+  // Обогащаем коды устройств клиента вторым IMEI (eSIM/Dual-SIM) и S/N из таблицы units
+  if (soldUnitToCustomer.size > 0) {
+    try {
+      const allowedCols = await resolveAllowedColumns();
+      const unitCols = allowedCols.units?.includes('imei2')
+        ? 'id,imei,imei2,serial_no'
+        : 'id,imei,serial_no';
+      const soldUnitIds = Array.from(soldUnitToCustomer.keys());
+      const CHUNK_SIZE = 400;
+      const chunks: string[][] = [];
+      for (let i = 0; i < soldUnitIds.length; i += CHUNK_SIZE) {
+        chunks.push(soldUnitIds.slice(i, i + CHUNK_SIZE));
+      }
+      const unitChunks = await Promise.all(
+        chunks.map((chunk) =>
+          safeRows(() => supabase.from('units').select(unitCols).in('id', chunk)),
+        ),
+      );
+      for (const rowsChunk of unitChunks) {
+        for (const u of rowsChunk) {
+          const uid = String(u.id ?? '').trim();
+          const cid = soldUnitToCustomer.get(uid);
+          if (!cid) continue;
+          const bucket = ensureBucket(cid);
+          const imei1 = String(u.imei ?? '').trim();
+          const imei2 = String(u.imei2 ?? '').trim();
+          const sn = String(u.serial_no ?? '').trim();
+          if (imei1) bucket.codes.add(imei1);
+          if (imei2) bucket.codes.add(imei2);
+          if (sn) bucket.codes.add(sn);
+        }
+      }
+    } catch {
+      // В оффлайн-режиме или при ограниченной схеме остаются основные коды из sale_items.serial
     }
   }
 
@@ -583,7 +660,11 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
         ? safeRows(() =>
             supabase
               .from('units')
-              .select('id,imei,serial_no')
+              .select(
+                allowedCols.units?.includes('imei2')
+                  ? 'id,imei,imei2,serial_no'
+                  : 'id,imei,serial_no',
+              )
               .in('id', missingSerialUnitIds),
           )
         : Promise.resolve([]),
@@ -592,7 +673,7 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
     returnItemsRows = fetchedReturnItems;
     for (const u of fetchedUnits) {
       const uid = String(u.id ?? '');
-      const code = String(u.imei ?? u.serial_no ?? '').trim();
+      const code = String(u.imei || u.imei2 || u.serial_no || '').trim();
       if (uid && code) unitSerialFallback.set(uid, code);
     }
   }

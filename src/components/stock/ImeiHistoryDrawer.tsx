@@ -148,7 +148,11 @@ export function ImeiHistoryDrawer({
     try {
       await printByTemplateType(kind, [
         stockRowToPrintData(row, {
-          storeName: currentStore?.name ? `iCase · ${currentStore.name}` : row.pointName || 'iCase',
+          storeName: currentStore?.name
+            ? currentStore.name.toLowerCase().includes('icase')
+              ? currentStore.name
+              : `iCase · ${currentStore.name}`
+            : row.pointName || 'iCase',
           storeAddress: currentStore?.address || '',
           storePhone: currentStore?.phone || '',
         }),
@@ -302,6 +306,7 @@ export function ImeiHistoryDrawer({
                                 variant="subtle"
                                 color={copied ? 'teal' : 'blue'}
                                 onClick={copy}
+                                aria-label="Копировать IMEI"
                               >
                                 {copied ? <Check size={13} /> : <Copy size={13} />}
                               </ActionIcon>
@@ -311,6 +316,97 @@ export function ImeiHistoryDrawer({
                       )}
                     </Group>
                   </Paper>
+
+                  {row.imei2 && row.imei2 !== row.codeDisplay && row.imei2 !== row.imei && (
+                    <Paper px="xs" py={4}>
+                      <Group gap={6} wrap="nowrap">
+                        <Text size="xs" c="dimmed">
+                          IMEI 2:
+                        </Text>
+                        <Text size="xs" fw={700} className="mono-imei">
+                          {row.imei2}
+                        </Text>
+                        <CopyButton value={row.imei2} timeout={1500}>
+                          {({ copied, copy }) => (
+                            <Tooltip label={copied ? 'Скопировано' : 'Копировать IMEI 2'}>
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color={copied ? 'teal' : 'blue'}
+                                onClick={copy}
+                                aria-label="Копировать IMEI 2"
+                              >
+                                {copied ? <Check size={13} /> : <Copy size={13} />}
+                              </ActionIcon>
+                            </Tooltip>
+                          )}
+                        </CopyButton>
+                      </Group>
+                    </Paper>
+                  )}
+
+                  {row.serialNo &&
+                    row.serialNo !== row.codeDisplay &&
+                    row.serialNo !== row.imei &&
+                    row.serialNo !== row.imei2 && (
+                      <Paper px="xs" py={4}>
+                        <Group gap={6} wrap="nowrap">
+                          <Text size="xs" c="dimmed">
+                            S/N:
+                          </Text>
+                          <Text size="xs" fw={700} className="mono-imei">
+                            {row.serialNo}
+                          </Text>
+                          <CopyButton value={row.serialNo} timeout={1500}>
+                            {({ copied, copy }) => (
+                              <Tooltip label={copied ? 'Скопировано' : 'Копировать S/N'}>
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  color={copied ? 'teal' : 'blue'}
+                                  onClick={copy}
+                                  aria-label="Копировать S/N"
+                                >
+                                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                          </CopyButton>
+                        </Group>
+                      </Paper>
+                    )}
+
+                  {row.barcode &&
+                    row.barcode !== row.codeDisplay &&
+                    row.barcode !== row.imei &&
+                    row.barcode !== row.imei2 &&
+                    row.barcode !== row.serialNo && (
+                      <Paper px="xs" py={4}>
+                        <Group gap={6} wrap="nowrap">
+                          <Text size="xs" c="dimmed">
+                            EAN:
+                          </Text>
+                          <Text size="xs" fw={700} className="mono-imei">
+                            {row.barcode}
+                          </Text>
+                          <CopyButton value={row.barcode} timeout={1500}>
+                            {({ copied, copy }) => (
+                              <Tooltip label={copied ? 'Скопировано' : 'Копировать штрихкод'}>
+                                <ActionIcon
+                                  size="xs"
+                                  variant="subtle"
+                                  color={copied ? 'teal' : 'blue'}
+                                  onClick={copy}
+                                  aria-label="Копировать штрихкод"
+                                >
+                                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                          </CopyButton>
+                        </Group>
+                      </Paper>
+                    )}
 
                   <Badge
                     color={row.conditionKind === 'used' ? 'orange' : 'blue'}

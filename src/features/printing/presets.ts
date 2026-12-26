@@ -7,10 +7,17 @@ import type {
   StockRow,
 } from '../../api/types';
 import { PREORDER_PAYMENT_METHOD_LABELS } from '../../api/types';
-import { extractColorFromText, extractStorageFromText } from '../stock/tacDatabase';
+import {
+  extractColorFromText,
+  extractStorageFromText,
+  isAccessoryOrSparePartName,
+} from '../stock/tacDatabase';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import {
+  dedupeStoreBrandPrefix,
   formatPriceTagInputs,
+  formatWarrantyDaysLabel,
+  readConfiguredWarrantyDays,
   type PriceTagStoreConfig,
 } from './priceTagFormatter';
 import type {
@@ -1839,14 +1846,41 @@ export function receivedLineToPrintData(
   storeName = 'iCase',
   docNum = '',
 ): PrintDataMap {
-  const code = (line.serialOrImei || line.imei || '').trim() || '000000000000000';
+  const rawSerialCode = (line.serialOrImei || line.imei || line.imei2 || '').trim();
+  const rawEan = (line.boxEan ?? '').trim();
+  const primaryCode = rawSerialCode || rawEan;
+  const code =
+    primaryCode.replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, '') || '000000000000000';
   const today = new Date().toLocaleDateString('ru-RU');
-  const resolvedMemory = (line.storage ?? '').trim() || extractStorageFromText(line.modelName);
-  const resolvedColor = (line.color ?? '').trim() || extractColorFromText(line.modelName);
+  const isAccessory = isAccessoryOrSparePartName(line.modelName);
+  const resolvedMemory =
+    (line.storage ?? '').trim() ||
+    (!isAccessory ? extractStorageFromText(line.modelName) : '');
+  const resolvedColor =
+    (line.color ?? '').trim() ||
+    (!isAccessory ? extractColorFromText(line.modelName) : '');
   const isUsed = line.condition === 'used';
+  const warrantyCfg = readConfiguredWarrantyDays();
+  const warrantyDays = isUsed ? warrantyCfg.usedDeviceDays : warrantyCfg.newDeviceDays;
+  const imeiShort =
+    rawSerialCode.length > 6
+      ? `IMEI •••• ${rawSerialCode.slice(-4)}`
+      : rawSerialCode
+        ? `S/N: ${rawSerialCode}`
+        : rawEan
+          ? `EAN: ${rawEan}`
+          : '';
+  const imeiLine = rawSerialCode
+    ? `IMEI/SN: ${rawSerialCode}`
+    : rawEan
+      ? `EAN: ${rawEan}`
+      : '';
+  const cleanStoreName = dedupeStoreBrandPrefix(storeName) || 'iCase';
+
   return {
     ...DEFAULT_SAMPLE_DATA,
     model: line.modelName,
+    storage: resolvedMemory,
     memory: resolvedMemory,
     color: resolvedColor,
     condition: isUsed ? 'Б/У отличное' : 'Новый',
@@ -1854,14 +1888,26 @@ export function receivedLineToPrintData(
       isUsed && line.batteryHealth != null
         ? `АКБ ${line.batteryHealth}%`
         : '',
-    imei: code,
+    imei: rawSerialCode || code,
+    imei_short: imeiShort,
+    imei_line: imeiLine,
+    code_caption: primaryCode,
     barcode_imei: code,
+    barcode_ean13: rawEan,
+    qr_code: primaryCode || 'iCase',
+    sku: (line.boxMpn ?? '').trim() || rawEan,
     price: formatMoney(line.retailPrice),
     old_price: '',
-    store_name: storeName,
+    discount: '',
+    comment: (line.note ?? '').trim(),
+    defect: (line.diagnostics ?? '').trim(),
+    store_name: cleanStoreName,
     date: today,
     doc_number: docNum || 'ПН',
-    warranty_period: isUsed ? '30 дней' : '1 год',
+    warranty: formatWarrantyDaysLabel(warrantyDays, true),
+    warranty_period: formatWarrantyDaysLabel(warrantyDays, false),
+    preorder_specs: [resolvedMemory, resolvedColor].filter(Boolean).join(' · '),
+    preorder_note: (line.note ?? '').trim(),
     total_sum: formatMoney(line.retailPrice),
   };
 }
@@ -1904,7 +1950,11 @@ export function receiptToWarrantyPrintData(
     barcode_imei: barcodeVal.replace(/\s+/g, '') || '000000000000000',
     price: formatMoney(receipt.total || itemNet),
     old_price: '',
-    store_name: `iCase · ${receipt.storeName}`,
+    store_name: dedupeStoreBrandPrefix(
+      receipt.storeName.toLowerCase().includes('icase')
+        ? receipt.storeName
+        : `iCase · ${receipt.storeName}`,
+    ) || 'iCase',
     date: formatDateTime(receipt.createdAt),
     doc_number: `Чек №${receipt.saleNum}`,
     client_name: receipt.customerName || 'Частный покупатель',

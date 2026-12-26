@@ -1,8 +1,18 @@
+import { normalizeSerialComparisonKey } from '../features/pos/posSerialPromptConfig';
 import {
   areColorsEquivalent,
   extractColorFromText,
+  extractStorageFromText,
+  findMatchingSerializedDeviceProducts,
+  inferBrandFromModelName,
+  isAccessoryOrSparePartName,
   stripRecognizedColorsFromText,
 } from '../features/stock/tacDatabase';
+import {
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../utils/barcodeClassifier';
+import { buildLayoutVariants } from '../utils/keyboardLayout';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { extractPhone10, formatPhoneDisplay, fromKopeks, toKopeks } from '../utils/format';
@@ -173,6 +183,284 @@ export function composePreorderModelTitle(
   }
 
   return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+
+export interface PreorderUnitCandidateProduct {
+  id: string;
+  name: string;
+  memory?: string;
+  color?: string;
+  condition?: string;
+  trackSerial?: boolean;
+  units: PreorderAvailableUnitOption[];
+}
+
+function isUsedConditionMarker(text: string | null | undefined): boolean {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  return /(?<![a-zа-яё0-9])(?:б\/у|бу|used|трейд[\s\-]*ин|trade[\s\-]*in|витрин)/iu.test(s);
+}
+
+/**
+ * Подбирает реальные свободные экземпляры склада (`units`) под ожидающий предзаказ,
+ * включая кросс-вариантные карточки (например, предзаказ был создан до прихода на «iPhone 16 Pro 256GB Пустынный титан»,
+ * а на склад принят канонический вариант «Apple iPhone 16 Pro 256GB Desert Titanium»).
+ * Строго блокирует аксессуары, Б/У на новый предзаказ, чужую память (128GB vs 256GB) и чужой цвет.
+ */
+export function matchCompatibleUnitsForPreorder(
+  params: {
+    primaryProductId?: string | null;
+    displayModelName: string;
+    memory?: string | null;
+    color?: string | null;
+    reservedUnitId?: string | null;
+    reservedUnit?: PreorderAvailableUnitOption | null;
+  },
+  catalogProducts: readonly PreorderUnitCandidateProduct[],
+): PreorderAvailableUnitOption[] {
+  const targetTitle = String(params.displayModelName ?? '').trim();
+  const primaryPid = String(params.primaryProductId ?? '').trim();
+  const reservedUid = String(params.reservedUnitId ?? '').trim();
+
+  const targetIsAccessory = isAccessoryOrSparePartName(targetTitle);
+  const targetIsUsed = isUsedConditionMarker(targetTitle);
+  const targetStorage =
+    normalizeMemoryLabel(params.memory) ||
+    normalizeMemoryLabel(extractStorageFromText(targetTitle));
+  const targetColor = (String(params.color ?? '').trim() || extractColorFromText(targetTitle)).trim();
+
+  const out: PreorderAvailableUnitOption[] = [];
+  const seenUnitIds = new Set<string>();
+
+  const pushUnit = (u: PreorderAvailableUnitOption, fallbackProductId: string) => {
+    if (!u.unitId || seenUnitIds.has(u.unitId)) return;
+    if (u.status !== 'in_stock' && u.unitId !== reservedUid) return;
+    seenUnitIds.add(u.unitId);
+    out.push({
+      ...u,
+      productId: u.productId || fallbackProductId,
+    });
+  };
+
+  // Явно зарезервированный в БД экземпляр под этот предзаказ всегда идёт первым
+  if (params.reservedUnit && reservedUid && params.reservedUnit.unitId === reservedUid) {
+    pushUnit(params.reservedUnit, params.reservedUnit.productId || primaryPid);
+  }
+
+  const isProductSpecCompatible = (
+    prod: PreorderUnitCandidateProduct,
+    isDirectProduct: boolean,
+  ): boolean => {
+    if (!targetIsAccessory && prod.trackSerial === false) return false;
+    if (isAccessoryOrSparePartName(prod.name) !== targetIsAccessory) return false;
+
+    const prodIsUsed = isUsedConditionMarker(prod.condition) || isUsedConditionMarker(prod.name);
+    if (prodIsUsed !== targetIsUsed) return false;
+
+    const prodStorage =
+      normalizeMemoryLabel(prod.memory) ||
+      normalizeMemoryLabel(extractStorageFromText(prod.name));
+    if (targetStorage) {
+      if (prodStorage) {
+        if (prodStorage !== targetStorage) return false;
+      } else if (!isDirectProduct) {
+        return false;
+      }
+    } else if (prodStorage && !isDirectProduct) {
+      return false;
+    }
+
+    const prodColor = (String(prod.color ?? '').trim() || extractColorFromText(prod.name)).trim();
+    if (targetColor) {
+      if (prodColor) {
+        const sameColor =
+          prodColor.toLowerCase() === targetColor.toLowerCase() ||
+          areColorsEquivalent(targetColor, prodColor);
+        if (!sameColor) return false;
+      } else if (!isDirectProduct) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  // 1. Сначала проверяем прямо привязанный product_id (если его характеристики не противоречат чипсам предзаказа)
+  if (primaryPid) {
+    const directProd = catalogProducts.find((p) => p.id === primaryPid);
+    if (directProd && isProductSpecCompatible(directProd, true)) {
+      for (const u of directProd.units) {
+        pushUnit(u, directProd.id);
+      }
+    }
+  }
+
+  // 2. Кросс-вариантный поиск по серийным моделям с тем же семейством/модификатором (Pro/Max/Ultra), памятью и билингвальным цветом
+  if (targetTitle.length >= 2 && catalogProducts.length > 0) {
+    const matchedModels = targetIsAccessory
+      ? catalogProducts.filter(
+          (p) =>
+            p.name.trim().replace(/\s+/g, ' ').toLowerCase() ===
+            targetTitle.replace(/\s+/g, ' ').toLowerCase(),
+        )
+      : findMatchingSerializedDeviceProducts(
+          {
+            tac: '',
+            source: 'builtin',
+            brand: inferBrandFromModelName(targetTitle) || 'Apple',
+            model: targetTitle,
+            storage: targetStorage || undefined,
+            color: targetColor || undefined,
+          },
+          catalogProducts,
+        );
+
+    for (const candProd of matchedModels) {
+      if (candProd.id === primaryPid) continue;
+      if (!isProductSpecCompatible(candProd, false)) continue;
+      for (const u of candProd.units) {
+        pushUnit(u, candProd.id);
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Мгновенный подбор конкретного экземпляра предзаказа по скану штрихкода коробки
+ * (IMEI, IMEI 2, Apple S+Serial, русская раскладка ЙЦУКЕН и защита от 32-значного eSIM EID).
+ */
+export function findMatchingPreorderUnitByScan(
+  units: readonly PreorderAvailableUnitOption[],
+  rawScan: string,
+  allowPartial = false,
+): PreorderAvailableUnitOption | null {
+  const trimmed = rawScan.trim();
+  if (!trimmed || units.length === 0) return null;
+  if (isEsimEidBarcode(trimmed)) return null;
+
+  const variants = buildLayoutVariants(trimmed);
+
+  // Проход 1: точное эквивалентное совпадение штрихкода (безопасно срабатывает сразу на onChange сканера)
+  for (const variant of variants) {
+    for (const u of units) {
+      const codes = [u.imei, u.imei2 ?? '', u.serialNo].filter(Boolean);
+      if (codes.some((code) => areSerialOrImeiCodesEquivalent(variant, code))) {
+        return u;
+      }
+    }
+  }
+
+  if (!allowPartial) return null;
+
+  // Проход 2: однозначное совпадение по хвосту от 4 символов (по Enter)
+  for (const variant of variants) {
+    const serialKey = normalizeSerialComparisonKey(variant);
+    const digits = variant.replace(/\D+/g, '');
+    if (serialKey.length < 4 && digits.length < 4) continue;
+
+    const hits = units.filter((u) => {
+      const codes = [u.imei, u.imei2 ?? '', u.serialNo].filter(Boolean);
+      return codes.some((code) => {
+        const cKey = normalizeSerialComparisonKey(code);
+        const cDigits = code.replace(/\D+/g, '');
+        return (
+          (serialKey.length >= 4 && cKey.includes(serialKey)) ||
+          (digits.length >= 4 && cDigits.includes(digits))
+        );
+      });
+    });
+
+    if (hits.length === 1) {
+      return hits[0];
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Поиск предзаказа по № ПЗ, ФИО, телефону, модели, зарезервированному/доступному IMEI, IMEI 2, S+Serial
+ * с автоматической конвертацией русской раскладки ЙЦУКЕН и защитой от 32-значного EID.
+ */
+export function matchPreorderQuery(order: PreorderRecord, rawQuery: string): boolean {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return true;
+  if (isEsimEidBarcode(trimmed)) return false;
+
+  const phone10 = extractPhone10(order.customerPhone) || order.customerPhone.replace(/\D+/g, '');
+  const phoneVariants = phone10
+    ? phone10.length === 10
+      ? [phone10, `7${phone10}`, `8${phone10}`]
+      : [phone10]
+    : [];
+
+  const allCodes = [
+    order.reservedImei,
+    order.reservedSerialNo,
+    ...order.availableUnits.flatMap((u) => [u.imei, u.imei2 ?? '', u.serialNo]),
+  ].filter(Boolean);
+
+  const haystack = [
+    order.num,
+    order.customerName,
+    order.customerPhoneDisplay,
+    order.displayModelName,
+    order.productName,
+    order.specsSummary,
+    order.comment,
+    ...allCodes,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  for (const variant of buildLayoutVariants(trimmed)) {
+    const qLower = variant.toLowerCase();
+    const digits = variant.replace(/\D+/g, '');
+    const serialKey = normalizeSerialComparisonKey(variant);
+
+    if (haystack.includes(qLower)) return true;
+
+    if (
+      digits.length >= 3 &&
+      digits.length <= 11 &&
+      phoneVariants.some((pv) => pv.includes(digits))
+    ) {
+      return true;
+    }
+
+    if (serialKey.length >= 4) {
+      const codeHit = allCodes.some(
+        (code) =>
+          areSerialOrImeiCodesEquivalent(variant, code) ||
+          normalizeSerialComparisonKey(code).includes(serialKey),
+      );
+      if (codeHit) return true;
+    }
+
+    const tokens = qLower.split(/\s+/).filter(Boolean);
+    if (
+      tokens.length > 1 &&
+      tokens.every((tok) => {
+        if (haystack.includes(tok)) return true;
+        const tokDigits = tok.replace(/\D+/g, '');
+        if (
+          tokDigits.length >= 3 &&
+          tokDigits.length <= 11 &&
+          phoneVariants.some((pv) => pv.includes(tokDigits))
+        ) {
+          return true;
+        }
+        return allCodes.some((code) => areSerialOrImeiCodesEquivalent(tok, code));
+      })
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function normalizeDbStatus(raw: unknown): PreorderDbStatusKey {
@@ -374,36 +662,89 @@ export async function fetchPreorders(
   const cols = await resolveAllowedColumns();
   const productSelect = cols.products || SAFE_PRODUCT_COLUMNS;
   const unitSelect = cols.units || SAFE_UNIT_COLUMNS;
+  const hasActiveOrders = rawOrders.some((r) => {
+    const s = normalizeDbStatus(r.status);
+    return s === 'waiting' || s === 'arrived';
+  });
 
-  const [custRes, prodRes, ptsRes, unitsRes, stockRes, cashRes] = await Promise.all([
-    customerIds.length > 0
-      ? supabase.from('customers').select('id,name,phone').in('id', customerIds)
-      : Promise.resolve({ data: [], error: null }),
-    productIds.length > 0
-      ? supabase.from('products').select(productSelect).in('id', productIds)
-      : Promise.resolve({ data: [], error: null }),
-    pointIds.length > 0
-      ? supabase.from('points').select('id,name').in('id', pointIds)
-      : Promise.resolve({ data: [], error: null }),
-    productIds.length > 0
-      ? supabase
-          .from('units')
-          .select(unitSelect)
-          .in('product_id', productIds)
-          .in('status', ['reserved', 'in_stock'])
-      : Promise.resolve({ data: [], error: null }),
-    productIds.length > 0
-      ? supabase.from('stock').select('product_id,warehouse_id,qty').in('product_id', productIds).gt('qty', 0)
-      : Promise.resolve({ data: [], error: null }),
-    preorderNums.length > 0
-      ? supabase
-          .from('cash_ops')
-          .select('ref,type,method,amount,created_at')
-          .in('ref', preorderNums)
-          .in('type', ['prepay', 'refund'])
-          .order('created_at', { ascending: true })
-      : Promise.resolve({ data: [], error: null }),
-  ]);
+  const [custRes, prodRes, ptsRes, unitsRes, extraInStockUnitsRes, stockRes, cashRes] =
+    await Promise.all([
+      customerIds.length > 0
+        ? supabase.from('customers').select('id,name,phone').in('id', customerIds)
+        : Promise.resolve({ data: [], error: null }),
+      productIds.length > 0
+        ? supabase.from('products').select(productSelect).in('id', productIds)
+        : Promise.resolve({ data: [], error: null }),
+      pointIds.length > 0
+        ? supabase.from('points').select('id,name').in('id', pointIds)
+        : Promise.resolve({ data: [], error: null }),
+      productIds.length > 0
+        ? supabase
+            .from('units')
+            .select(unitSelect)
+            .in('product_id', productIds)
+            .in('status', ['reserved', 'in_stock'])
+        : Promise.resolve({ data: [], error: null }),
+      hasActiveOrders
+        ? (async () => {
+            try {
+              let q = supabase
+                .from('units')
+                .select(unitSelect)
+                .eq('status', 'in_stock')
+                .limit(1000);
+              if (cashWhId) {
+                q = q.eq('warehouse_id', cashWhId);
+              }
+              return await q;
+            } catch {
+              return { data: [], error: null };
+            }
+          })()
+        : Promise.resolve({ data: [], error: null }),
+      productIds.length > 0
+        ? supabase
+            .from('stock')
+            .select('product_id,warehouse_id,qty')
+            .in('product_id', productIds)
+            .gt('qty', 0)
+        : Promise.resolve({ data: [], error: null }),
+      preorderNums.length > 0
+        ? supabase
+            .from('cash_ops')
+            .select('ref,type,method,amount,created_at')
+            .in('ref', preorderNums)
+            .in('type', ['prepay', 'refund'])
+            .order('created_at', { ascending: true })
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+  const extraUnitRows = (extraInStockUnitsRes.data ?? []) as unknown as Array<
+    Record<string, unknown>
+  >;
+  const missingExtraProdIds = Array.from(
+    new Set(
+      extraUnitRows
+        .map((u) => String(u.product_id ?? ''))
+        .filter((pid) => Boolean(pid) && !productIds.includes(pid)),
+    ),
+  );
+
+  let extraProdRows: Array<Record<string, unknown>> = [];
+  if (missingExtraProdIds.length > 0) {
+    try {
+      const { data: epData } = await supabase
+        .from('products')
+        .select(productSelect)
+        .eq('is_archived', false)
+        .in('id', missingExtraProdIds);
+      if (Array.isArray(epData)) {
+        extraProdRows = epData as unknown as Array<Record<string, unknown>>;
+      }
+    } catch {
+      extraProdRows = [];
+    }
+  }
 
   const customerMap = new Map<string, { name: string; phone: string }>();
   for (const c of (custRes.data ?? []) as Array<Record<string, unknown>>) {
@@ -419,14 +760,21 @@ export async function fetchPreorders(
       name: string;
       memory: string;
       color: string;
+      condition: string;
       trackSerial: boolean;
     }
   >();
-  for (const p of (prodRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
-    productMap.set(String(p.id), {
+  for (const p of [
+    ...((prodRes.data ?? []) as unknown as Array<Record<string, unknown>>),
+    ...extraProdRows,
+  ]) {
+    const id = String(p.id ?? '');
+    if (!id) continue;
+    productMap.set(id, {
       name: String(p.name ?? 'Устройство'),
       memory: String(p.memory ?? ''),
       color: String(p.color ?? ''),
+      condition: String(p.condition ?? 'Новый'),
       trackSerial: Boolean(p.track_serial),
     });
   }
@@ -438,16 +786,23 @@ export async function fetchPreorders(
 
   const unitsById = new Map<string, PreorderAvailableUnitOption & { productId: string }>();
   const unitsByProduct = new Map<string, PreorderAvailableUnitOption[]>();
-  for (const u of (unitsRes.data ?? []) as unknown as Array<Record<string, unknown>>) {
+  const seenFetchedUnitIds = new Set<string>();
+  for (const u of [
+    ...((unitsRes.data ?? []) as unknown as Array<Record<string, unknown>>),
+    ...extraUnitRows,
+  ]) {
     const uid = String(u.id ?? '');
     const pid = String(u.product_id ?? '');
     const whId = String(u.warehouse_id ?? '');
     const st = String(u.status ?? 'in_stock') === 'reserved' ? 'reserved' : 'in_stock';
-    if (!uid || !pid) continue;
+    if (!uid || !pid || seenFetchedUnitIds.has(uid)) continue;
+    seenFetchedUnitIds.add(uid);
 
     const unitOpt: PreorderAvailableUnitOption = {
       unitId: uid,
+      productId: pid,
       imei: String(u.imei ?? ''),
+      imei2: u.imei2 ? String(u.imei2) : '',
       serialNo: String(u.serial_no ?? ''),
       status: st,
       warehouseId: whId,
@@ -460,6 +815,21 @@ export async function fetchPreorders(
       list.push(unitOpt);
       unitsByProduct.set(pid, list);
     }
+  }
+
+  const candidateCatalogProducts: PreorderUnitCandidateProduct[] = [];
+  for (const [candPid, candProd] of productMap.entries()) {
+    const prodUnits = unitsByProduct.get(candPid) ?? [];
+    if (prodUnits.length === 0) continue;
+    candidateCatalogProducts.push({
+      id: candPid,
+      name: candProd.name,
+      memory: candProd.memory,
+      color: candProd.color,
+      condition: candProd.condition,
+      trackSerial: candProd.trackSerial,
+      units: prodUnits,
+    });
   }
 
   const stockQtyByProduct = new Map<string, number>();
@@ -521,12 +891,22 @@ export async function fetchPreorders(
       effectiveStatus = 'arrived';
     }
 
-    const candidateUnits = (unitsByProduct.get(pid) ?? []).filter(
-      (u) => u.status === 'in_stock' || u.unitId === unitId,
-    );
-    if (reservedUnit && !candidateUnits.some((u) => u.unitId === reservedUnit.unitId)) {
-      candidateUnits.unshift(reservedUnit);
-    }
+    const candidateUnits =
+      effectiveStatus === 'waiting' || effectiveStatus === 'arrived'
+        ? matchCompatibleUnitsForPreorder(
+            {
+              primaryProductId: pid,
+              displayModelName,
+              memory,
+              color,
+              reservedUnitId: unitId,
+              reservedUnit: reservedUnit ?? null,
+            },
+            candidateCatalogProducts,
+          )
+        : (unitsByProduct.get(pid) ?? []).filter(
+            (u) => u.status === 'in_stock' || u.unitId === unitId,
+          );
 
     const rawPhone = cust?.phone ?? '';
 

@@ -1,5 +1,5 @@
 import { usePermissions } from '../../auth/permissions';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -20,6 +20,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
 import {
   MantineReactTable,
   useMantineReactTable,
@@ -40,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { matchClientQuery, useClientsList } from '../../api/clients';
+import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -111,6 +113,28 @@ export function ClientsPage({
   const { isMobile } = useResponsive();
   const [searchInput, setSearchInput] = usePersistedState<string>('crm_page_clients_search', '');
   const [debouncedSearch] = useDebouncedValue(searchInput, 200);
+  const lastWarnedEidRef = useRef<string>('');
+
+  const handleClientSearchChange = useCallback(
+    (nextVal: string) => {
+      setSearchInput(nextVal);
+      const trimmed = nextVal.trim();
+      if (!trimmed) {
+        lastWarnedEidRef.current = '';
+        return;
+      }
+      if (isEsimEidBarcode(trimmed) && lastWarnedEidRef.current !== trimmed) {
+        lastWarnedEidRef.current = trimmed;
+        notifications.show({
+          color: 'orange',
+          title: 'Отсканирован 32-значный EID чипа eSIM',
+          message:
+            'EID не привязан к чеку или ремонту. Отсканируйте 15-значный IMEI или серийный номер S/N устройства.',
+        });
+      }
+    },
+    [setSearchInput],
+  );
   const [segment, setSegment] = usePersistedState<ClientFilterSegment>('crm_page_clients_segment', 'all');
 
   const [formOpened, setFormOpened] = useState(false);
@@ -619,17 +643,17 @@ export function ClientsPage({
             <TextInput
               size="sm"
               style={{ flex: '1 1 240px', minWidth: 0, width: isMobile ? '100%' : 'auto' }}
-              placeholder="Поиск по имени, телефону (+7 / 8 / без маски) или IMEI / S/N устройства…"
+              placeholder="Поиск по имени, телефону (+7 / 8 / без маски), IMEI / IMEI 2 или S/N…"
               leftSection={<Search size={16} />}
               value={searchInput}
-              onChange={(e) => setSearchInput(e.currentTarget.value)}
+              onChange={(e) => handleClientSearchChange(e.currentTarget.value)}
               rightSection={
                 searchInput ? (
                   <ActionIcon
                     size="sm"
                     variant="subtle"
                     color="gray"
-                    onClick={() => setSearchInput('')}
+                    onClick={() => handleClientSearchChange('')}
                     aria-label="Очистить поиск"
                   >
                     <X size={14} />

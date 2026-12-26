@@ -283,7 +283,11 @@ export async function exportStockToExcel(
     const isActiveUnit = r.status !== 'sold' && r.qty > 0;
     const ageStatus = isActiveUnit ? getStockAgeStatus(days) : 'fresh';
     const statusLabel = STOCK_STATUS_LABELS[r.status]?.label ?? r.status;
-    const imeiOrCode = r.imei || r.serialNo || r.barcode || '—';
+    const primaryImei =
+      r.imei && r.imei2 && r.imei2 !== r.imei
+        ? `${r.imei} / ${r.imei2}`
+        : r.imei || r.imei2 || '';
+    const imeiOrCode = primaryImei || r.serialNo || r.barcode || '—';
 
     const effectiveQty = Math.max(0, Number(r.qty) || 0);
     const lineRetail = (Number(r.price) || 0) * (r.isSerialized ? 1 : effectiveQty);
