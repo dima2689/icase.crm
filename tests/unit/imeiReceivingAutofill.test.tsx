@@ -263,4 +263,61 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
     expect(storageInput.value).toBe('256GB');
     expect(screen.getByText(/Новая карточка создастся автоматически/i)).toBeTruthy();
   });
+
+  it('распознаёт реальную коробку iPhone 11 128GB White (IMEI 350588700564529, MPN MHDJ3RU/A и UPC 194252099469) и показывает чипсы 64/128', async () => {
+    await preloadGsmaTacDatabase();
+    const user = userEvent.setup();
+
+    expect(lookupTacModel('350588700564529')?.model).toBe('iPhone 11');
+    expect(lookupTacModel('350588700737117')?.model).toBe('iPhone 11');
+
+    const mpnHit = lookupDeviceByCode('MHDJ3RU/A');
+    expect(mpnHit?.modelName).toContain('iPhone 11');
+    expect(mpnHit?.storage).toBe('128GB');
+    expect(mpnHit?.color).toBe('White');
+
+    const upcHit = lookupDeviceByCode('194252099469');
+    expect(upcHit?.modelName).toContain('iPhone 11');
+    expect(upcHit?.storage).toBe('128GB');
+    expect(upcHit?.color).toBe('White');
+
+    renderWithProviders(
+      <BulkReceivingModal
+        opened
+        onClose={() => undefined}
+        staff={OWNER_STAFF}
+        currentStore={STORE_POINT}
+        defaultWarehouseId="wh-cash"
+        warehouses={[
+          {
+            id: 'wh-cash',
+            name: 'Витрина ТЦ Союз',
+            kind: 'retail',
+            pointId: 'loc-main',
+            pointName: 'ТЦ Союз',
+          },
+        ]}
+        categories={[
+          { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+        ]}
+        suppliers={[]}
+        existingProducts={[]}
+        existingRows={[]}
+        activeImeis={[]}
+      />,
+    );
+
+    const topScannerInput = screen.getByTestId('smart-box-scan-input');
+    await user.type(topScannerInput, '350588700564529');
+
+    await waitFor(() => {
+      const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
+      expect(modelInput.value).toBe('iPhone 11');
+    });
+
+    const storageInput = screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement;
+    expect(storageInput.value).toBe('64GB');
+    expect(screen.getByRole('button', { name: '64' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '128' })).toBeTruthy();
+  });
 });

@@ -1695,6 +1695,19 @@ export function BulkReceivingModal({
    */
   const handleExternalScan = useCallback(
     (rawScanned: string) => {
+      const compactDigitsOnly = String(rawScanned ?? '').replace(/[\s\-–—]+/g, '');
+      if (/^(?:EID[:#\-=]?\s*)?89\d{28,32}$/i.test(compactDigitsOnly)) {
+        playScanWarning();
+        setSmartBoxInput('');
+        notifications.show({
+          color: 'yellow',
+          title: 'Отсканирован код eSIM (EID)',
+          message:
+            'На стикере коробки Apple верхний длинный штрихкод (32 цифры) — это eSIM EID. Наведите сканер чуть ниже на штрихкод IMEI или справа на UPC.',
+        });
+        focusScannerInput();
+        return;
+      }
       const classified = classifySmartCode(rawScanned);
       if (!classified.value || classified.type === 'unknown') {
         // Fallback: проверим точное совпадение с нестандартным штрихкодом аксессуара в каталоге
@@ -3090,10 +3103,15 @@ export function BulkReceivingModal({
     };
   }, [showCost, watchedPurchasePrice, watchedRetailPrice]);
 
-  const quickStorageChips = useMemo(
-    () => STORAGE_CHIP_OPTIONS.filter((chip) => ['128GB', '256GB', '512GB', '1TB'].includes(chip.value)),
-    [],
-  );
+  const quickStorageChips = useMemo(() => {
+    const needs64Chip =
+      watchedStorage === '64GB' ||
+      /\biphone\s+(?:11|12|xr|xs|se|8|7)\b/i.test(watchedModelName);
+    const allowed: readonly string[] = needs64Chip
+      ? ['64GB', '128GB', '256GB', '512GB']
+      : ['128GB', '256GB', '512GB', '1TB'];
+    return STORAGE_CHIP_OPTIONS.filter((chip) => allowed.includes(chip.value));
+  }, [watchedModelName, watchedStorage]);
 
   const selectedWarehouseDisplay = useMemo(() => {
     const found = safeWarehouseValue

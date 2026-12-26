@@ -190,18 +190,174 @@ const APPLE_MPN_STEM_DICTIONARY: Readonly<Record<string, BuiltinMpnDefinition>> 
   MU083: { brand: 'Apple', model: 'iPhone 15 Plus', storage: '128GB', color: 'Black' },
   MU0D3: { brand: 'Apple', model: 'iPhone 15 Plus', storage: '128GB', color: 'Blue' },
 
-  // === iPhone 13 & 14 Popular Retail Box Codes ===
-  MLPF3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Midnight' },
-  MLPG3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Starlight' },
-  MLPK3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Blue' },
-  MLPH3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Pink' },
+  // === iPhone 14, 14 Plus, 14 Pro, 14 Pro Max ===
   MPUF3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Midnight' },
   MPUR3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Starlight' },
+  MPVA3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Red' },
   MPVN3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Blue' },
+  MPUJ3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Purple' },
+  MR3X3: { brand: 'Apple', model: 'iPhone 14', storage: '128GB', color: 'Yellow' },
+  MPVX3: { brand: 'Apple', model: 'iPhone 14', storage: '256GB', color: 'Midnight' },
+  MPW43: { brand: 'Apple', model: 'iPhone 14', storage: '256GB', color: 'Starlight' },
+  MPWH3: { brand: 'Apple', model: 'iPhone 14', storage: '256GB', color: 'Blue' },
+  MPWA3: { brand: 'Apple', model: 'iPhone 14', storage: '256GB', color: 'Purple' },
+  MQ4X3: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '128GB', color: 'Midnight' },
+  MQ4Y3: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '128GB', color: 'Starlight' },
+  MQ523: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '128GB', color: 'Blue' },
+  MQ503: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '128GB', color: 'Purple' },
+  MQ533: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '256GB', color: 'Midnight' },
+  MQ553: { brand: 'Apple', model: 'iPhone 14 Plus', storage: '256GB', color: 'Starlight' },
   MPXT3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '128GB', color: 'Space Black' },
+  MPXU3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '128GB', color: 'Silver' },
+  MPXV3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '128GB', color: 'Gold' },
+  MPXW3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '128GB', color: 'Deep Purple' },
+  MQ0T3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '256GB', color: 'Space Black' },
+  MQ0X3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '256GB', color: 'Silver' },
+  MQ183: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '256GB', color: 'Gold' },
   MQ0G3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '256GB', color: 'Deep Purple' },
+  MQ1M3: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '512GB', color: 'Space Black' },
+  MQ233: { brand: 'Apple', model: 'iPhone 14 Pro', storage: '512GB', color: 'Deep Purple' },
+  MQ9P3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '128GB', color: 'Space Black' },
+  MQ9Q3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '128GB', color: 'Silver' },
+  MQ9R3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '128GB', color: 'Gold' },
+  MQ9S3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '128GB', color: 'Deep Purple' },
   MQ9T3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '256GB', color: 'Space Black' },
+  MQ9U3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '256GB', color: 'Silver' },
+  MQ9V3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '256GB', color: 'Gold' },
   MQ9X3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '256GB', color: 'Deep Purple' },
+  MQAF3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '512GB', color: 'Space Black' },
+  MQAM3: { brand: 'Apple', model: 'iPhone 14 Pro Max', storage: '512GB', color: 'Deep Purple' },
+
+  // === iPhone 13, 13 mini, 13 Pro, 13 Pro Max ===
+  MLPF3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Midnight' },
+  MLPG3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Starlight' },
+  MLPH3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Pink' },
+  MLPJ3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Red' },
+  MLPK3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Blue' },
+  MNGK3: { brand: 'Apple', model: 'iPhone 13', storage: '128GB', color: 'Green' },
+  MLQ63: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Midnight' },
+  MLQ73: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Starlight' },
+  MLQ83: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Pink' },
+  MLQ93: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Red' },
+  MLQA3: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Blue' },
+  MNGQ3: { brand: 'Apple', model: 'iPhone 13', storage: '256GB', color: 'Green' },
+  MLK03: { brand: 'Apple', model: 'iPhone 13 mini', storage: '128GB', color: 'Midnight' },
+  MLK13: { brand: 'Apple', model: 'iPhone 13 mini', storage: '128GB', color: 'Starlight' },
+  MLK23: { brand: 'Apple', model: 'iPhone 13 mini', storage: '128GB', color: 'Pink' },
+  MLK43: { brand: 'Apple', model: 'iPhone 13 mini', storage: '128GB', color: 'Blue' },
+  MLV93: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '128GB', color: 'Graphite' },
+  MLVA3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '128GB', color: 'Gold' },
+  MLVC3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '128GB', color: 'Silver' },
+  MLVD3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '128GB', color: 'Sierra Blue' },
+  MNDT3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '128GB', color: 'Alpine Green' },
+  MLVE3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '256GB', color: 'Graphite' },
+  MLVF3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '256GB', color: 'Gold' },
+  MLVG3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '256GB', color: 'Silver' },
+  MLVH3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '256GB', color: 'Sierra Blue' },
+  MNDX3: { brand: 'Apple', model: 'iPhone 13 Pro', storage: '256GB', color: 'Alpine Green' },
+  MLL63: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '128GB', color: 'Graphite' },
+  MLL73: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '128GB', color: 'Gold' },
+  MLL83: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '128GB', color: 'Silver' },
+  MLL93: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '128GB', color: 'Sierra Blue' },
+  MLLA3: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '256GB', color: 'Graphite' },
+  MLLC3: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '256GB', color: 'Gold' },
+  MLLD3: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '256GB', color: 'Silver' },
+  MLLE3: { brand: 'Apple', model: 'iPhone 13 Pro Max', storage: '256GB', color: 'Sierra Blue' },
+
+  // === iPhone 12, 12 mini, 12 Pro, 12 Pro Max ===
+  MGJ53: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'Black' },
+  MGJ63: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'White' },
+  MGJ73: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'Red' },
+  MGJ83: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'Blue' },
+  MGJ93: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'Green' },
+  MJNM3: { brand: 'Apple', model: 'iPhone 12', storage: '64GB', color: 'Purple' },
+  MGJA3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'Black' },
+  MGJC3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'White' },
+  MGJD3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'Red' },
+  MGJE3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'Blue' },
+  MGJF3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'Green' },
+  MJNP3: { brand: 'Apple', model: 'iPhone 12', storage: '128GB', color: 'Purple' },
+  MGJG3: { brand: 'Apple', model: 'iPhone 12', storage: '256GB', color: 'Black' },
+  MGJH3: { brand: 'Apple', model: 'iPhone 12', storage: '256GB', color: 'White' },
+  MGJK3: { brand: 'Apple', model: 'iPhone 12', storage: '256GB', color: 'Blue' },
+  MGDX3: { brand: 'Apple', model: 'iPhone 12 mini', storage: '64GB', color: 'Black' },
+  MGDY3: { brand: 'Apple', model: 'iPhone 12 mini', storage: '64GB', color: 'White' },
+  MGE33: { brand: 'Apple', model: 'iPhone 12 mini', storage: '128GB', color: 'Black' },
+  MGE43: { brand: 'Apple', model: 'iPhone 12 mini', storage: '128GB', color: 'White' },
+  MGMK3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '128GB', color: 'Graphite' },
+  MGML3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '128GB', color: 'Silver' },
+  MGMM3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '128GB', color: 'Gold' },
+  MGMN3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '128GB', color: 'Blue' },
+  MGMP3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '256GB', color: 'Graphite' },
+  MGMQ3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '256GB', color: 'Silver' },
+  MGMR3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '256GB', color: 'Gold' },
+  MGMT3: { brand: 'Apple', model: 'iPhone 12 Pro', storage: '256GB', color: 'Blue' },
+  MGD73: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '128GB', color: 'Graphite' },
+  MGD83: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '128GB', color: 'Silver' },
+  MGD93: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '128GB', color: 'Gold' },
+  MGDA3: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '128GB', color: 'Blue' },
+  MGDC3: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '256GB', color: 'Graphite' },
+  MGDD3: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '256GB', color: 'Silver' },
+  MGDE3: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '256GB', color: 'Gold' },
+  MGDF3: { brand: 'Apple', model: 'iPhone 12 Pro Max', storage: '256GB', color: 'Blue' },
+
+  // === iPhone 11 (Slim Box 2020+ MHD*3 & Original Box MWL*2/MWM*2), 11 Pro, 11 Pro Max, SE ===
+  MHDA3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Black' },
+  MHDC3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'White' },
+  MHDD3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Red' },
+  MHDE3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Yellow' },
+  MHDF3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Purple' },
+  MHDG3: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Green' },
+  MHDH3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Black' },
+  MHDJ3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'White' },
+  MHDK3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Red' },
+  MHDL3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Yellow' },
+  MHDM3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Purple' },
+  MHDN3: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Green' },
+  MHDP3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'Black' },
+  MHDQ3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'White' },
+  MHDR3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'Red' },
+  MHDT3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'Yellow' },
+  MHDU3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'Purple' },
+  MHDV3: { brand: 'Apple', model: 'iPhone 11', storage: '256GB', color: 'Green' },
+  MWLT2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Black' },
+  MWLU2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'White' },
+  MWLV2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Red' },
+  MWLW2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Yellow' },
+  MWLX2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Purple' },
+  MWLY2: { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Green' },
+  MWM02: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Black' },
+  MWM22: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'White' },
+  MWM32: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Red' },
+  MWM42: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Yellow' },
+  MWM52: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Purple' },
+  MWM62: { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Green' },
+  MWC22: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '64GB', color: 'Space Gray' },
+  MWC32: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '64GB', color: 'Silver' },
+  MWC52: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '64GB', color: 'Gold' },
+  MWC62: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '64GB', color: 'Green' },
+  MWC72: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '256GB', color: 'Space Gray' },
+  MWC82: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '256GB', color: 'Silver' },
+  MWC92: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '256GB', color: 'Gold' },
+  MWCC2: { brand: 'Apple', model: 'iPhone 11 Pro', storage: '256GB', color: 'Green' },
+  MWH42: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '64GB', color: 'Space Gray' },
+  MWH52: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '64GB', color: 'Silver' },
+  MWH62: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '64GB', color: 'Gold' },
+  MWH72: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '64GB', color: 'Green' },
+  MWHJ2: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '256GB', color: 'Space Gray' },
+  MWHM2: { brand: 'Apple', model: 'iPhone 11 Pro Max', storage: '256GB', color: 'Green' },
+  MHGP3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '64GB', color: 'Black' },
+  MHGQ3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '64GB', color: 'White' },
+  MHGR3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '64GB', color: 'Red' },
+  MHGT3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '128GB', color: 'Black' },
+  MHGU3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '128GB', color: 'White' },
+  MHGV3: { brand: 'Apple', model: 'iPhone SE 2020', storage: '128GB', color: 'Red' },
+  MMX53: { brand: 'Apple', model: 'iPhone SE 2022', storage: '64GB', color: 'Midnight' },
+  MMX63: { brand: 'Apple', model: 'iPhone SE 2022', storage: '64GB', color: 'Starlight' },
+  MMX73: { brand: 'Apple', model: 'iPhone SE 2022', storage: '64GB', color: 'Red' },
+  MMX83: { brand: 'Apple', model: 'iPhone SE 2022', storage: '128GB', color: 'Midnight' },
+  MMX93: { brand: 'Apple', model: 'iPhone SE 2022', storage: '128GB', color: 'Starlight' },
+  MMXA3: { brand: 'Apple', model: 'iPhone SE 2022', storage: '128GB', color: 'Red' },
 
   // === AirPods, Watch, iPad, Adapters ===
   MTJV3: { brand: 'Apple', model: 'AirPods Pro 2 USB-C' },
@@ -215,6 +371,25 @@ const APPLE_MPN_STEM_DICTIONARY: Readonly<Record<string, BuiltinMpnDefinition>> 
   MVX23: { brand: 'Apple', model: 'iPad Pro 11 (M4)', storage: '256GB', color: 'Space Black' },
   MHJE3: { brand: 'Apple', model: 'Адаптер питания Apple 20W USB-C' },
   MU7V2: { brand: 'Apple', model: 'Адаптер питания Apple 20W USB-C' },
+};
+
+/**
+ * Встроенный справочник заводских UPC-A (12 цифр без ведущего нуля) коробок Apple.
+ */
+const BUILTIN_APPLE_UPC_DICTIONARY: Readonly<Record<string, BuiltinMpnDefinition>> = {
+  '194252097380': { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Black' },
+  '194252097922': { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'White' },
+  '194252098462': { brand: 'Apple', model: 'iPhone 11', storage: '64GB', color: 'Red' },
+  '194252098981': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Black' },
+  '194252099469': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'White' },
+  '194252100004': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Red' },
+  '194252100523': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Green' },
+  '194252101049': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Yellow' },
+  '194252101568': { brand: 'Apple', model: 'iPhone 11', storage: '128GB', color: 'Purple' },
+  '195949052484': { brand: 'Apple', model: 'AirPods Pro 2 USB-C' },
+  '195949689413': { brand: 'Apple', model: 'AirPods 4' },
+  '195949689567': { brand: 'Apple', model: 'AirPods 4 ANC' },
+  '194252157039': { brand: 'Apple', model: 'Адаптер питания Apple 20W USB-C' },
 };
 
 /**
@@ -721,6 +896,54 @@ export function lookupDeviceByCode(
         purchasePrice: null,
         matchedProduct: directBarcodeProd,
       };
+    }
+
+    // Встроенный справочник заводских UPC-A / EAN-13 коробок Apple
+    if (classified.type === 'ean') {
+      const upc12 =
+        classified.value.length === 13 && classified.value.startsWith('0')
+          ? classified.value.slice(1)
+          : classified.value;
+      const upcDef = BUILTIN_APPLE_UPC_DICTIONARY[upc12];
+      if (upcDef) {
+        const storage = upcDef.storage ?? '';
+        const color = upcDef.color ?? '';
+        const matchedProd = resolveBestCatalogProduct(
+          upcDef.brand,
+          upcDef.model,
+          storage,
+          color,
+          undefined,
+          catalogItems,
+        );
+        const displayModel =
+          matchedProd?.name ||
+          formatSuggestedTacProductName({ brand: upcDef.brand, model: upcDef.model });
+        const categoryId = resolveBestCategoryId(
+          undefined,
+          matchedProd,
+          upcDef.brand,
+          displayModel,
+          categories,
+        );
+        return {
+          source: 'builtin_mpn',
+          codeType: 'ean',
+          codeValue: classified.value,
+          brand: upcDef.brand,
+          modelName: displayModel,
+          modelId: matchedProd ? String(matchedProd.id) : null,
+          categoryId,
+          storage:
+            storage ||
+            (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
+            inferCanonicalBaseStorageForModel(upcDef.brand, displayModel),
+          color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
+          retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
+          purchasePrice: null,
+          matchedProduct: matchedProd,
+        };
+      }
     }
 
     // Встроенный парсер MPN Apple / Samsung
