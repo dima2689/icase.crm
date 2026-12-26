@@ -192,9 +192,7 @@ test.describe('Навигация по всем экранам и переклю
 
     // 4. Переходим в «Редактор шаблонов» (/print) через Spotlight с открытой карточкой и жмём «Назад» — возвращаемся в ?item=...#stock с открытой карточкой
     await page.keyboard.press('Control+k');
-    const spotlightInput = page
-      .locator('input[placeholder*="Поиск"], .mantine-Spotlight-search input, input.mantine-Spotlight-search')
-      .last();
+    const spotlightInput = page.getByPlaceholder('Поиск по товарам, IMEI, клиентам, чекам или действиям...');
     await expect(spotlightInput).toBeVisible();
     await spotlightInput.fill('Редактор ценников');
     await page.getByText('Редактор ценников и документов').first().click();

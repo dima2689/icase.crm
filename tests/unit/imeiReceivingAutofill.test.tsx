@@ -12,6 +12,9 @@ import {
   lookupDeviceByCode,
 } from '../../src/features/stock/deviceRecognitionDb';
 import {
+  areColorsEquivalent,
+  composeCanonicalDeviceProductName,
+  extractColorFromText,
   findCatalogProductForTac,
   lookupTacModel,
   preloadGsmaTacDatabase,
@@ -573,6 +576,12 @@ describe('Честное распознавание IMEI без выдуманн
       expect(pLines[2].qty).toBe(2);
       expect(pLines[2].new_units).toEqual([]);
 
+      // Созданные карточки получили полные канонические имена модификаций («Модель + Память + Цвет») без склеивания объёмов
+      expect(createdProducts.map((p) => p.name)).toEqual([
+        'iPhone 11 128GB White',
+        'iPhone 15 Pro Max 256GB Натуральный титан',
+      ]);
+
       // Синхронизация с сайтом вызвана со всеми 3 productIds (включая 2 только что созданные карточки смартфонов!)
       expect(wooSpy).toHaveBeenCalledWith({
         reason: 'receiving',
@@ -586,6 +595,207 @@ describe('Честное распознавание IMEI без выдуманн
       rpcSpy.mockRestore();
       fromSpy.mockRestore();
       wooSpy.mockRestore();
+    }
+  }, 15000);
+
+  it('двуязычная канонизация цветов RU ↔ EN и сборка полного названия модификации без дублей и склеивания объёмов', () => {
+    expect(areColorsEquivalent('Натуральный титан', 'Natural Titanium')).toBe(true);
+    expect(areColorsEquivalent('Космический черный', 'Space Black')).toBe(true);
+    expect(areColorsEquivalent('Серый космос', 'Space Gray')).toBe(true);
+    expect(areColorsEquivalent('Темно-фиолетовый', 'Deep Purple')).toBe(true);
+    expect(areColorsEquivalent('Тихоокеанский синий', 'Pacific Blue')).toBe(true);
+    expect(areColorsEquivalent('Небесно-голубой', 'Sierra Blue')).toBe(true);
+    expect(areColorsEquivalent('Альпийский зеленый', 'Alpine Green')).toBe(true);
+    expect(areColorsEquivalent('Темно-зеленый', 'Midnight Green')).toBe(true);
+    expect(areColorsEquivalent('Темная ночь', 'Midnight')).toBe(true);
+    expect(areColorsEquivalent('Сияющая звезда', 'Starlight')).toBe(true);
+    expect(areColorsEquivalent('Космический оранжевый', 'Cosmic Orange')).toBe(true);
+    expect(extractColorFromText('Apple iPhone 14 Pro 256GB Космический черный')).toBe('Space Black');
+
+    expect(
+      composeCanonicalDeviceProductName('iPhone 15 Pro Max', '256GB', 'Натуральный титан'),
+    ).toBe('iPhone 15 Pro Max 256GB Натуральный титан');
+    expect(
+      composeCanonicalDeviceProductName('iPhone 15 Pro Max', '512GB', 'Синий титан'),
+    ).toBe('iPhone 15 Pro Max 512GB Синий титан');
+    // Не дублирует память и двуязычный цвет, если карточка уже на английском
+    expect(
+      composeCanonicalDeviceProductName(
+        'Apple iPhone 14 Pro 256GB Space Black',
+        '256GB',
+        'Космический черный',
+      ),
+    ).toBe('Apple iPhone 14 Pro 256GB Space Black');
+  });
+
+  it('Поточная партия → «В накладную (N шт.)»: собирает несколько партий разных модификаций в один приходный документ', async () => {
+    await preloadGsmaTacDatabase();
+    const user = userEvent.setup({ delay: null });
+
+    const savedDocs: Array<Record<string, unknown>> = [];
+    const createdProducts: Array<Record<string, unknown>> = [];
+
+    const rpcSpy = vi.spyOn(supabase, 'rpc').mockImplementation((async (
+      fnName: string,
+      args?: Record<string, unknown>,
+    ) => {
+      if (fnName === 'save_stock_document') {
+        savedDocs.push(args ?? {});
+        return { data: { id: 'doc-multi-batch-1', num: 'ПН-888' }, error: null };
+      }
+      return { data: null, error: null };
+    }) as unknown as typeof supabase.rpc);
+
+    const origFrom = supabase.from.bind(supabase);
+    const fromSpy = vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+      if (table === 'points') {
+        const res = {
+          data: [
+            {
+              id: 'loc-main',
+              name: 'ТЦ Союз',
+              address: 'пр. Циолковского, 76А',
+              phone: '+7 (986) 152-52-52',
+              cash_wh: 'wh-cash',
+              service_wh: 'wh-service',
+              single_shop: false,
+              sort: 1,
+              is_active: true,
+            },
+          ],
+          error: null,
+        };
+        const ch: Record<string, unknown> = {
+          select: () => ch,
+          eq: () => ch,
+          order: () => ch,
+          then: (cb: (v: typeof res) => unknown) => Promise.resolve(res).then(cb),
+        };
+        return ch as ReturnType<typeof supabase.from>;
+      }
+      if (table === 'products') {
+        const ch: Record<string, unknown> = {
+          select: () => ch,
+          eq: () => ch,
+          ilike: () => ch,
+          limit: async () => ({ data: [], error: null }),
+          maybeSingle: async () => ({ data: null, error: null }),
+          insert: (payload: Record<string, unknown>) => {
+            createdProducts.push(payload);
+            const newId = `batch-prod-${createdProducts.length}`;
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: { id: newId, track_serial: Boolean(payload.track_serial) },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+        return ch as ReturnType<typeof supabase.from>;
+      }
+      if (table === 'device_hints' || table === 'stock_doc_photos') {
+        const ch: Record<string, unknown> = {
+          select: () => ch,
+          order: () => ch,
+          limit: async () => ({ data: [], error: null }),
+          insert: async () => ({ data: null, error: null }),
+        };
+        return ch as ReturnType<typeof supabase.from>;
+      }
+      return origFrom(table as never);
+    }) as typeof supabase.from);
+
+    try {
+      renderWithProviders(
+        <BulkReceivingModal
+          opened
+          onClose={() => undefined}
+          staff={OWNER_STAFF}
+          currentStore={STORE_POINT}
+          defaultWarehouseId="wh-cash"
+          warehouses={[
+            {
+              id: 'wh-cash',
+              name: 'Витрина ТЦ Союз',
+              kind: 'retail',
+              pointId: 'loc-main',
+              pointName: 'ТЦ Союз',
+              isActive: true,
+            },
+          ]}
+          categories={[
+            { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+          ]}
+          suppliers={[]}
+          existingProducts={[]}
+          existingRows={[]}
+          activeImeis={[]}
+        />,
+      );
+
+      // Включаем «Поточная партия»
+      await user.click(screen.getByText('Поточная партия', { exact: true }));
+
+      // Партия №1: iPhone 15 Pro Max 256GB Натуральный титан (115 000 ₽)
+      const topScanner = screen.getByTestId('smart-box-scan-input');
+      await user.type(topScanner, '350069706647923{Enter}');
+      await waitFor(() => {
+        expect((screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement).value).toBe(
+          'iPhone 15 Pro Max',
+        );
+      });
+      await user.click(screen.getByRole('button', { name: '256' }));
+      await user.click(screen.getByRole('button', { name: 'Натуральный титан' }));
+      const retailInput = screen.getByLabelText(/Розничная цена/i);
+      await user.clear(retailInput);
+      await user.type(retailInput, '115000');
+
+      // Перекладываем партию №1 в общую накладную
+      await user.click(screen.getByTestId('batch-add-to-invoice-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('staged-invoice-panel').textContent).toContain(
+          'Накладная (1 поз. · 1 шт.)',
+        );
+      });
+
+      // Партия №2 в эту же накладную: iPhone 15 Pro Max 512GB Синий титан (135 000 ₽)
+      await user.type(topScanner, '350069706647931{Enter}');
+      await waitFor(() => {
+        expect((screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement).value).toBe(
+          'iPhone 15 Pro Max',
+        );
+      });
+      await user.click(screen.getByRole('button', { name: '512' }));
+      await user.click(screen.getByRole('button', { name: 'Синий титан' }));
+      const retailInput2 = screen.getByLabelText(/Розничная цена/i);
+      await user.clear(retailInput2);
+      await user.type(retailInput2, '135000');
+
+      // Проводим обе партии одним документом «Провести всё (2 шт.)»
+      await user.click(screen.getByTestId('batch-receive-submit-btn'));
+
+      await waitFor(() => {
+        expect(savedDocs.length).toBe(1);
+      });
+
+      // Созданы ДВЕ отдельные карточки для 256GB и 512GB (без склеивания цен и модификаций!)
+      expect(createdProducts.map((p) => ({ name: p.name, memory: p.memory, price: p.price }))).toEqual([
+        {
+          name: 'iPhone 15 Pro Max 256GB Натуральный титан',
+          memory: '256GB',
+          price: 115000,
+        },
+        {
+          name: 'iPhone 15 Pro Max 512GB Синий титан',
+          memory: '512GB',
+          price: 135000,
+        },
+      ]);
+    } finally {
+      rpcSpy.mockRestore();
+      fromSpy.mockRestore();
     }
   }, 15000);
 });

@@ -100,6 +100,13 @@ PY
 
 if [ -d "$OUT" ]; then rm -rf "$OUT.old"; mv "$OUT" "$OUT.old"; fi
 mv "$STAGE" "$OUT"
+if [ $CI_MODE = 0 ]; then
+  mkdir -p /opt/icase /opt/icase/bin
+  echo "$VER" > /opt/icase/CURRENT
+  if [ -f "$HERE/icase-release" ]; then
+    install -m 755 "$HERE/icase-release" /opt/icase/bin/icase-release
+  fi
+fi
 
 if [ $CI_MODE = 0 ]; then
   if [ -f "$ROOT/services/price-monitor/dist/server.js" ]; then

@@ -59,15 +59,19 @@ import { tradeInToContractPrintData } from '../printing/presets';
 import { printTradeInContractA4 } from '../printing/printEngine';
 import { learnDeviceFromReceipt, lookupDeviceByCode } from '../stock/deviceRecognitionDb';
 import {
+  areColorsEquivalent,
   buildUniqueSelectOptions,
   extractColorFromText,
   extractStorageFromText,
+  formatSuggestedTacProductName,
+  getOfficialModelSpecs,
   inferReceivingPresetFromName,
+  isAccessoryOrSparePartName,
   lookupTacModel,
   preloadGsmaTacDatabase,
   STORAGE_CHIP_OPTIONS,
 } from '../stock/tacDatabase';
-import { syncServerDeviceHints } from '../stock/serverDeviceLookup';
+import { queryServerDeviceLookup, syncServerDeviceHints } from '../stock/serverDeviceLookup';
 import { parseUsedComment, UsedConditionChips } from '../stock/UsedConditionChips';
 import {
   createInitialInspectionState,
@@ -382,6 +386,7 @@ export function TradeInCalculatorModal({
   }, [opened, defaultRetailWarehouseId, warehouseOptionSet, getValues, setValue]);
 
   const watchedWarehouseId = watch('warehouseId');
+  const watchedModel = watch('model');
   const watchedStorage = watch('storage');
   const watchedImeiOrSerial = watch('imeiOrSerial');
   const watchedBattery = watch('batteryPercent');
@@ -492,35 +497,66 @@ export function TradeInCalculatorModal({
         }
         clearErrors('imeiOrSerial');
 
-        const found = lookupDeviceByCode(digits, products, categories);
-        if (found) {
-          if (!getValues('model').trim()) {
-            setValue('model', found.modelName, { shouldValidate: true, shouldDirty: true });
+        // 1) Точное совпадение этого 15-значного IMEI в истории продаж / остатках CRM
+        const historyUnit = (stockQuery.data?.rows ?? []).find(
+          (r) =>
+            (cleanImeiDigits(r.imei) === digits || cleanImeiDigits(r.imei2) === digits) &&
+            !isAccessoryOrSparePartName(r.model),
+        );
+        if (historyUnit) {
+          setValue('model', historyUnit.model, { shouldValidate: true, shouldDirty: true });
+          const histMem = historyUnit.memory || extractStorageFromText(historyUnit.model);
+          const histCol = historyUnit.color || extractColorFromText(historyUnit.model);
+          if (histMem) {
+            setValue('storage', histMem, { shouldValidate: true, shouldDirty: true });
           }
-          if (found.storage && !getValues('storage').trim()) {
-            setValue('storage', found.storage, { shouldValidate: true, shouldDirty: true });
+          if (histCol) {
+            setValue('color', histCol, { shouldValidate: true, shouldDirty: true });
           }
-          if (found.color && !getValues('color').trim()) {
-            setValue('color', found.color, { shouldValidate: true, shouldDirty: true });
-          }
-          setRecognizedHint(`По TAC определён: ${found.modelName}`);
+          setRecognizedHint(`Найден в истории CRM: ${historyUnit.model}`);
           return;
         }
 
+        // 2) База 78 000+ GSMA TAC (строго без аксессуаров и без угадывания памяти/цвета по голому TAC)
         const tacMatch = lookupTacModel(digits);
-        if (tacMatch) {
-          const fullTitle = `${tacMatch.brand} ${tacMatch.model}`.trim();
+        if (tacMatch && !isAccessoryOrSparePartName(tacMatch.model)) {
+          const specs = getOfficialModelSpecs(tacMatch.model);
+          const hasMultiVariants =
+            Boolean(specs) &&
+            ((specs?.memories.length ?? 0) > 1 || (specs?.colors.length ?? 0) > 1);
+          const cleanTitle = formatSuggestedTacProductName({
+            brand: tacMatch.brand,
+            model: hasMultiVariants
+              ? tacMatch.model
+                  .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
+                  .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+              : tacMatch.model,
+          });
           if (!getValues('model').trim()) {
-            setValue('model', fullTitle, { shouldValidate: true, shouldDirty: true });
+            setValue('model', cleanTitle, { shouldValidate: true, shouldDirty: true });
           }
-          if (tacMatch.storage && !getValues('storage').trim()) {
-            setValue('storage', tacMatch.storage, {
-              shouldValidate: true,
-              shouldDirty: true,
-            });
-          }
-          setRecognizedHint(`По TAC определён: ${fullTitle}`);
+          setRecognizedHint(`По базе IMEI определён: ${cleanTitle}`);
         }
+
+        // 3) Серверное дообогащение через PostgreSQL public.device_lookup (если аппарат когда-то продавался в iCase)
+        void queryServerDeviceLookup(digits).then((srv) => {
+          if (!srv || cleanImeiDigits(getValues('imeiOrSerial')) !== digits) return;
+          if (srv.existingUnit?.name && !isAccessoryOrSparePartName(srv.existingUnit.name)) {
+            setValue('model', srv.existingUnit.name, { shouldValidate: true, shouldDirty: true });
+            if (srv.storage && !getValues('storage').trim()) {
+              setValue('storage', srv.storage, { shouldValidate: true, shouldDirty: true });
+            }
+            if (srv.color && !getValues('color').trim()) {
+              setValue('color', srv.color, { shouldValidate: true, shouldDirty: true });
+            }
+            setRecognizedHint(`Найден в истории CRM: ${srv.existingUnit.name}`);
+          } else if (srv.modelName && !isAccessoryOrSparePartName(srv.modelName) && !getValues('model').trim()) {
+            setValue('model', srv.modelName, { shouldValidate: true, shouldDirty: true });
+            setRecognizedHint(`По базе IMEI определён: ${srv.modelName}`);
+          }
+        });
       } else if (classified.type === 'imei' && !classified.luhnValid) {
         setError('imeiOrSerial', {
           type: 'manual',
@@ -536,6 +572,7 @@ export function TradeInCalculatorModal({
       setValue,
       stockQuery.data?.categories,
       stockQuery.data?.products,
+      stockQuery.data?.rows,
     ],
   );
 
@@ -1061,13 +1098,38 @@ export function TradeInCalculatorModal({
                   error={errors.model?.message}
                 />
               </Box>
-              <TextInput
-                size="xs"
-                label="Цвет"
-                placeholder="Например: Space Black"
-                data-testid="tradein-color-input"
-                {...register('color')}
-              />
+              <Box>
+                <TextInput
+                  size="xs"
+                  label="Цвет"
+                  placeholder="Например: Space Black"
+                  data-testid="tradein-color-input"
+                  {...register('color')}
+                />
+                {(getOfficialModelSpecs(watchedModel)?.colors ?? []).length > 0 && (
+                  <Group gap={4} mt={5} wrap="wrap" data-testid="tradein-official-color-chips">
+                    {(getOfficialModelSpecs(watchedModel)?.colors ?? []).map((col) => {
+                      const active = areColorsEquivalent(watch('color'), col);
+                      return (
+                        <Button
+                          key={col}
+                          type="button"
+                          size="compact-xs"
+                          radius="xl"
+                          px={7}
+                          variant={active ? 'filled' : 'default'}
+                          color={active ? 'blue' : 'gray'}
+                          onClick={() =>
+                            setValue('color', active ? '' : col, { shouldDirty: true })
+                          }
+                        >
+                          {col}
+                        </Button>
+                      );
+                    })}
+                  </Group>
+                )}
+              </Box>
             </SimpleGrid>
 
             <Box>
@@ -1075,7 +1137,12 @@ export function TradeInCalculatorModal({
                 Память
               </Text>
               <Group gap={5} wrap="wrap">
-                {STORAGE_CHIP_OPTIONS.map((chip) => {
+                {(() => {
+                  const specs = getOfficialModelSpecs(watchedModel);
+                  return specs && specs.memories.length > 0
+                    ? STORAGE_CHIP_OPTIONS.filter((c) => specs.memories.includes(c.value))
+                    : STORAGE_CHIP_OPTIONS;
+                })().map((chip) => {
                   const active =
                     (watchedStorage ?? '').trim().toLowerCase() === chip.value.toLowerCase();
                   return (

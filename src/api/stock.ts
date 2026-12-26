@@ -1,5 +1,10 @@
 import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
-import { extractColorFromText, extractStorageFromText } from '../features/stock/tacDatabase';
+import {
+  areColorsEquivalent,
+  composeCanonicalDeviceProductName,
+  extractColorFromText,
+  extractStorageFromText,
+} from '../features/stock/tacDatabase';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -753,61 +758,102 @@ async function resolveOrCreateProduct(line: {
   boxEan?: string;
 }): Promise<{ id: string; trackSerial: boolean }> {
   const desiredTrackSerial = line.trackingType !== 'quantity';
+  const reqStorage = desiredTrackSerial
+    ? extractStorageFromText(line.storage) || String(line.storage ?? '').trim()
+    : '';
+  const reqColor = desiredTrackSerial ? String(line.color ?? '').trim() : '';
+
   if (line.productId) {
     const { data: existingProd } = await supabase
       .from('products')
-      .select('id,track_serial,category_id')
+      .select('id,name,track_serial,category_id,memory,color')
       .eq('id', line.productId)
       .maybeSingle();
 
     if (existingProd) {
-      const currentTrack = Boolean((existingProd as { track_serial?: boolean }).track_serial);
-      const currentCat = (existingProd as { category_id?: unknown }).category_id;
-      if (currentTrack !== desiredTrackSerial) {
-        const { data: activeUnits } = await supabase
-          .from('units')
-          .select('id')
-          .eq('product_id', line.productId)
-          .in('status', ['in_stock', 'reserved', 'in_repair', 'in_transit'])
-          .limit(1);
+      const prodObj = existingProd as {
+        id: string;
+        name?: string;
+        track_serial?: boolean;
+        category_id?: unknown;
+        memory?: string | null;
+        color?: string | null;
+      };
+      const currentTrack = Boolean(prodObj.track_serial);
+      const currentCat = prodObj.category_id;
+      const prodMem =
+        extractStorageFromText(prodObj.memory) || extractStorageFromText(prodObj.name);
+      const prodCol = String(prodObj.color ?? '').trim() || extractColorFromText(prodObj.name);
 
-        if (!Array.isArray(activeUnits) || activeUnits.length === 0) {
-          const patchPayload: Record<string, unknown> = { track_serial: desiredTrackSerial };
-          if (line.categoryId && !currentCat) {
-            patchPayload.category_id = line.categoryId;
+      // Если у серийного устройства явно выбраны другие память или цвет (или выбрана память поверх «пустой» общей карточки) —
+      // не смешиваем разные объёмы памяти/цвета в одной карточке, а подбираем/создаём точную модификацию ниже
+      const storageConflict = Boolean(reqStorage && prodMem !== reqStorage);
+      const colorConflict = Boolean(
+        reqColor && prodCol && !areColorsEquivalent(prodCol, reqColor),
+      );
+
+      if (!desiredTrackSerial || (!storageConflict && !colorConflict)) {
+        if (currentTrack !== desiredTrackSerial) {
+          const { data: activeUnits } = await supabase
+            .from('units')
+            .select('id')
+            .eq('product_id', line.productId)
+            .in('status', ['in_stock', 'reserved', 'in_repair', 'in_transit'])
+            .limit(1);
+
+          if (!Array.isArray(activeUnits) || activeUnits.length === 0) {
+            const patchPayload: Record<string, unknown> = { track_serial: desiredTrackSerial };
+            if (line.categoryId && !currentCat) {
+              patchPayload.category_id = line.categoryId;
+            }
+            await supabase.from('products').update(patchPayload).eq('id', line.productId);
+            return { id: line.productId, trackSerial: desiredTrackSerial };
           }
-          await supabase.from('products').update(patchPayload).eq('id', line.productId);
-          return { id: line.productId, trackSerial: desiredTrackSerial };
+        } else {
+          if (line.categoryId && !currentCat) {
+            await supabase
+              .from('products')
+              .update({ category_id: line.categoryId })
+              .eq('id', line.productId);
+          }
+          return { id: line.productId, trackSerial: currentTrack };
         }
-        // У товара уже есть живые серийные экземпляры, а приёмка идёт в другом режиме — ищем/создаём совместимую карточку ниже
-      } else {
-        if (line.categoryId && !currentCat) {
-          await supabase
-            .from('products')
-            .update({ category_id: line.categoryId })
-            .eq('id', line.productId);
-        }
-        return { id: line.productId, trackSerial: currentTrack };
       }
     } else {
       return { id: line.productId, trackSerial: desiredTrackSerial };
     }
   }
 
-  const cleanName = line.modelName.trim();
+  const cleanName = desiredTrackSerial
+    ? composeCanonicalDeviceProductName(line.modelName, reqStorage, reqColor)
+    : line.modelName.trim();
   const condDb = line.condition === 'used' ? 'Б/у отличное' : 'Новый';
 
   const { data: found } = await supabase
     .from('products')
-    .select('id,track_serial')
+    .select('id,name,track_serial,memory,color')
     .eq('is_archived', false)
     .ilike('name', cleanName)
     .limit(5);
 
   if (Array.isArray(found)) {
-    const exactMatch = found.find(
-      (p) => Boolean((p as { track_serial?: boolean }).track_serial) === desiredTrackSerial,
-    );
+    const exactMatch = found.find((rawP) => {
+      const p = rawP as {
+        id: string;
+        name?: string;
+        track_serial?: boolean;
+        memory?: string | null;
+        color?: string | null;
+      };
+      if (Boolean(p.track_serial) !== desiredTrackSerial) return false;
+      if (desiredTrackSerial) {
+        const pMem = extractStorageFromText(p.memory) || extractStorageFromText(p.name);
+        if (reqStorage && pMem !== reqStorage) return false;
+        const pCol = String(p.color ?? '').trim() || extractColorFromText(p.name);
+        if (reqColor && pCol && !areColorsEquivalent(pCol, reqColor)) return false;
+      }
+      return true;
+    });
     if (exactMatch) {
       return {
         id: String((exactMatch as { id: string }).id),

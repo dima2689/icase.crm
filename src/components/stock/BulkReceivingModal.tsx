@@ -102,7 +102,9 @@ const LazyPriceTagPrintModal = lazyWithRetry(() =>
 import { receivedLineToPrintData } from '../../features/printing/presets';
 import { printByTemplateType } from '../../features/printing/printEngine';
 import {
+  areColorsEquivalent,
   buildUniqueSelectOptions,
+  composeCanonicalDeviceProductName,
   extractColorFromText,
   extractStorageFromText,
   extractTacFromImei,
@@ -1969,11 +1971,10 @@ export function BulkReceivingModal({
         if (targetStorage && !candMem) return false;
         if (targetColor) {
           const colLower = targetColor.toLowerCase();
-          const extractedCandCol = (cand.color || extractColorFromText(cand.name)).toLowerCase();
-          const extractedTargetCol = (extractColorFromText(targetColor) || targetColor).toLowerCase();
+          const candColorRaw = cand.color || extractColorFromText(cand.name);
           const matchesCol =
             cand.name.toLowerCase().includes(colLower) ||
-            (extractedCandCol && extractedCandCol === extractedTargetCol);
+            areColorsEquivalent(candColorRaw, targetColor);
           if (!matchesCol) return false;
         }
         return true;
@@ -1986,7 +1987,9 @@ export function BulkReceivingModal({
           overrideColor: targetColor || undefined,
           preserveCode: true,
         });
+        return true;
       }
+      return false;
     },
     [allProducts, applyProductAutofill, categories, getValues, watchedTrackingType],
   );
@@ -2010,14 +2013,38 @@ export function BulkReceivingModal({
       }
     }
 
-    tryMatchCatalogVariantBySpecs(nextStorage, watchedColor.trim());
+    const matched = tryMatchCatalogVariantBySpecs(nextStorage, watchedColor.trim());
+    if (!matched && watchedModelId) {
+      const curProd = productById.get(String(watchedModelId));
+      const curProdMem =
+        extractStorageFromText(curProd?.memory) || extractStorageFromText(curProd?.name);
+      if (curProdMem && curProdMem !== nextStorage) {
+        const strippedTitle = watchedModelName
+          .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
+          .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        setValue('modelId', '', { shouldValidate: false, shouldDirty: true });
+        if (strippedTitle) {
+          setValue('modelName', strippedTitle, { shouldValidate: true, shouldDirty: true });
+        }
+      }
+    }
   };
 
   const handleColorChipClick = (colorVal: string) => {
-    const nextColor = watchedColor.trim() === colorVal ? '' : colorVal;
+    const isSame = areColorsEquivalent(watchedColor.trim(), colorVal);
+    const nextColor = isSame ? '' : colorVal;
     setValue('color', nextColor, { shouldValidate: true, shouldDirty: true });
     if (nextColor) {
-      tryMatchCatalogVariantBySpecs(watchedStorage.trim(), nextColor);
+      const matched = tryMatchCatalogVariantBySpecs(watchedStorage.trim(), nextColor);
+      if (!matched && watchedModelId) {
+        const curProd = productById.get(String(watchedModelId));
+        const curProdCol = curProd?.color || extractColorFromText(curProd?.name);
+        if (curProdCol && !areColorsEquivalent(curProdCol, nextColor)) {
+          setValue('modelId', '', { shouldValidate: false, shouldDirty: true });
+        }
+      }
     }
   };
 
@@ -2065,8 +2092,13 @@ export function BulkReceivingModal({
     const effectiveCondition: 'new' | 'used' = isAccessoryLine ? 'new' : parsed.condition;
     const trimmedNotes = parsed.notes?.trim() || undefined;
 
+    const canonicalModelName =
+      !isAccessoryLine && !resolvedProductId
+        ? composeCanonicalDeviceProductName(parsed.modelName, parsed.storage, parsed.color)
+        : parsed.modelName.trim();
+
     return {
-      modelName: parsed.modelName.trim(),
+      modelName: canonicalModelName,
       productId: resolvedProductId,
       categoryId: resolvedCategoryId,
       trackingType: parsed.trackingType,
@@ -2551,9 +2583,12 @@ export function BulkReceivingModal({
     const comment = String(getValues('comment') ?? '').trim();
     const photoPaths = condition === 'used' ? uploadedPhotos.map((p) => p.storagePath) : [];
 
+    const canonicalBatchModelName = !resolvedProductId
+      ? composeCanonicalDeviceProductName(modelName, storageVal, colorVal)
+      : modelName;
     const queueSnapshot = [...batchQueue];
     const lineForQueueItem = (item: BatchStreamQueueItem): ReceiveStockLineInput => ({
-      modelName,
+      modelName: canonicalBatchModelName,
       productId: resolvedProductId,
       categoryId: resolvedCategoryId,
       trackingType: item.submitTrackingType,
@@ -2574,21 +2609,30 @@ export function BulkReceivingModal({
     });
 
     const batchLines = queueSnapshot.map(lineForQueueItem);
-    setBatchSaveProgress({ done: 0, total: batchLines.length });
+    const allLinesToPost =
+      invoiceLines.length > 0
+        ? [...invoiceLines.map((entry) => entry.line), ...batchLines]
+        : batchLines;
+    const effectiveSourceKind: 'purchase' | 'buyout' = allLinesToPost.every(
+      (l) => l.trackingType !== 'quantity' && l.condition === 'used',
+    )
+      ? 'buyout'
+      : sourceKind;
+    setBatchSaveProgress({ done: 0, total: allLinesToPost.length });
 
     try {
       const res = await receiveMutation.mutateAsync({
         requestId: generateUuid(),
         warehouseId,
-        sourceKind,
+        sourceKind: effectiveSourceKind,
         supplierId,
         comment,
         uploadedPhotoPaths: photoPaths,
-        lines: batchLines,
+        lines: allLinesToPost,
       });
-      setBatchSaveProgress({ done: batchLines.length, total: batchLines.length });
+      setBatchSaveProgress({ done: allLinesToPost.length, total: allLinesToPost.length });
       setBatchQueue([]);
-      finalizeAcceptedLines(warehouseId, res.docNum, batchLines, { keepBatchLock: true });
+      finalizeAcceptedLines(warehouseId, res.docNum, allLinesToPost, { keepBatchLock: true });
     } catch (batchErr) {
       if (queueSnapshot.length <= 1) {
         playScanError();
@@ -2748,6 +2792,102 @@ export function BulkReceivingModal({
   const handleAddCurrentToInvoice = () => {
     if (batchStreamMode) return;
     void handleSubmit(onAddInvoiceLineValid, onSubmitInvalid)();
+  };
+
+  const handleAddBatchQueueToInvoice = () => {
+    if (batchQueue.length === 0) return;
+    const modelName = String(getValues('modelName') ?? '').trim();
+    const retailPrice = Number(getValues('retailPrice')) || 0;
+    const condition = (getValues('condition') ?? 'new') as 'new' | 'used';
+
+    if (modelName.length < 2) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Укажите модель партии',
+        message: 'Выберите модель или отсканируйте штрихкод коробки (Скан 1)',
+      });
+      modelSelectRef.current?.focus();
+      return;
+    }
+    if (retailPrice <= 0) {
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Укажите цену продажи',
+        message: 'Розничная цена партии должна быть больше 0 ₽',
+      });
+      retailInputRef.current?.focus();
+      return;
+    }
+    if (condition === 'used') {
+      const inspectionCheck = getInspectionValidation(usedInspectionState);
+      if (inspectionCheck.hasCriticalWarning && !usedInspectionOverride) {
+        setUsedInspectionOpen(true);
+        setUsedInspectionShowWarning(true);
+        playScanError();
+        notifications.show({
+          color: 'red',
+          title: 'Проверьте чек-лист Б/У (FMI Off)',
+          message: inspectionCheck.warningMessage,
+        });
+        return;
+      }
+    }
+
+    const modelIdVal = String(getValues('modelId') ?? '').trim();
+    const selectedProd = modelIdVal ? productById.get(modelIdVal) : undefined;
+    const resolvedProductId = selectedProd ? String(selectedProd.id) : null;
+    const rawCat = String(getValues('categoryId') ?? '').trim();
+    const resolvedCategoryId =
+      (rawCat && categoryIdSet.has(rawCat) ? rawCat : null) ||
+      (selectedProd?.categoryId ? String(selectedProd.categoryId) : null);
+    const storageVal = String(getValues('storage') ?? '').trim() || undefined;
+    const colorVal = String(getValues('color') ?? '').trim() || undefined;
+    const noteVal = String(getValues('notes') ?? '').trim() || undefined;
+    const purchasePrice = showCost
+      ? Math.max(0, Number(getValues('purchasePrice')) || 0)
+      : 0;
+    const rawBattery = getValues('battery');
+    const batteryHealth =
+      condition === 'used' && rawBattery !== null && rawBattery !== undefined && rawBattery !== ''
+        ? Number(rawBattery)
+        : null;
+    const photoPaths = condition === 'used' ? uploadedPhotos.map((p) => p.storagePath) : [];
+    const canonicalBatchTitle = !resolvedProductId
+      ? composeCanonicalDeviceProductName(modelName, storageVal, colorVal)
+      : modelName;
+
+    const stagedFromBatch: StagedInvoiceLine[] = batchQueue.map((item) => ({
+      id: generateUuid(),
+      luhnWarning: Boolean(item.luhnWarning),
+      line: {
+        modelName: canonicalBatchTitle,
+        productId: resolvedProductId,
+        categoryId: resolvedCategoryId,
+        trackingType: item.submitTrackingType,
+        serialOrImei: item.code,
+        quantity: 1,
+        imei: item.submitTrackingType === 'imei' ? item.code : '',
+        condition,
+        batteryHealth,
+        storage: storageVal,
+        color: colorVal,
+        note: noteVal,
+        diagnostics: condition === 'used' ? noteVal : undefined,
+        boxEan: scannedBoxState?.ean || undefined,
+        boxMpn: scannedBoxState?.mpn || undefined,
+        purchasePrice,
+        retailPrice,
+        photoPaths,
+      },
+    }));
+
+    setInvoiceLines((prev) => [...prev, ...stagedFromBatch]);
+    setBatchQueue([]);
+    justSavedCleanRef.current = false;
+    playScanSuccess();
+    resetItemFieldsForNextInvoiceLine();
   };
 
   const handleRemoveInvoiceLine = (lineId: string) => {
@@ -3549,7 +3689,7 @@ export function BulkReceivingModal({
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();
-              if (batchStreamMode) {
+              if (batchStreamMode && batchQueue.length > 0) {
                 void handleSaveBatchStream();
               } else if (invoiceLines.length > 0) {
                 void handlePostStagedInvoice();
@@ -4496,7 +4636,7 @@ export function BulkReceivingModal({
                           {quickColorChips.length > 0 && (
                             <Group gap={4} mt={5} wrap="wrap" data-testid="official-color-chips">
                               {quickColorChips.map((col) => {
-                                const active = watchedColor.trim().toLowerCase() === col.toLowerCase();
+                                const active = areColorsEquivalent(watchedColor.trim(), col);
                                 return (
                                   <Button
                                     key={col}
@@ -5049,7 +5189,18 @@ export function BulkReceivingModal({
                             </ScrollArea.Autosize>
 
                             {batchSaveProgress === null && (
-                              <Group justify="flex-end">
+                              <Group justify="space-between" gap="xs" wrap="wrap">
+                                <Button
+                                  type="button"
+                                  size="compact-xs"
+                                  variant="light"
+                                  color="teal"
+                                  leftSection={<Plus size={12} />}
+                                  data-testid="batch-add-to-invoice-btn"
+                                  onClick={handleAddBatchQueueToInvoice}
+                                >
+                                  {`В накладную (${batchQueue.length} шт.)`}
+                                </Button>
                                 <Button
                                   type="button"
                                   size="compact-xs"
@@ -5277,8 +5428,8 @@ export function BulkReceivingModal({
                     </>
                   )}
 
-                  {/* 3.5. Сформированная смешанная накладная приёмки (Новый + Б/У + Аксессуар): проверка всех позиций перед проведением */}
-                  {!batchStreamMode && invoiceLines.length > 0 && (
+                  {/* 3.5. Сформированная смешанная накладная приёмки (Новый + Б/У + Аксессуар + Партии): проверка всех позиций перед проведением */}
+                  {invoiceLines.length > 0 && (
                     <Paper
                       p={isMobile ? 'sm' : 'md'}
                       radius="md"
@@ -5749,7 +5900,7 @@ export function BulkReceivingModal({
                     Отмена
                   </Button>
 
-                  {batchStreamMode ? (
+                  {batchStreamMode && (batchQueue.length > 0 || invoiceLines.length === 0) ? (
                     <Button
                       type="button"
                       color="teal"
@@ -5761,7 +5912,9 @@ export function BulkReceivingModal({
                       disabled={!online || batchQueue.length === 0 || batchSaveProgress !== null}
                       onClick={() => void handleSaveBatchStream()}
                     >
-                      {`Принять партию (${batchQueue.length} шт.)`}
+                      {invoiceLines.length > 0
+                        ? `Провести всё (${invoiceTotalUnits + batchQueue.length} шт.)`
+                        : `Принять партию (${batchQueue.length} шт.)`}
                     </Button>
                   ) : invoiceLines.length > 0 ? (
                     <Button
@@ -5870,7 +6023,7 @@ export function BulkReceivingModal({
 
                   <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
                     <Box component="span" style={{ display: 'inline-flex' }}>
-                      {batchStreamMode ? (
+                      {batchStreamMode && (batchQueue.length > 0 || invoiceLines.length === 0) ? (
                         <Button
                           type="button"
                           color="teal"
@@ -5882,7 +6035,11 @@ export function BulkReceivingModal({
                           onClick={() => void handleSaveBatchStream()}
                         >
                           <Group gap={8} wrap="nowrap">
-                            <span>{`Принять партию (${batchQueue.length} шт.)`}</span>
+                            <span>
+                              {invoiceLines.length > 0
+                                ? `Провести всё (${invoiceTotalUnits + batchQueue.length} шт.)`
+                                : `Принять партию (${batchQueue.length} шт.)`}
+                            </span>
                             <Kbd
                               size="xs"
                               style={{

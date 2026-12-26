@@ -561,27 +561,39 @@ const KNOWN_COLOR_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = 
   { pattern: /white\s+titanium|бел[а-яё]*\s+титан[а-яё]*/iu, label: 'White Titanium' },
   { pattern: /blue\s+titanium|син[а-яё]*\s+титан[а-яё]*/iu, label: 'Blue Titanium' },
   { pattern: /titanium\s+gr[ae]y|сер[а-яё]*\s+титан[а-яё]*/iu, label: 'Titanium Gray' },
-  { pattern: /titanium\s+silverblue/iu, label: 'Titanium Silverblue' },
-  { pattern: /titanium\s+violet/iu, label: 'Titanium Violet' },
-  { pattern: /titanium\s+yellow/iu, label: 'Titanium Yellow' },
-  { pattern: /space\s+black/iu, label: 'Space Black' },
-  { pattern: /space\s+gr[ae]y/iu, label: 'Space Gray' },
-  { pattern: /deep\s+purple/iu, label: 'Deep Purple' },
-  { pattern: /sierra\s+blue/iu, label: 'Sierra Blue' },
-  { pattern: /alpine\s+green/iu, label: 'Alpine Green' },
+  { pattern: /titanium\s+silver(?:blue)?|серебрист[а-яё]*\s+титан[а-яё]*/iu, label: 'Titanium Silverblue' },
+  { pattern: /titanium\s+violet|фиолетов[а-яё]*\s+титан[а-яё]*/iu, label: 'Titanium Violet' },
+  { pattern: /titanium\s+yellow|ж[её]лт[а-яё]*\s+титан[а-яё]*/iu, label: 'Titanium Yellow' },
+  { pattern: /cosmic\s+orange|космическ[а-яё]*\s+оранжев[а-яё]*/iu, label: 'Cosmic Orange' },
+  { pattern: /deep\s+blue|насыщенн[а-яё]*\s+син[а-яё]*/iu, label: 'Deep Blue' },
+  { pattern: /mist\s+blue|туманно[\s\-]*син[а-яё]*/iu, label: 'Mist Blue' },
+  { pattern: /cloud\s+white|облачно[\s\-]*бел[а-яё]*/iu, label: 'Cloud White' },
+  { pattern: /light\s+gold|светло[\s\-]*золот[а-яё]*/iu, label: 'Light Gold' },
+  { pattern: /space\s+black|космическ[а-яё]*\s+ч[её]рн[а-яё]*/iu, label: 'Space Black' },
+  { pattern: /space\s+gr[ae]y|сер[а-яё]*\s+космос/iu, label: 'Space Gray' },
+  { pattern: /deep\s+purple|т[её]мно[\s\-]*фиолетов[а-яё]*/iu, label: 'Deep Purple' },
+  { pattern: /pacific\s+blue|тихоокеанск[а-яё]*\s+син[а-яё]*/iu, label: 'Pacific Blue' },
+  { pattern: /(?:sierra|sky)\s+blue|небесно[\s\-]*голуб[а-яё]*/iu, label: 'Sierra Blue' },
+  { pattern: /alpine\s+green|альпийск[а-яё]*\s+зел[её]н[а-яё]*/iu, label: 'Alpine Green' },
+  { pattern: /midnight\s+green|т[её]мно[\s\-]*зел[её]н[а-яё]*/iu, label: 'Midnight Green' },
   { pattern: /\bmidnight\b|т[её]мн[а-яё]*\s+ночь/iu, label: 'Midnight' },
   { pattern: /\bstarlight\b|сияющ[а-яё]*\s+звезд[а-яё]*/iu, label: 'Starlight' },
   { pattern: /\bultramarine\b|ультрамарин[а-яё]*/iu, label: 'Ultramarine' },
   { pattern: /\bteal\b|бирюзов[а-яё]*/iu, label: 'Teal' },
+  { pattern: /\bsage\b|шалфейн[а-яё]*/iu, label: 'Sage' },
+  { pattern: /\blavender\b|лавандов[а-яё]*/iu, label: 'Lavender' },
+  { pattern: /\bmint\b|мятн[а-яё]*/iu, label: 'Mint' },
   { pattern: /\bgraphite\b|графит[а-яё]*/iu, label: 'Graphite' },
   { pattern: /\bsilver\b|серебрист[а-яё]*/iu, label: 'Silver' },
   { pattern: /\bgold\b|золот[а-яё]*/iu, label: 'Gold' },
   { pattern: /\bpink\b|розов[а-яё]*/iu, label: 'Pink' },
   { pattern: /\bpurple\b|фиолетов[а-яё]*/iu, label: 'Purple' },
+  { pattern: /\borange\b|оранжев[а-яё]*/iu, label: 'Orange' },
   { pattern: /\bblue\b|син[а-яё]+|голуб[а-яё]+/iu, label: 'Blue' },
   { pattern: /\bgreen\b|зел[её]н[а-яё]+/iu, label: 'Green' },
   { pattern: /\byellow\b|ж[её]лт[а-яё]+/iu, label: 'Yellow' },
   { pattern: /\bred\b|красн[а-яё]+/iu, label: 'Red' },
+  { pattern: /\bgr[ae]y\b|сер[а-яё]+/iu, label: 'Gray' },
   { pattern: /\bblack\b|ч[её]рн[а-яё]+/iu, label: 'Black' },
   { pattern: /\bwhite\b|бел[а-яё]+/iu, label: 'White' },
 ];
@@ -595,6 +607,63 @@ export function extractColorFromText(rawText: string | null | undefined): string
     }
   }
   return '';
+}
+
+export function areColorsEquivalent(
+  colorA: string | null | undefined,
+  colorB: string | null | undefined,
+): boolean {
+  const a = String(colorA ?? '').trim();
+  const b = String(colorB ?? '').trim();
+  if (!a || !b) return false;
+  if (a.toLowerCase() === b.toLowerCase()) return true;
+  const canonA = extractColorFromText(a);
+  const canonB = extractColorFromText(b);
+  return Boolean(canonA && canonB && canonA.toLowerCase() === canonB.toLowerCase());
+}
+
+/**
+ * Собирает каноническое полное название серийного устройства («Модель + Память + Цвет»)
+ * без дублирования объёма памяти и двуязычных названий цвета, чтобы разные модификации
+ * (например, 256GB Натуральный титан и 512GB Синий титан) никогда не сливались в одну карточку.
+ */
+export function composeCanonicalDeviceProductName(
+  modelName: string | null | undefined,
+  storage?: string | null,
+  color?: string | null,
+): string {
+  const base = String(modelName ?? '').replace(/\s+/g, ' ').trim();
+  if (!base) return '';
+
+  const parts = [base];
+  const rawStorage = String(storage ?? '').trim();
+  if (rawStorage) {
+    const normStorage = extractStorageFromText(rawStorage) || rawStorage;
+    const existingStorage = extractStorageFromText(base);
+    if (
+      normStorage &&
+      existingStorage !== normStorage &&
+      !base.toLowerCase().includes(normStorage.toLowerCase())
+    ) {
+      parts.push(normStorage);
+    }
+  }
+
+  const rawColor = String(color ?? '').replace(/\s+/g, ' ').trim();
+  if (rawColor) {
+    const lowerBase = parts.join(' ').toLowerCase();
+    const alreadyHasLiteral = lowerBase.includes(rawColor.toLowerCase());
+    const canonTarget = extractColorFromText(rawColor);
+    const canonExisting = extractColorFromText(base);
+    const alreadyHasCanonical = Boolean(
+      canonTarget && canonExisting && canonTarget.toLowerCase() === canonExisting.toLowerCase(),
+    );
+    if (!alreadyHasLiteral && !alreadyHasCanonical) {
+      parts.push(rawColor);
+    }
+  }
+
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 export function extractTacFromImei(rawImei: string): string | null {
