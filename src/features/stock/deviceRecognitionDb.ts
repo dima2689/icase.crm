@@ -18,7 +18,7 @@ import {
   formatSuggestedTacProductName,
   getLoadedGsmaTacCount,
   inferBrandFromModelName,
-  inferCanonicalBaseStorageForModel,
+  isAccessoryOrSparePartName,
   lookupGsmaPackedTac,
   lookupServerPartHint,
   lookupServerTacHint,
@@ -666,11 +666,17 @@ function resolveBestCatalogProduct(
   color: string,
   preferredModelId: string | undefined,
   catalogItems: ReadonlyArray<CatalogProduct>,
+  categories: ReadonlyArray<CategoryRecord> = [],
 ): CatalogProduct | null {
   if (catalogItems.length === 0) return null;
+  const targetIsAccessory = isAccessoryOrSparePartName(model);
 
   if (preferredModelId) {
-    const exactById = catalogItems.find((p) => String(p.id) === String(preferredModelId));
+    const exactById = catalogItems.find(
+      (p) =>
+        String(p.id) === String(preferredModelId) &&
+        (targetIsAccessory || (p.trackSerial !== false && !isAccessoryOrSparePartName(p.name))),
+    );
     if (exactById) {
       if (storage) {
         const sibling = findSiblingProductForStorage(exactById, storage, catalogItems);
@@ -689,7 +695,7 @@ function resolveBestCatalogProduct(
     color: color || undefined,
   };
 
-  let candidate = findCatalogProductForTac(tacAdapter, catalogItems);
+  let candidate = findCatalogProductForTac(tacAdapter, catalogItems, categories);
 
   // Если базовый поиск нашёл модель, переключаем на вариант с нужным объёмом памяти (и цветом, если есть)
   if (candidate && storage) {
@@ -724,6 +730,10 @@ function resolveBestCatalogProduct(
   });
   const fuseHits = fuse.search(queryTitle);
   for (const hit of fuseHits) {
+    if (!targetIsAccessory) {
+      if (hit.item.trackSerial === false) continue;
+      if (isAccessoryOrSparePartName(hit.item.name)) continue;
+    }
     const lowerName = hit.item.name.toLowerCase();
     const lowerModel = model.toLowerCase();
     // Защита от склеивания Pro и Pro Max / Plus
@@ -793,6 +803,7 @@ export function lookupDeviceByCode(
         learned.color,
         learned.modelId || undefined,
         catalogItems,
+        categories,
       );
       const categoryId = resolveBestCategoryId(
         learned.categoryId || undefined,
@@ -804,7 +815,7 @@ export function lookupDeviceByCode(
       const storage =
         learned.storage ||
         (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-        inferCanonicalBaseStorageForModel(brand, learned.modelName);
+        extractStorageFromText(learned.modelName);
       const color =
         learned.color ||
         (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
@@ -862,7 +873,7 @@ export function lookupDeviceByCode(
           storage:
             serverPart.storage ||
             (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-            inferCanonicalBaseStorageForModel(serverPart.brand, serverPart.modelName),
+            extractStorageFromText(serverPart.modelName),
           color:
             serverPart.color ||
             (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
@@ -937,7 +948,7 @@ export function lookupDeviceByCode(
           storage:
             storage ||
             (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-            inferCanonicalBaseStorageForModel(upcDef.brand, displayModel),
+            extractStorageFromText(displayModel),
           color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
@@ -981,7 +992,7 @@ export function lookupDeviceByCode(
           storage:
             storage ||
             (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-            inferCanonicalBaseStorageForModel(mpnDef.brand, displayModel),
+            extractStorageFromText(displayModel),
           color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
@@ -1008,6 +1019,7 @@ export function lookupDeviceByCode(
         learnedTac.color ?? '',
         learnedTac.modelId || undefined,
         catalogItems,
+        categories,
       );
       const categoryId = resolveBestCategoryId(
         learnedTac.categoryId || undefined,
@@ -1032,7 +1044,7 @@ export function lookupDeviceByCode(
         storage:
           learnedTac.storage ||
           (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-          inferCanonicalBaseStorageForModel(brand, learnedTac.modelName),
+          extractStorageFromText(learnedTac.modelName),
         color:
           learnedTac.color ||
           (matchedProd ? extractColorFromText(matchedProd.name) : ''),
@@ -1053,6 +1065,7 @@ export function lookupDeviceByCode(
         serverTac.color ?? '',
         serverTac.modelId,
         catalogItems,
+        categories,
       );
       const categoryId = resolveBestCategoryId(
         undefined,
@@ -1072,7 +1085,7 @@ export function lookupDeviceByCode(
         storage:
           serverTac.storage ||
           (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
-          inferCanonicalBaseStorageForModel(serverTac.brand, serverTac.modelName),
+          extractStorageFromText(serverTac.modelName),
         color:
           serverTac.color ||
           (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
@@ -1085,39 +1098,45 @@ export function lookupDeviceByCode(
 
     const builtinTac = lookupExpandedTac(classified.value);
     if (builtinTac) {
-      const defaultStorage = inferCanonicalBaseStorageForModel(builtinTac.brand, builtinTac.model);
+      const cleanBaseModel = formatSuggestedTacProductName(builtinTac);
       const matchedProd = resolveBestCatalogProduct(
         builtinTac.brand,
         builtinTac.model,
-        defaultStorage,
+        '',
         '',
         undefined,
         catalogItems,
+        categories,
       );
-      const displayModel =
-        matchedProd?.name || formatSuggestedTacProductName(builtinTac);
       const categoryId = resolveBestCategoryId(
         undefined,
         matchedProd,
         builtinTac.brand,
-        displayModel,
+        cleanBaseModel,
         categories,
       );
+      // По голому TAC (без штрихкода коробки UPC/MPN) известны только Бренд и Модель — не выдумываем память и цвет из случайной модификации
+      const isGenericCardWithoutVariant =
+        matchedProd !== null &&
+        !extractStorageFromText(matchedProd.name) &&
+        !extractColorFromText(matchedProd.name);
 
       return {
         source: 'builtin_tac',
         codeType: 'imei',
         codeValue: classified.value,
         brand: builtinTac.brand,
-        modelName: displayModel,
-        modelId: matchedProd ? String(matchedProd.id) : null,
+        modelName: isGenericCardWithoutVariant && matchedProd ? matchedProd.name : cleanBaseModel,
+        modelId: isGenericCardWithoutVariant && matchedProd ? String(matchedProd.id) : null,
         categoryId,
-        storage:
-          (matchedProd ? extractStorageFromText(matchedProd.name) : '') || defaultStorage,
-        color: matchedProd ? extractColorFromText(matchedProd.name) : '',
-        retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
+        storage: '',
+        color: '',
+        retailPrice:
+          isGenericCardWithoutVariant && matchedProd && matchedProd.price > 0
+            ? matchedProd.price
+            : null,
         purchasePrice: null,
-        matchedProduct: matchedProd,
+        matchedProduct: isGenericCardWithoutVariant ? matchedProd : null,
       };
     }
   }
@@ -1196,8 +1215,8 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
     }
   }
 
-  // 2. Запоминаем 8-значный TAC из 15-значного IMEI в crm_learned_tac_map_v1
-  if (input.imei) {
+  // 2. Запоминаем 8-значный TAC из 15-значного IMEI в crm_learned_tac_map_v1 (только для реальных устройств, не аксессуаров)
+  if (input.imei && !isAccessoryOrSparePartName(cleanModelName)) {
     const imeiDigits = String(input.imei).replace(/\D+/g, '');
     if (imeiDigits.length === 15) {
       const tac = imeiDigits.slice(0, 8);

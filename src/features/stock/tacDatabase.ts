@@ -67,6 +67,105 @@ interface BuiltinTacRecord {
 let unpackedGsmaTacMap: Map<string, BuiltinTacRecord> | null = null;
 let gsmaLoadPromise: Promise<number> | null = null;
 
+/* ── Официальные заводские спецификации памяти и цветов (синхронизируются с public.apple_models) ── */
+export interface OfficialModelSpec {
+  memories: string[];
+  colors: string[];
+}
+
+const BUILTIN_OFFICIAL_MODEL_SPECS: Record<string, OfficialModelSpec> = {
+  'iphone 11': { memories: ['64GB', '128GB', '256GB'], colors: ['Черный', 'Белый', 'Фиолетовый', 'Желтый', 'Зеленый', 'Red'] },
+  'iphone 11 pro': { memories: ['64GB', '256GB', '512GB'], colors: ['Темно-зеленый', 'Серый космос', 'Серебристый', 'Золотой'] },
+  'iphone 11 pro max': { memories: ['64GB', '256GB', '512GB'], colors: ['Темно-зеленый', 'Серый космос', 'Серебристый', 'Золотой'] },
+  'iphone se 2020': { memories: ['64GB', '128GB', '256GB'], colors: ['Черный', 'Белый', 'Red'] },
+  'iphone 12 mini': { memories: ['64GB', '128GB', '256GB'], colors: ['Черный', 'Белый', 'Синий', 'Зеленый', 'Фиолетовый', 'Red'] },
+  'iphone 12': { memories: ['64GB', '128GB', '256GB'], colors: ['Черный', 'Белый', 'Синий', 'Зеленый', 'Фиолетовый', 'Red'] },
+  'iphone 12 pro': { memories: ['128GB', '256GB', '512GB'], colors: ['Графитовый', 'Серебристый', 'Золотой', 'Тихоокеанский синий'] },
+  'iphone 12 pro max': { memories: ['128GB', '256GB', '512GB'], colors: ['Графитовый', 'Серебристый', 'Золотой', 'Тихоокеанский синий'] },
+  'iphone 13 mini': { memories: ['128GB', '256GB', '512GB'], colors: ['Темная ночь', 'Сияющая звезда', 'Синий', 'Розовый', 'Зеленый', 'Red'] },
+  'iphone 13': { memories: ['128GB', '256GB', '512GB'], colors: ['Темная ночь', 'Сияющая звезда', 'Синий', 'Розовый', 'Зеленый', 'Red'] },
+  'iphone 13 pro': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Графитовый', 'Серебристый', 'Золотой', 'Небесно-голубой', 'Альпийский зеленый'] },
+  'iphone 13 pro max': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Графитовый', 'Серебристый', 'Золотой', 'Небесно-голубой', 'Альпийский зеленый'] },
+  'iphone se 2022': { memories: ['64GB', '128GB', '256GB'], colors: ['Темная ночь', 'Сияющая звезда', 'Red'] },
+  'iphone 14': { memories: ['128GB', '256GB', '512GB'], colors: ['Темная ночь', 'Сияющая звезда', 'Синий', 'Фиолетовый', 'Желтый', 'Red'] },
+  'iphone 14 plus': { memories: ['128GB', '256GB', '512GB'], colors: ['Темная ночь', 'Сияющая звезда', 'Синий', 'Фиолетовый', 'Желтый', 'Red'] },
+  'iphone 14 pro': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Космический черный', 'Серебристый', 'Золотой', 'Темно-фиолетовый'] },
+  'iphone 14 pro max': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Космический черный', 'Серебристый', 'Золотой', 'Темно-фиолетовый'] },
+  'iphone 15': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Синий', 'Зеленый', 'Желтый', 'Розовый'] },
+  'iphone 15 plus': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Синий', 'Зеленый', 'Желтый', 'Розовый'] },
+  'iphone 15 pro': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Черный титан', 'Белый титан', 'Синий титан', 'Натуральный титан'] },
+  'iphone 15 pro max': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный титан', 'Белый титан', 'Синий титан', 'Натуральный титан'] },
+  'iphone 16': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Белый', 'Розовый', 'Бирюзовый', 'Ультрамарин'] },
+  'iphone 16 plus': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Белый', 'Розовый', 'Бирюзовый', 'Ультрамарин'] },
+  'iphone 16e': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Белый'] },
+  'iphone 16 pro': { memories: ['128GB', '256GB', '512GB', '1TB'], colors: ['Черный титан', 'Белый титан', 'Натуральный титан', 'Пустынный титан'] },
+  'iphone 16 pro max': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный титан', 'Белый титан', 'Натуральный титан', 'Пустынный титан'] },
+  'iphone 17': { memories: ['256GB', '512GB'], colors: ['Черный', 'Белый', 'Туманно-синий', 'Шалфейный', 'Лавандовый'] },
+  'iphone air': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический черный', 'Облачно-белый', 'Светло-золотой', 'Небесно-голубой'] },
+  'iphone 17 air': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический черный', 'Облачно-белый', 'Светло-золотой', 'Небесно-голубой'] },
+  'iphone 17 pro': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический оранжевый', 'Насыщенный синий', 'Серебристый'] },
+  'iphone 17 pro max': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический оранжевый', 'Насыщенный синий', 'Серебристый'] },
+  'galaxy s24': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Серый', 'Фиолетовый', 'Желтый'] },
+  'galaxy s24 plus': { memories: ['256GB', '512GB'], colors: ['Черный', 'Серый', 'Фиолетовый', 'Желтый'] },
+  'galaxy s24 ultra': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный титан', 'Серый титан', 'Фиолетовый титан', 'Желтый титан'] },
+  'galaxy s25': { memories: ['128GB', '256GB', '512GB'], colors: ['Синий', 'Голубой', 'Мятный', 'Серебристый'] },
+  'galaxy s25 plus': { memories: ['256GB', '512GB'], colors: ['Синий', 'Голубой', 'Мятный', 'Серебристый'] },
+  'galaxy s25 ultra': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный титан', 'Серый титан', 'Синий титан', 'Серебристый титан'] },
+  'galaxy z fold 6': { memories: ['256GB', '512GB', '1TB'], colors: ['Серебристый', 'Синий', 'Розовый'] },
+  'galaxy z fold 7': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный', 'Серебристый', 'Синий'] },
+  'galaxy z flip 6': { memories: ['256GB', '512GB'], colors: ['Синий', 'Серебристый', 'Мятный', 'Желтый'] },
+  'galaxy z flip 7': { memories: ['256GB', '512GB'], colors: ['Черный', 'Синий', 'Мятный'] },
+};
+
+const serverAppleModelSpecsMap = new Map<string, OfficialModelSpec>();
+
+export function registerServerAppleModels(
+  rows: ReadonlyArray<{ name: string; memories?: string[] | null; colors?: string[] | null }>,
+): void {
+  for (const row of rows) {
+    const core = normalizeModelCore(String(row.name ?? ''), true);
+    if (!core) continue;
+    const memories = (row.memories ?? [])
+      .map((m) => extractStorageFromText(m))
+      .filter((m): m is string => Boolean(m));
+    const colors = (row.colors ?? [])
+      .map((c) => String(c ?? '').trim())
+      .filter(Boolean);
+    if (memories.length > 0 || colors.length > 0) {
+      serverAppleModelSpecsMap.set(core, { memories, colors });
+    }
+  }
+}
+
+export function getOfficialModelSpecs(modelName: string | null | undefined): OfficialModelSpec | null {
+  const raw = String(modelName ?? '').trim();
+  if (!raw) return null;
+  const core = normalizeModelCore(raw, true);
+  if (!core) return null;
+  const withoutSamsung = core.replace(/^samsung\s+/, '').trim();
+  return (
+    serverAppleModelSpecsMap.get(core) ??
+    serverAppleModelSpecsMap.get(withoutSamsung) ??
+    BUILTIN_OFFICIAL_MODEL_SPECS[core] ??
+    BUILTIN_OFFICIAL_MODEL_SPECS[withoutSamsung] ??
+    null
+  );
+}
+
+/**
+ * Жёсткий фильтр аксессуаров, защитных стёкол, чехлов, кабелей, запчастей и услуг.
+ * Гарантирует, что распознавание смартфона/планшета по IMEI НИКОГДА не выберет
+ * «Защитное стекло Remax iPhone 15 Pro Max» или категорию «Стекла».
+ */
+const ACCESSORY_OR_PART_REGEX =
+  /(?:^|[\s/,(\-_«"])(?:защитн[а-яё]*|стекл[аоыуе]?|стёкл[аоы]?|чехол|чехл[аыуеов]?|пленк[аиуе]?|плёнк[аиуе]?|гидрогел[а-яё]*|линз[аыу]?|бампер[аы]?|накладк[аи]?|ремеш[а-яё]*|браслет[а-яё]*|кабел[ьяюией]?|шнур[аы]?|заряд[а-яё]*|адаптер[аы]?|блок\s+питан[а-яё]*|держател[ьяи]?|подставк[аи]?|кольц[оа]|картхолдер[а-яё]*|кошелек|кошелёк|аккумулятор[аы]?|акб|батаре[яий]|диспле[йяюи]|экран[аы]?|тачскрин[а-яё]*|шлейф[аы]?|корпус[аы]?|крышк[аи]|динамик[аи]?|разъем[аы]?|разъём[аы]?|стилус[аы]?|переходник[аи]?|повербанк[а-яё]*|powerbank|magsafe|case|glass|protector|cover|film|strap|band|cable|charger|adapter|holder|wallet|remax|baseus|hoco|borofone|ugreen|spigen|pitaka|depa|uniscend|услуг[аи]?|поклейк[аи]?|ремонт[аы]?|замен[аы]?)(?=$|[\s/,.)\-_»"])/iu;
+
+export function isAccessoryOrSparePartName(rawText: string | null | undefined): boolean {
+  const text = String(rawText ?? '').trim();
+  if (!text) return false;
+  return ACCESSORY_OR_PART_REGEX.test(text);
+}
+
 /* ── Кэш серверного обучения `public.device_hints` из PostgreSQL ── */
 const serverTacHintsMap = new Map<string, ServerDeviceHintRecord>();
 const serverPartHintsMap = new Map<string, ServerDeviceHintRecord>();
@@ -1015,67 +1114,114 @@ function passesStrictVariantParity(targetCore: string, candidateCore: string): b
  * 2) по нормализованному совпадению (без `Apple`, `Смартфон`, памяти и цвета);
  * 3) через нечёткий поиск `Fuse` со строгой проверкой модификаторов (`Pro` vs `Pro Max`, `Plus`, `Ultra`, поколение).
  */
-export function findCatalogProductForTac<
-  T extends { id: string; name: string; trackSerial?: boolean },
->(hit: TacLookupResult, products: readonly T[]): T | null {
-  if (products.length === 0) return null;
+/**
+ * Возвращает ТОЛЬКО реальные серийные устройства каталога, соответствующие модели из базы IMEI (TAC).
+ * Жёстко отсекает любые аксессуары («Защитное стекло Remax iPhone 15 Pro Max», чехлы, кабели, запчасти),
+ * несерийные товары (`trackSerial === false`) и категории аксессуаров (`isDevice === false` / «Стекла»).
+ */
+export function findMatchingSerializedDeviceProducts<
+  T extends { id: string; name: string; trackSerial?: boolean; categoryId?: string },
+>(
+  hit: TacLookupResult,
+  products: readonly T[],
+  categories: ReadonlyArray<{ id: string; name: string; isDevice?: boolean }> = [],
+): T[] {
+  if (products.length === 0) return [];
+
+  const categoryById = new Map(categories.map((c) => [String(c.id), c]));
+  const hasExplicitDeviceCategories = categories.some((c) => c.isDevice === true);
+
+  const targetIsAccessory = isAccessoryOrSparePartName(hit.model);
+  const isEligibleDeviceProduct = (product: T): boolean => {
+    if (targetIsAccessory) return true;
+    if (product.trackSerial === false) return false;
+    if (isAccessoryOrSparePartName(product.name)) return false;
+    if (product.categoryId && categoryById.size > 0) {
+      const cat = categoryById.get(String(product.categoryId));
+      if (cat) {
+        if (isAccessoryOrSparePartName(cat.name)) return false;
+        if (hasExplicitDeviceCategories && cat.isDevice === false) return false;
+      }
+    }
+    return true;
+  };
 
   if (hit.customModelId) {
     const targetId = String(hit.customModelId);
-    const byId = products.find((p) => String(p.id) === targetId);
-    if (byId) return byId;
+    const byId = products.find((p) => String(p.id) === targetId && isEligibleDeviceProduct(p));
+    if (byId) return [byId];
   }
 
   const targetCore = normalizeModelCore(hit.model || formatSuggestedTacProductName(hit), true);
-  if (!targetCore) return null;
+  if (!targetCore) return [];
 
   const targetWithoutGalaxy = targetCore.replace(/\bgalaxy\b/g, '').replace(/\s+/g, ' ').trim();
+  const brandLower = String(hit.brand ?? '').trim().toLowerCase();
+  const targetWithBrand =
+    brandLower && !targetCore.startsWith(brandLower) ? `${brandLower} ${targetCore}` : targetCore;
 
-  const indexed = products.map((product) => ({
-    product,
-    core: normalizeModelCore(product.name, true),
-  }));
+  const eligibleIndexed = products
+    .filter(isEligibleDeviceProduct)
+    .map((product) => ({
+      product,
+      core: normalizeModelCore(product.name, true),
+    }));
 
-  // 1. Точное совпадение очищенного ядра модели (например, "Смартфон Apple iPhone 15 Pro 256GB Natural Titanium" -> "iphone 15 pro")
-  const exactCoreMatches = indexed.filter(
+  if (eligibleIndexed.length === 0) return [];
+
+  // Строгое равенство очищенного ядра модели (исключает чужие префиксы брендов аксессуаров вроде "remax iphone 15 pro max")
+  const exactCoreMatches = eligibleIndexed.filter(
     (entry) =>
       passesStrictVariantParity(targetCore, entry.core) &&
       (entry.core === targetCore ||
-        entry.core.includes(targetCore) ||
-        (targetWithoutGalaxy.length >= 3 && entry.core.includes(targetWithoutGalaxy))),
+        entry.core === targetWithBrand ||
+        (targetWithoutGalaxy.length >= 2 &&
+          (entry.core === targetWithoutGalaxy ||
+            entry.core === `${brandLower} ${targetWithoutGalaxy}`.trim()))),
   );
 
+  const preferredStorage = hit.storage ? extractStorageFromText(hit.storage) : '';
+  const preferredColor = hit.color ? hit.color.trim().toLowerCase() : '';
+
+  const sortMatches = (list: Array<{ product: T; core: string }>): T[] =>
+    [...list]
+      .sort((a, b) => {
+        if (preferredStorage) {
+          const aHasStorage = extractStorageFromText(a.product.name) === preferredStorage ? 0 : 1;
+          const bHasStorage = extractStorageFromText(b.product.name) === preferredStorage ? 0 : 1;
+          if (aHasStorage !== bHasStorage) return aHasStorage - bHasStorage;
+        }
+        if (preferredColor) {
+          const aCol = extractColorFromText(a.product.name).toLowerCase();
+          const bCol = extractColorFromText(b.product.name).toLowerCase();
+          const aHasColor =
+            a.product.name.toLowerCase().includes(preferredColor) || aCol === preferredColor ? 0 : 1;
+          const bHasColor =
+            b.product.name.toLowerCase().includes(preferredColor) || bCol === preferredColor ? 0 : 1;
+          if (aHasColor !== bHasColor) return aHasColor - bHasColor;
+        }
+        const aSerial = a.product.trackSerial === true ? 0 : 1;
+        const bSerial = b.product.trackSerial === true ? 0 : 1;
+        if (aSerial !== bSerial) return aSerial - bSerial;
+        return a.product.name.length - b.product.name.length;
+      })
+      .map((e) => e.product);
+
   if (exactCoreMatches.length > 0) {
-    const preferredStorage = hit.storage
-      ? extractStorageFromText(hit.storage)
-      : inferCanonicalBaseStorageForModel(hit.brand, hit.model);
-    const preferredColor = hit.color ? hit.color.toLowerCase() : '';
-    const sorted = [...exactCoreMatches].sort((a, b) => {
-      if (preferredStorage) {
-        const aHasStorage = extractStorageFromText(a.product.name) === preferredStorage ? 0 : 1;
-        const bHasStorage = extractStorageFromText(b.product.name) === preferredStorage ? 0 : 1;
-        if (aHasStorage !== bHasStorage) return aHasStorage - bHasStorage;
-      }
-      if (preferredColor) {
-        const aHasColor = a.product.name.toLowerCase().includes(preferredColor) ? 0 : 1;
-        const bHasColor = b.product.name.toLowerCase().includes(preferredColor) ? 0 : 1;
-        if (aHasColor !== bHasColor) return aHasColor - bHasColor;
-      }
-      const aSerial = a.product.trackSerial ? 0 : 1;
-      const bSerial = b.product.trackSerial ? 0 : 1;
-      if (aSerial !== bSerial) return aSerial - bSerial;
-      return a.product.name.length - b.product.name.length;
-    });
-    return sorted[0]?.product ?? null;
+    return sortMatches(exactCoreMatches);
   }
 
-  // 2. Нечёткий поиск через Fuse.js среди кандидатов того же поколения и модификатора
-  const parityPool = indexed.filter((entry) => passesStrictVariantParity(targetCore, entry.core));
-  if (parityPool.length === 0) return null;
+  // Строгий нечёткий fallback только среди серийных устройств с тем же набором модификаторов и близкой длиной ядра
+  const parityPool = eligibleIndexed.filter(
+    (entry) =>
+      passesStrictVariantParity(targetCore, entry.core) &&
+      Math.abs(entry.core.split(/\s+/).length - targetCore.split(/\s+/).length) <= 1,
+  );
+  if (parityPool.length === 0) return [];
 
   const fuse = new Fuse(parityPool, {
-    keys: ['core', 'product.name'],
-    threshold: 0.38,
+    keys: ['core'],
+    threshold: 0.24,
     ignoreLocation: true,
     includeScore: true,
   });
@@ -1083,10 +1229,21 @@ export function findCatalogProductForTac<
   const fuseHits = fuse.search(targetCore);
   if (fuseHits.length === 0 && targetWithoutGalaxy) {
     const altHits = fuse.search(targetWithoutGalaxy);
-    return altHits[0]?.item.product ?? null;
+    return altHits.map((h) => h.item.product);
   }
 
-  return fuseHits[0]?.item.product ?? null;
+  return fuseHits.map((h) => h.item.product);
+}
+
+export function findCatalogProductForTac<
+  T extends { id: string; name: string; trackSerial?: boolean; categoryId?: string },
+>(
+  hit: TacLookupResult,
+  products: readonly T[],
+  categories: ReadonlyArray<{ id: string; name: string; isDevice?: boolean }> = [],
+): T | null {
+  const matches = findMatchingSerializedDeviceProducts(hit, products, categories);
+  return matches[0] ?? null;
 }
 
 /**
@@ -1148,17 +1305,25 @@ export function resolveBestCategoryForDevice(params: {
   brand?: string | null;
   modelName: string;
   condition?: 'new' | 'used';
-  categories: ReadonlyArray<{ id: string; name: string; isUsed?: boolean }>;
+  categories: ReadonlyArray<{ id: string; name: string; isDevice?: boolean; isUsed?: boolean }>;
 }): string | null {
   const { brand, modelName, condition = 'new', categories } = params;
   if (categories.length === 0) return null;
+
+  // 1. Жёстко исключаем категории аксессуаров («Стекла», «Чехлы на iPhone», «Зарядки», «Запчасти», «Услуги»)
+  const nonAccessoryCategories = categories.filter((c) => !isAccessoryOrSparePartName(c.name));
+  if (nonAccessoryCategories.length === 0) return null;
+
+  // 2. Если в БД размечены категории устройств (`is_device = true`), берём только их
+  const explicitDevices = nonAccessoryCategories.filter((c) => c.isDevice === true);
+  const deviceCategories = explicitDevices.length > 0 ? explicitDevices : nonAccessoryCategories;
 
   const fullLower = `${brand ?? ''} ${modelName ?? ''}`.toLowerCase();
   const isUsedCat = (c: { name: string; isUsed?: boolean }) =>
     Boolean(c.isUsed) || /\bб\/?у\b|trade[\s-]*in|комисси/i.test(c.name);
 
   const findInPool = (
-    pool: ReadonlyArray<{ id: string; name: string; isUsed?: boolean }>,
+    pool: ReadonlyArray<{ id: string; name: string; isDevice?: boolean; isUsed?: boolean }>,
     keywords: string[],
   ): string | null => {
     for (const kw of keywords) {
@@ -1170,11 +1335,11 @@ export function resolveBestCategoryForDevice(params: {
 
   const preferredPool =
     condition === 'used'
-      ? categories.filter((c) => isUsedCat(c))
-      : categories.filter((c) => !isUsedCat(c));
+      ? deviceCategories.filter((c) => isUsedCat(c))
+      : deviceCategories.filter((c) => !isUsedCat(c));
 
   const pools =
-    preferredPool.length > 0 ? [preferredPool, categories] : [categories];
+    preferredPool.length > 0 ? [preferredPool, deviceCategories] : [deviceCategories];
 
   const isTablet = fullLower.includes('ipad') || fullLower.includes('планшет') || /\btab\b/.test(fullLower);
   const isWatch = fullLower.includes('watch') || fullLower.includes('часы');
@@ -1205,7 +1370,10 @@ export function resolveBestCategoryForDevice(params: {
     if (genericPhoneHit) return genericPhoneHit;
   }
 
-  return inferReceivingPresetFromName(modelName, categories)?.matchedCategoryId ?? null;
+  if (deviceCategories.length === 1) {
+    return String(deviceCategories[0].id);
+  }
+  return null;
 }
 
 /**

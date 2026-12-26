@@ -103,14 +103,14 @@ import {
   extractColorFromText,
   extractStorageFromText,
   extractTacFromImei,
-  findCatalogProductForTac,
+  findMatchingSerializedDeviceProducts,
   findSiblingProductForStorage,
   formatSuggestedTacProductName,
+  getOfficialModelSpecs,
   inferBrandFromModelName,
-  inferCanonicalBaseStorageForModel,
   inferReceivingPresetFromName,
+  isAccessoryOrSparePartName,
   lookupQuickReceiveMemoryByModelId,
-  lookupQuickReceiveMemoryByTac,
   lookupTacModel,
   preloadGsmaTacDatabase,
   resolveBestCategoryForDevice,
@@ -886,11 +886,8 @@ export function BulkReceivingModal({
         extractStorageFromText(product.memory) ||
         extractStorageFromText(product.name) ||
         extractStorageFromText(modelMem?.storage) ||
-        inferCanonicalBaseStorageForModel(product.brand, product.name) ||
         '';
-      if (resolvedStorage) {
-        setValue('storage', resolvedStorage, { shouldValidate: true, shouldDirty: true });
-      }
+      setValue('storage', resolvedStorage, { shouldValidate: true, shouldDirty: true });
 
       const resolvedColor =
         opts?.overrideColor?.trim() ||
@@ -923,14 +920,6 @@ export function BulkReceivingModal({
       }
 
       if (showCost) {
-        const bench =
-          canViewMarket && marketPricesQuery.data?.items?.length
-            ? findMarketBenchmarkForReceiving({
-                modelName: product.name,
-                storage: resolvedStorage,
-                marketItems: marketPricesQuery.data.items,
-              })
-            : null;
         const nextPurchase =
           (opts?.overridePurchasePrice && opts.overridePurchasePrice > 0
             ? opts.overridePurchasePrice
@@ -938,12 +927,12 @@ export function BulkReceivingModal({
           (modelMem?.lastPurchasePrice && modelMem.lastPurchasePrice > 0
             ? modelMem.lastPurchasePrice
             : null) ??
-          (product.cost != null && product.cost > 0 ? product.cost : null) ??
-          (bench?.matchedItem.bestSupplierPrice && bench.matchedItem.bestSupplierPrice > 0 ? bench.matchedItem.bestSupplierPrice : null);
+          (product.cost != null && product.cost > 0 ? product.cost : null);
 
-        if (nextPurchase && nextPurchase > 0) {
-          setValue('purchasePrice', nextPurchase, { shouldValidate: true, shouldDirty: true });
-        }
+        setValue('purchasePrice', nextPurchase && nextPurchase > 0 ? nextPurchase : '', {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
       }
     },
     [
@@ -1165,49 +1154,19 @@ export function BulkReceivingModal({
       }
 
       const resolvedStorage =
-        extractStorageFromText(params.storage) ||
-        extractStorageFromText(cleanName) ||
-        inferCanonicalBaseStorageForModel(params.brand, cleanName) ||
-        '';
-      if (resolvedStorage) {
-        setValue('storage', resolvedStorage, { shouldValidate: true, shouldDirty: true });
-      }
+        extractStorageFromText(params.storage) || extractStorageFromText(cleanName) || '';
+      setValue('storage', resolvedStorage, { shouldValidate: false, shouldDirty: true });
 
       const resolvedColor = params.color?.trim() || extractColorFromText(cleanName) || '';
-      if (resolvedColor) {
-        setValue('color', resolvedColor, { shouldValidate: true, shouldDirty: true });
-      }
+      setValue('color', resolvedColor, { shouldValidate: false, shouldDirty: true });
 
-      const bench =
-        canViewMarket && marketPricesQuery.data?.items?.length
-          ? findMarketBenchmarkForReceiving({
-              modelName: cleanName,
-              storage: resolvedStorage,
-              marketItems: marketPricesQuery.data.items,
-            })
-          : null;
-
-      const nextRetail =
-        (params.retailPrice && params.retailPrice > 0 ? params.retailPrice : null) ??
-        (bench?.presetCompetitorMinus500 && bench.presetCompetitorMinus500 > 0
-          ? bench.presetCompetitorMinus500
-          : null) ??
-        (bench?.presetCostPlus10Pct && bench.presetCostPlus10Pct > 0
-          ? bench.presetCostPlus10Pct
-          : null);
-      if (nextRetail && nextRetail > 0) {
-        setValue('retailPrice', nextRetail, { shouldValidate: true, shouldDirty: true });
-      }
+      const nextRetail = params.retailPrice && params.retailPrice > 0 ? params.retailPrice : '';
+      setValue('retailPrice', nextRetail, { shouldValidate: false, shouldDirty: true });
 
       if (showCost) {
         const nextPurchase =
-          (params.purchasePrice && params.purchasePrice > 0 ? params.purchasePrice : null) ??
-          (bench?.matchedItem.bestSupplierPrice && bench.matchedItem.bestSupplierPrice > 0
-            ? bench.matchedItem.bestSupplierPrice
-            : null);
-        if (nextPurchase && nextPurchase > 0) {
-          setValue('purchasePrice', nextPurchase, { shouldValidate: true, shouldDirty: true });
-        }
+          params.purchasePrice && params.purchasePrice > 0 ? params.purchasePrice : '';
+        setValue('purchasePrice', nextPurchase, { shouldValidate: false, shouldDirty: true });
       }
     },
     [
@@ -1289,9 +1248,22 @@ export function BulkReceivingModal({
         storage: serverRes.storage || undefined,
         color: serverRes.color || undefined,
       };
-      const catalogMatch = findCatalogProductForTac(syntheticTacHit, allProducts);
-      if (catalogMatch) {
-        applyProductAutofill(catalogMatch, {
+      const displayTitle = formatSuggestedTacProductName({
+        brand: serverRes.brand,
+        model: serverRes.modelName,
+      });
+      const deviceMatches = findMatchingSerializedDeviceProducts(
+        syntheticTacHit,
+        allProducts,
+        categories,
+      );
+      const exactGenericCard =
+        deviceMatches.find(
+          (p) => !extractStorageFromText(p.name) && !extractColorFromText(p.name),
+        ) ?? null;
+
+      if (exactGenericCard) {
+        applyProductAutofill(exactGenericCard, {
           forcedTrackingType: mode,
           overrideStorage: serverRes.storage || undefined,
           overrideColor: serverRes.color || undefined,
@@ -1300,21 +1272,17 @@ export function BulkReceivingModal({
         lastAutofilledCodeRef.current = digitsOrCode;
         modelLockedByUserRef.current = false;
         setDetectionStatus({
-          kind: 'memory_tac',
+          kind: 'builtin_tac',
           tac: syntheticTacHit.tac,
-          label: catalogMatch.name,
+          label: exactGenericCard.name,
         });
       } else {
-        const displayTitle = formatSuggestedTacProductName({
-          brand: serverRes.brand,
-          model: serverRes.modelName,
-        });
         applyInlineModelAutofill({
           brand: serverRes.brand,
           modelName: displayTitle,
           trackingType: mode,
-          storage: serverRes.storage,
-          color: serverRes.color,
+          storage: serverRes.storage || null,
+          color: serverRes.color || null,
         });
         lastAutofilledCodeRef.current = digitsOrCode;
         modelLockedByUserRef.current = false;
@@ -1330,6 +1298,7 @@ export function BulkReceivingModal({
       allProducts,
       applyInlineModelAutofill,
       applyProductAutofill,
+      categories,
       getValues,
       productById,
       setValue,
@@ -1352,9 +1321,9 @@ export function BulkReceivingModal({
           return false;
         }
 
-        // Уровень 1: Своя база CRM (история / остатки)
+        // Уровень 1: Точное совпадение этого 15-значного IMEI в базе CRM (история / остатки)
         const historyRow = crmHistoryByImei.get(digits);
-        if (historyRow) {
+        if (historyRow && !isAccessoryOrSparePartName(historyRow.model)) {
           const alreadyActive = activeCodeSet.has(digits);
           const matchedProd = productById.get(String(historyRow.productId));
           if (matchedProd) {
@@ -1401,101 +1370,64 @@ export function BulkReceivingModal({
           return Boolean(matchedProd || historyRow.model);
         }
 
-        // Уровень 2: Самообучаемый кэш магазина (`crm_learned_tac_map_v1`, `device_hints`, `stock_quick_receive_memory`)
+        // Уровень 2 и 3: Официальная база IMEI (78 000+ GSMA TAC + PostgreSQL tac_db / apple_models / device_hints).
+        // По TAC заполняем ТОЛЬКО достоверно известные из базы IMEI поля (Бренд, Модель и Категорию устройств),
+        // строго исключая любые аксессуары («Защитное стекло...», «Стекла») и НЕ выдумывая случайные память, цвет или цену.
         const tac = extractTacFromImei(digits) ?? '';
-        const learnedOrExpanded = lookupDeviceByCode(digits, allProducts, categories);
-        if (learnedOrExpanded && learnedOrExpanded.source === 'learned_tac') {
-          if (learnedOrExpanded.matchedProduct) {
-            applyProductAutofill(learnedOrExpanded.matchedProduct, {
-              forcedTrackingType: 'imei',
-              overrideCategoryId: learnedOrExpanded.categoryId ?? undefined,
-              overridePurchasePrice: learnedOrExpanded.purchasePrice ?? undefined,
-              overrideRetailPrice: learnedOrExpanded.retailPrice ?? undefined,
-              overrideStorage: learnedOrExpanded.storage || undefined,
-              overrideColor: learnedOrExpanded.color || undefined,
-              preserveCode: true,
-            });
-          } else {
-            applyInlineModelAutofill({
-              brand: learnedOrExpanded.brand,
-              modelName: learnedOrExpanded.modelName,
-              trackingType: 'imei',
-              preferredCategoryId: learnedOrExpanded.categoryId,
-              storage: learnedOrExpanded.storage,
-              color: learnedOrExpanded.color,
-              purchasePrice: learnedOrExpanded.purchasePrice,
-              retailPrice: learnedOrExpanded.retailPrice,
-            });
-          }
-          lastAutofilledCodeRef.current = digits;
-          modelLockedByUserRef.current = false;
-          setDetectionStatus({
-            kind: 'memory_tac',
-            tac,
-            label: learnedOrExpanded.matchedProduct?.name || learnedOrExpanded.modelName,
-          });
-          void enrichFromServerDeviceLookup(digits, 'imei');
-          return true;
-        }
-
-        const quickMem = lookupQuickReceiveMemoryByTac(digits);
-        if (quickMem) {
-          const memProd = quickMem.modelId ? productById.get(String(quickMem.modelId)) : undefined;
-          if (memProd) {
-            applyProductAutofill(memProd, {
-              forcedTrackingType: 'imei',
-              overrideCategoryId: quickMem.categoryId || memProd.categoryId,
-              overridePurchasePrice: quickMem.lastPurchasePrice,
-              overrideRetailPrice: quickMem.lastRetailPrice,
-              overrideStorage: quickMem.storage,
-              overrideColor: quickMem.color,
-              preserveCode: true,
-            });
-            lastAutofilledCodeRef.current = digits;
-            modelLockedByUserRef.current = false;
-            setDetectionStatus({
-              kind: 'memory_tac',
-              tac,
-              label: memProd.name,
-            });
-            void enrichFromServerDeviceLookup(digits, 'imei');
-            return true;
-          }
-          if (quickMem.modelName) {
-            applyInlineModelAutofill({
-              brand: inferBrandFromModelName(quickMem.modelName),
-              modelName: quickMem.modelName,
-              trackingType: 'imei',
-              preferredCategoryId: quickMem.categoryId,
-              storage: quickMem.storage,
-              color: quickMem.color,
-              purchasePrice: quickMem.lastPurchasePrice,
-              retailPrice: quickMem.lastRetailPrice,
-            });
-            lastAutofilledCodeRef.current = digits;
-            modelLockedByUserRef.current = false;
-            setDetectionStatus({
-              kind: 'memory_tac',
-              tac,
-              label: quickMem.modelName,
-            });
-            void enrichFromServerDeviceLookup(digits, 'imei');
-            return true;
-          }
-        }
-
-        // Уровень 3: Словарь TAC (`tacDatabase.ts` + 78 000+ реальных GSMA TAC) -> сопоставление с каталогом ИЛИ полное автозаполнение новой карточки
         const tacHit = lookupTacModel(digits);
-        if (tacHit) {
-          const catalogMatch = findCatalogProductForTac(tacHit, allProducts);
-          if (catalogMatch) {
-            applyProductAutofill(catalogMatch, {
+        if (tacHit && !isAccessoryOrSparePartName(tacHit.model)) {
+          const officialSpecs = getOfficialModelSpecs(tacHit.model);
+          // Если у модели в принципе существует несколько вариантов памяти или цветов (например, iPhone 15 Pro Max: 256/512/1TB и 4 цвета),
+          // один 8-значный TAC физически не содержит память и цвет конкретного экземпляра — не подставляем чужую память/цвет из прошлой коробки!
+          const hasMultipleFactoryVariants =
+            Boolean(officialSpecs) &&
+            ((officialSpecs?.memories.length ?? 0) > 1 || (officialSpecs?.colors.length ?? 0) > 1);
+
+          const cleanBaseModelName = hasMultipleFactoryVariants
+            ? formatSuggestedTacProductName({
+                brand: tacHit.brand,
+                model: tacHit.model
+                  .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)\b/giu, '')
+                  .replace(/\b[12]\s*(?:tb|тб)\b/giu, '')
+                  .replace(/\s+/g, ' ')
+                  .trim(),
+              })
+            : formatSuggestedTacProductName(tacHit);
+
+          const deviceMatches = findMatchingSerializedDeviceProducts(tacHit, allProducts, categories);
+          const genericDeviceCard =
+            deviceMatches.find(
+              (p) =>
+                !extractStorageFromText(p.name) &&
+                !extractStorageFromText(p.memory) &&
+                !extractColorFromText(p.name) &&
+                !String(p.color ?? '').trim(),
+            ) ?? null;
+
+          if (genericDeviceCard) {
+            applyProductAutofill(genericDeviceCard, {
               forcedTrackingType: 'imei',
-              overrideCategoryId: tacHit.customCategoryId || catalogMatch.categoryId,
-              overridePurchasePrice: tacHit.lastPurchasePrice,
-              overrideRetailPrice: tacHit.lastRetailPrice,
-              overrideStorage: tacHit.storage,
-              overrideColor: tacHit.color,
+              overrideCategoryId: tacHit.customCategoryId || genericDeviceCard.categoryId,
+              overrideStorage: '',
+              overrideColor: '',
+              preserveCode: true,
+            });
+            lastAutofilledCodeRef.current = digits;
+            modelLockedByUserRef.current = false;
+            setDetectionStatus({
+              kind: 'builtin_tac',
+              tac: tacHit.tac,
+              label: genericDeviceCard.name,
+            });
+            void enrichFromServerDeviceLookup(digits, 'imei');
+            return true;
+          }
+
+          if (!hasMultipleFactoryVariants && deviceMatches.length === 1) {
+            const onlyCard = deviceMatches[0];
+            applyProductAutofill(onlyCard, {
+              forcedTrackingType: 'imei',
+              overrideCategoryId: tacHit.customCategoryId || onlyCard.categoryId,
               preserveCode: true,
             });
             lastAutofilledCodeRef.current = digits;
@@ -1503,29 +1435,28 @@ export function BulkReceivingModal({
             setDetectionStatus({
               kind: tacHit.source === 'custom' ? 'memory_tac' : 'builtin_tac',
               tac: tacHit.tac,
-              label: catalogMatch.name,
+              label: onlyCard.name,
             });
             void enrichFromServerDeviceLookup(digits, 'imei');
             return true;
           }
 
-          const suggestedName = formatSuggestedTacProductName(tacHit);
           applyInlineModelAutofill({
             brand: tacHit.brand,
-            modelName: suggestedName,
+            modelName: cleanBaseModelName,
             trackingType: 'imei',
             preferredCategoryId: tacHit.customCategoryId,
-            storage: tacHit.storage,
-            color: tacHit.color,
-            purchasePrice: tacHit.lastPurchasePrice,
-            retailPrice: tacHit.lastRetailPrice,
+            storage: hasMultipleFactoryVariants ? null : tacHit.storage,
+            color: hasMultipleFactoryVariants ? null : tacHit.color,
+            purchasePrice: hasMultipleFactoryVariants ? null : tacHit.lastPurchasePrice,
+            retailPrice: hasMultipleFactoryVariants ? null : tacHit.lastRetailPrice,
           });
           lastAutofilledCodeRef.current = digits;
           modelLockedByUserRef.current = false;
           setDetectionStatus({
-            kind: tacHit.source === 'custom' ? 'memory_tac' : 'builtin_tac',
+            kind: 'builtin_tac',
             tac: tacHit.tac,
-            label: suggestedName,
+            label: cleanBaseModelName,
           });
           void enrichFromServerDeviceLookup(digits, 'imei');
           return true;
@@ -1976,6 +1907,51 @@ export function BulkReceivingModal({
     onScan: handleExternalScan,
   });
 
+  const tryMatchCatalogVariantBySpecs = useCallback(
+    (targetStorage: string, targetColor: string) => {
+      const modelTitle = String(getValues('modelName') ?? '').trim();
+      if (!modelTitle) return;
+      const brand = inferBrandFromModelName(modelTitle);
+      const candidates = findMatchingSerializedDeviceProducts(
+        {
+          tac: '00000000',
+          brand,
+          model: modelTitle,
+          source: 'builtin',
+          storage: targetStorage || undefined,
+          color: targetColor || undefined,
+        },
+        allProducts,
+        categories,
+      );
+      const filtered = candidates.filter((cand) => {
+        const candMem = extractStorageFromText(cand.memory) || extractStorageFromText(cand.name);
+        if (targetStorage && candMem && candMem !== targetStorage) return false;
+        if (targetStorage && !candMem) return false;
+        if (targetColor) {
+          const colLower = targetColor.toLowerCase();
+          const extractedCandCol = (cand.color || extractColorFromText(cand.name)).toLowerCase();
+          const extractedTargetCol = (extractColorFromText(targetColor) || targetColor).toLowerCase();
+          const matchesCol =
+            cand.name.toLowerCase().includes(colLower) ||
+            (extractedCandCol && extractedCandCol === extractedTargetCol);
+          if (!matchesCol) return false;
+        }
+        return true;
+      });
+      // Подставляем карточку каталога только если она однозначно подходит под выбранные память/цвет
+      if (filtered.length === 1 || (targetStorage && targetColor && filtered.length >= 1)) {
+        applyProductAutofill(filtered[0], {
+          forcedTrackingType: watchedTrackingType,
+          overrideStorage: targetStorage || undefined,
+          overrideColor: targetColor || undefined,
+          preserveCode: true,
+        });
+      }
+    },
+    [allProducts, applyProductAutofill, categories, getValues, watchedTrackingType],
+  );
+
   const handleStorageChipClick = (chipVal: string) => {
     const nextStorage = watchedStorage === chipVal ? '' : chipVal;
     setValue('storage', nextStorage, { shouldValidate: true, shouldDirty: true });
@@ -1991,29 +1967,18 @@ export function BulkReceivingModal({
           overrideStorage: nextStorage,
           preserveCode: true,
         });
+        return;
       }
-      return;
     }
 
-    if (watchedModelName.trim()) {
-      const brand = inferBrandFromModelName(watchedModelName);
-      const matchedForStorage = findCatalogProductForTac(
-        {
-          tac: '00000000',
-          brand,
-          model: watchedModelName,
-          source: 'builtin',
-          storage: nextStorage,
-        },
-        allProducts,
-      );
-      if (matchedForStorage && extractStorageFromText(matchedForStorage.name) === nextStorage) {
-        applyProductAutofill(matchedForStorage, {
-          forcedTrackingType: watchedTrackingType,
-          overrideStorage: nextStorage,
-          preserveCode: true,
-        });
-      }
+    tryMatchCatalogVariantBySpecs(nextStorage, watchedColor.trim());
+  };
+
+  const handleColorChipClick = (colorVal: string) => {
+    const nextColor = watchedColor.trim() === colorVal ? '' : colorVal;
+    setValue('color', nextColor, { shouldValidate: true, shouldDirty: true });
+    if (nextColor) {
+      tryMatchCatalogVariantBySpecs(watchedStorage.trim(), nextColor);
     }
   };
 
@@ -3103,7 +3068,17 @@ export function BulkReceivingModal({
     };
   }, [showCost, watchedPurchasePrice, watchedRetailPrice]);
 
+  const activeOfficialSpecs = useMemo(
+    () => getOfficialModelSpecs(watchedModelName),
+    [watchedModelName],
+  );
+
   const quickStorageChips = useMemo(() => {
+    if (activeOfficialSpecs && activeOfficialSpecs.memories.length > 0) {
+      return STORAGE_CHIP_OPTIONS.filter((chip) =>
+        activeOfficialSpecs.memories.includes(chip.value),
+      );
+    }
     const needs64Chip =
       watchedStorage === '64GB' ||
       /\biphone\s+(?:11|12|xr|xs|se|8|7)\b/i.test(watchedModelName);
@@ -3111,7 +3086,12 @@ export function BulkReceivingModal({
       ? ['64GB', '128GB', '256GB', '512GB']
       : ['128GB', '256GB', '512GB', '1TB'];
     return STORAGE_CHIP_OPTIONS.filter((chip) => allowed.includes(chip.value));
-  }, [watchedModelName, watchedStorage]);
+  }, [activeOfficialSpecs, watchedModelName, watchedStorage]);
+
+  const quickColorChips = useMemo(
+    () => activeOfficialSpecs?.colors ?? [],
+    [activeOfficialSpecs],
+  );
 
   const selectedWarehouseDisplay = useMemo(() => {
     const found = safeWarehouseValue
@@ -4132,6 +4112,27 @@ export function BulkReceivingModal({
                             placeholder="Например: Natural Titanium"
                             {...register('color')}
                           />
+                          {quickColorChips.length > 0 && (
+                            <Group gap={4} mt={5} wrap="wrap" data-testid="official-color-chips">
+                              {quickColorChips.map((col) => {
+                                const active = watchedColor.trim().toLowerCase() === col.toLowerCase();
+                                return (
+                                  <Button
+                                    key={col}
+                                    type="button"
+                                    size="compact-xs"
+                                    radius="sm"
+                                    px={6}
+                                    variant={active ? 'filled' : 'light'}
+                                    color={active ? 'blue' : 'gray'}
+                                    onClick={() => handleColorChipClick(col)}
+                                  >
+                                    {col}
+                                  </Button>
+                                );
+                              })}
+                            </Group>
+                          )}
                         </Box>
                       </SimpleGrid>
 
@@ -5337,6 +5338,7 @@ export function BulkReceivingModal({
         onClose={() => setCreateModalState((prev) => ({ ...prev, opened: false }))}
         onCreated={(createdProduct, selectedTracking) => {
           modelLockedByUserRef.current = true;
+          lastAutofilledCodeRef.current = '';
           const createdIdStr = String(createdProduct.id);
           const createdCatStr = createdProduct.categoryId
             ? String(createdProduct.categoryId)

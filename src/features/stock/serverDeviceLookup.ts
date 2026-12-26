@@ -4,6 +4,8 @@ import {
   extractStorageFromText,
   formatSuggestedTacProductName,
   inferBrandFromModelName,
+  isAccessoryOrSparePartName,
+  registerServerAppleModels,
   registerServerDeviceHints,
   type ServerDeviceHintRecord,
 } from './tacDatabase';
@@ -34,6 +36,12 @@ interface RawDeviceHintRow {
     color?: Record<string, number | string>;
   } | null;
   hits?: number | null;
+}
+
+interface RawAppleModelRow {
+  name?: string | null;
+  memories?: string[] | null;
+  colors?: string[] | null;
 }
 
 interface RawDeviceLookupRpcPayload {
@@ -78,9 +86,10 @@ let lastHintsSyncAt = 0;
 let hintsSyncPromise: Promise<number> | null = null;
 const rpcLookupCache = new Map<string, ServerDeviceLookupResult | null>();
 
-function pickDominantStatValue(
+function pickHighConfidenceStatValue(
   bucket: Record<string, number | string> | undefined,
-  minShare = 0.6,
+  minHits = 2,
+  minShare = 0.85,
 ): string {
   if (!bucket || typeof bucket !== 'object') return '';
   let bestKey = '';
@@ -95,14 +104,13 @@ function pickDominantStatValue(
       bestKey = k.trim();
     }
   }
-  if (!bestKey || total <= 0) return '';
+  if (!bestKey || total < minHits) return '';
   return bestCount / total >= minShare ? bestKey : '';
 }
 
 /**
- * Подтягивает накопленную таблицу `public.device_hints` из PostgreSQL
- * (автоматически обучаемую триггером `units_learn` на каждой приёмке со всех компьютеров и телефонов магазина)
- * в быстрый синхронный кэш распознавания TAC и артикулов коробок.
+ * Подтягивает `public.device_hints` и справочник `public.apple_models` из PostgreSQL.
+ * Любые случайно попавшие в старую статистику аксессуары отсекаются фильтром `isAccessoryOrSparePartName`.
  */
 export async function syncServerDeviceHints(force = false): Promise<number> {
   if (!supabaseConfig.isConfigured) return 0;
@@ -114,34 +122,59 @@ export async function syncServerDeviceHints(force = false): Promise<number> {
 
   hintsSyncPromise = (async () => {
     try {
-      const { data, error } = await supabase
-        .from('device_hints')
-        .select('key,name,brand,stats,hits')
-        .order('hits', { ascending: false })
-        .limit(2500);
+      const [hintsRes, appleModelsRes] = await Promise.all([
+        supabase
+          .from('device_hints')
+          .select('key,name,brand,stats,hits')
+          .order('hits', { ascending: false })
+          .limit(2500),
+        supabase
+          .from('apple_models')
+          .select('name,memories,colors')
+          .eq('is_active', true)
+          .limit(300),
+      ]);
 
-      if (error || !Array.isArray(data)) {
+      if (!appleModelsRes.error && Array.isArray(appleModelsRes.data)) {
+        const specs = (appleModelsRes.data as RawAppleModelRow[])
+          .filter((r) => Boolean(r.name && String(r.name).trim()))
+          .map((r) => ({
+            name: String(r.name).trim(),
+            memories: Array.isArray(r.memories) ? r.memories : [],
+            colors: Array.isArray(r.colors) ? r.colors : [],
+          }));
+        if (specs.length > 0) {
+          registerServerAppleModels(specs);
+        }
+      }
+
+      if (hintsRes.error || !Array.isArray(hintsRes.data)) {
         return 0;
       }
 
       const parsed: ServerDeviceHintRecord[] = [];
-      for (const raw of data as RawDeviceHintRow[]) {
+      for (const raw of hintsRes.data as RawDeviceHintRow[]) {
         const key = String(raw.key ?? '').trim();
         const modelName = String(raw.name ?? '').trim();
         if (!key || !modelName) continue;
-        const dominantMem =
-          extractStorageFromText(pickDominantStatValue(raw.stats?.memory, 0.6)) ||
-          extractStorageFromText(modelName);
-        const dominantCol =
-          pickDominantStatValue(raw.stats?.color, 0.75) ||
-          extractColorFromText(modelName);
+        // Защита: если когда-то по ошибке под IMEI оприходовали стекло/чехол — игнорируем испорченный hint
+        if (key.startsWith('tac:') && isAccessoryOrSparePartName(modelName)) continue;
+
+        const isPart = key.startsWith('part:');
+        const verifiedMem = isPart
+          ? extractStorageFromText(pickHighConfidenceStatValue(raw.stats?.memory, 1, 0.8)) ||
+            extractStorageFromText(modelName)
+          : extractStorageFromText(pickHighConfidenceStatValue(raw.stats?.memory, 3, 0.9));
+        const verifiedCol = isPart
+          ? pickHighConfidenceStatValue(raw.stats?.color, 1, 0.8) || extractColorFromText(modelName)
+          : pickHighConfidenceStatValue(raw.stats?.color, 3, 0.9);
 
         parsed.push({
           key,
           brand: String(raw.brand ?? '').trim() || inferBrandFromModelName(modelName),
           modelName,
-          storage: dominantMem || undefined,
-          color: dominantCol || undefined,
+          storage: verifiedMem || undefined,
+          color: verifiedCol || undefined,
           hits: Number(raw.hits) || 1,
         });
       }
@@ -163,7 +196,7 @@ export async function syncServerDeviceHints(force = false): Promise<number> {
 
 /**
  * Вызывает штатную серверную функцию PostgreSQL `public.device_lookup(p_code)`,
- * которая проверяет `public.tac_db`, `public.device_hints`, `public.apple_models` и `public.units`.
+ * которая проверяет `public.tac_db`, `public.apple_models`, `public.device_hints` и `public.units`.
  */
 export async function queryServerDeviceLookup(
   rawCode: string,
@@ -188,39 +221,46 @@ export async function queryServerDeviceLookup(
       rawKind === 'imei' || rawKind === 'part' || rawKind === 'serial' ? rawKind : 'unknown';
 
     const unitName = String(payload.unit?.name ?? '').trim();
-    const learnedName = String(payload.learned?.name ?? '').trim();
+    const rawLearnedName = String(payload.learned?.name ?? '').trim();
+    const learnedName =
+      kind === 'imei' && isAccessoryOrSparePartName(rawLearnedName) ? '' : rawLearnedName;
     const catalogModelName = String(payload.model?.name ?? '').trim();
     const refBrand = String(payload.ref?.brand ?? '').trim();
     const refModel = String(payload.ref?.model ?? '').trim();
 
     const brand =
-      String(payload.learned?.brand ?? '').trim() ||
+      (learnedName ? String(payload.learned?.brand ?? '').trim() : '') ||
       refBrand ||
-      inferBrandFromModelName(unitName || learnedName || catalogModelName || refModel);
+      inferBrandFromModelName(unitName || catalogModelName || refModel || learnedName);
 
+    // Для нового IMEI приоритет у чистого эталонного названия модели из apple_models / tac_db,
+    // а для уже существующего в базе экземпляра (unit) — точное название карточки этого экземпляра.
     const modelName =
       unitName ||
-      learnedName ||
+      catalogModelName ||
       (refModel ? formatSuggestedTacProductName({ brand, model: refModel }) : '') ||
-      catalogModelName;
+      learnedName;
 
     if (!modelName && !payload.unit?.id) {
       rpcLookupCache.set(cleanCode, null);
       return null;
     }
 
-    const bestMemoryRaw =
-      payload.learned?.best?.memory?.value ||
-      pickDominantStatValue(payload.learned?.stats?.memory, 0.6) ||
-      '';
-    const bestColorRaw =
-      payload.learned?.best?.color?.value ||
-      pickDominantStatValue(payload.learned?.stats?.color, 0.75) ||
-      '';
-
+    // Память и цвет берём ТОЛЬКО из точного экземпляра unit или из артикула коробки (part), не угадывая для нового IMEI
     const storage =
-      extractStorageFromText(bestMemoryRaw) || extractStorageFromText(modelName) || '';
-    const color = bestColorRaw.trim() || extractColorFromText(modelName) || '';
+      unitName
+        ? extractStorageFromText(unitName)
+        : kind === 'part'
+          ? extractStorageFromText(payload.learned?.best?.memory?.value) ||
+            extractStorageFromText(learnedName)
+          : '';
+    const color =
+      unitName
+        ? extractColorFromText(unitName)
+        : kind === 'part'
+          ? String(payload.learned?.best?.color?.value ?? '').trim() ||
+            extractColorFromText(learnedName)
+          : '';
 
     const result: ServerDeviceLookupResult = {
       kind,
@@ -232,7 +272,7 @@ export async function queryServerDeviceLookup(
       storage,
       color,
       existingUnit:
-        payload.unit?.id && payload.unit?.product_id
+        payload.unit?.id && payload.unit?.product_id && !isAccessoryOrSparePartName(unitName)
           ? {
               id: String(payload.unit.id),
               status: String(payload.unit.status ?? ''),
@@ -241,19 +281,6 @@ export async function queryServerDeviceLookup(
             }
           : undefined,
     };
-
-    if (result.tac && result.modelName) {
-      registerServerDeviceHints([
-        {
-          key: `tac:${result.tac}`,
-          brand: result.brand,
-          modelName: result.modelName,
-          storage: result.storage || undefined,
-          color: result.color || undefined,
-          hits: Number(payload.learned?.hits) || 1,
-        },
-      ]);
-    }
 
     rpcLookupCache.set(cleanCode, result);
     return result;

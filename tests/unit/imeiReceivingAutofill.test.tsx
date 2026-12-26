@@ -10,9 +10,11 @@ import {
   lookupDeviceByCode,
 } from '../../src/features/stock/deviceRecognitionDb';
 import {
+  findCatalogProductForTac,
   lookupTacModel,
   preloadGsmaTacDatabase,
   registerServerDeviceHints,
+  resolveBestCategoryForDevice,
 } from '../../src/features/stock/tacDatabase';
 import type { StaffProfile, StorePoint } from '../../src/api/types';
 
@@ -51,7 +53,7 @@ const STORE_POINT: StorePoint = {
   isActive: true,
 };
 
-describe('Полное распознавание IMEI (78 000+ GSMA TAC + серверные device_hints) и автозаполнение полей Приёмки', () => {
+describe('Честное распознавание IMEI без выдуманных полей и жёсткая защита от аксессуаров/стёкол', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
@@ -61,7 +63,8 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
     expect(loadedCount).toBeGreaterThan(75000);
     expect(getBuiltinRecognitionStats().tacCount).toBeGreaterThan(75000);
 
-    // Реальные GSMA TAC, которых не было в старой урезанной базе на 180 строк:
+    expect(lookupTacModel('350069706647923')?.model).toBe('iPhone 15 Pro Max');
+    expect(lookupTacModel('350588700564529')?.model).toBe('iPhone 11');
     expect(lookupTacModel('350019651234565')?.model).toBe('iPhone 13');
     expect(lookupTacModel('350020981234564')?.model).toBe('iPhone 15 Pro');
     expect(lookupTacModel('350067811234561')?.model).toBe('iPhone 16 Pro Max');
@@ -70,66 +73,113 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
     expect(lookupTacModel('861334081234560')?.model).toBe('C85 Pro');
   });
 
-  it('применяет серверную историю магазина public.device_hints (TAC и Part Number коробки) с приоритетом над общим справочником', async () => {
-    await preloadGsmaTacDatabase();
-    registerServerDeviceHints([
-      {
-        key: 'tac:35002098',
-        brand: 'Apple',
-        modelName: 'Apple iPhone 15 Pro 256GB Natural Titanium',
-        storage: '256GB',
-        color: 'Natural Titanium',
-        hits: 14,
-      },
-    ]);
-
-    const match = lookupDeviceByCode(
-      '350020981234564',
-      [
-        {
-          id: 'p-128',
-          name: 'Apple iPhone 15 Pro 128GB Black Titanium',
-          categoryId: 'cat-apple',
-          brand: 'Apple',
-          model: 'iPhone 15 Pro',
-          memory: '128GB',
-          color: 'Black Titanium',
-          trackSerial: true,
-          barcode: '',
-          condition: 'Новый',
-          price: 89990,
-          cost: 79000,
-        },
-        {
-          id: 'p-256',
-          name: 'Apple iPhone 15 Pro 256GB Natural Titanium',
-          categoryId: 'cat-apple',
-          brand: 'Apple',
-          model: 'iPhone 15 Pro',
-          memory: '256GB',
-          color: 'Natural Titanium',
-          trackSerial: true,
-          barcode: '',
-          condition: 'Новый',
-          price: 99990,
-          cost: 88000,
-        },
-      ],
-      [{ id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false }],
-    );
-
-    expect(match?.source).toBe('learned_tac');
-    expect(match?.modelId).toBe('p-256');
-    expect(match?.storage).toBe('256GB');
-    expect(match?.color).toBe('Natural Titanium');
-    expect(match?.retailPrice).toBe(99990);
-  });
-
-  it('автоматически заполняет IMEI, Модель, Категорию, Память, Цвет и Цену при вводе 15 цифр в верхнее поле сканера БЕЗ нажатия Enter', async () => {
+  it('регрессия скриншота 350069706647923: НИКОГДА не подставляет «Защитное стекло Remax iPhone 15 Pro Max», категорию «Стекла» или выдуманные память/цену', async () => {
     await preloadGsmaTacDatabase();
     const user = userEvent.setup();
 
-    // Положим старый черновик в localStorage, чтобы убедиться, что он НЕ блокирует распознавание нового IMEI
+    const categories = [
+      { id: 'cat-glass', name: 'Стекла', parentId: null, isDevice: false, isUsed: false },
+      { id: 'cat-cases-iphone', name: 'Чехлы на iPhone', parentId: null, isDevice: false, isUsed: false },
+      { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
+    ];
+
+    const products = [
+      {
+        id: 'glass-remax-15pm',
+        name: 'Защитное стекло Remax iPhone 15 Pro Max',
+        categoryId: 'cat-glass',
+        brand: 'Remax',
+        model: 'iPhone 15 Pro Max',
+        memory: '',
+        color: '',
+        trackSerial: false,
+        barcode: '',
+        condition: 'Новый',
+        price: 1500,
+        cost: 200,
+      },
+      {
+        id: 'case-15pm',
+        name: 'Чехол Silicone Case iPhone 15 Pro Max',
+        categoryId: 'cat-cases-iphone',
+        brand: 'Apple',
+        model: 'iPhone 15 Pro Max',
+        memory: '',
+        color: '',
+        trackSerial: true, // даже если кто-то ошибочно включил trackSerial у чехла
+        barcode: '',
+        condition: 'Новый',
+        price: 1900,
+        cost: 400,
+      },
+    ];
+
+    const tacHit = lookupTacModel('350069706647923')!;
+    expect(findCatalogProductForTac(tacHit, products, categories)).toBeNull();
+    expect(
+      resolveBestCategoryForDevice({
+        brand: 'Apple',
+        modelName: 'iPhone 15 Pro Max',
+        condition: 'new',
+        categories,
+      }),
+    ).toBe('cat-apple');
+
+    renderWithProviders(
+      <BulkReceivingModal
+        opened
+        onClose={() => undefined}
+        staff={OWNER_STAFF}
+        currentStore={STORE_POINT}
+        defaultWarehouseId="wh-cash"
+        warehouses={[
+          {
+            id: 'wh-cash',
+            name: 'Витрина ТЦ Союз',
+            kind: 'retail',
+            pointId: 'loc-main',
+            pointName: 'ТЦ Союз',
+          },
+        ]}
+        categories={categories}
+        suppliers={[]}
+        existingProducts={products}
+        existingRows={[]}
+        activeImeis={[]}
+      />,
+    );
+
+    const topScannerInput = screen.getByTestId('smart-box-scan-input');
+    await user.type(topScannerInput, '350069706647923');
+
+    await waitFor(() => {
+      const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
+      expect(modelInput.value).toBe('iPhone 15 Pro Max');
+    });
+
+    const catInput = screen.getByRole('textbox', { name: 'Категория' }) as HTMLInputElement;
+    const storageInput = screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement;
+    const colorInput = screen.getByRole('textbox', { name: 'Цвет' }) as HTMLInputElement;
+    const retailInput = screen.getByLabelText(/Розничная цена/i) as HTMLInputElement;
+
+    expect(catInput.value).toBe('Смартфоны Apple');
+    // Никаких выдуманных памяти, цвета и цены 1 500 ₽ от стекла!
+    expect(storageInput.value).toBe('');
+    expect(colorInput.value).toBe('');
+    expect(retailInput.value).toBe('');
+
+    // Для iPhone 15 Pro Max показаны ТОЛЬКО реальные заводские чипсы 256 / 512 / 1TB (без 64 и 128) и 4 официальных цвета
+    expect(screen.queryByRole('button', { name: '128' })).toBeNull();
+    expect(screen.getByRole('button', { name: '256' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '512' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1TB' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Натуральный титан' })).toBeTruthy();
+  });
+
+  it('по голому IMEI не выдумывает чужой цвет/память из случайной карточки, но мгновенно подтягивает карточку и её цену при клике на чипс памяти/цвета', async () => {
+    await preloadGsmaTacDatabase();
+    const user = userEvent.setup();
+
     window.localStorage.setItem(
       RECEIVE_DRAFT_STORAGE_KEY,
       JSON.stringify({
@@ -143,10 +193,10 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
           categoryId: '',
           condition: 'new',
           battery: null,
-          storage: '',
+          storage: '512GB',
           quantity: 1,
           purchasePrice: '',
-          retailPrice: '',
+          retailPrice: 1500,
           color: '',
           sourceKind: 'purchase',
           supplierId: '',
@@ -176,12 +226,11 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
         ]}
         categories={[
           { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
-          { id: 'cat-android', name: 'Смартфоны Android', parentId: null, isDevice: true, isUsed: false },
         ]}
         suppliers={[]}
         existingProducts={[
           {
-            id: 'prod-13',
+            id: 'prod-13-128',
             name: 'Apple iPhone 13 128GB Midnight',
             categoryId: 'cat-apple',
             brand: 'Apple',
@@ -200,76 +249,46 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
       />,
     );
 
-    // Вводим реальный GSMA IMEI iPhone 13 (350019651234565) в верхнее поле сканера БЕЗ нажатия Enter!
     const topScannerInput = screen.getByTestId('smart-box-scan-input');
     await user.type(topScannerInput, '350019651234565');
 
     await waitFor(() => {
       const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
-      expect(modelInput.value).toBe('Apple iPhone 13 128GB Midnight');
+      expect(modelInput.value).toBe('iPhone 13');
     });
 
     const storageInput = screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement;
-    const colorInput = screen.getByRole('textbox', { name: 'Цвет' }) as HTMLInputElement;
-    expect(storageInput.value).toBe('128GB');
-    expect(colorInput.value).toBe('Midnight');
-    const imeiField = document.querySelector('input[data-scanner-input="true"]') as HTMLInputElement;
-    expect(imeiField?.value).toBe('350019651234565');
+    const retailInput = screen.getByLabelText(/Розничная цена/i) as HTMLInputElement;
+    // Старый черновик (512GB / 1500) сброшен, ничего не выдумано
+    expect(storageInput.value).toBe('');
+    expect(retailInput.value).toBe('');
+
+    // Один клик по чипсу «128» находит единственную серийную карточку 128GB в каталоге и подтягивает её цену 49 990 ₽
+    await user.click(screen.getByRole('button', { name: '128' }));
+    await waitFor(() => {
+      const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
+      expect(modelInput.value).toBe('Apple iPhone 13 128GB Midnight');
+    });
     expect(screen.getByDisplayValue('49 990')).toBeTruthy();
     expect(screen.getByDisplayValue('42 500')).toBeTruthy();
   });
 
-  it('автоматически заполняет Модель, Категорию и базовую Память по IMEI даже если карточки этой модели ещё НЕТ в каталоге', async () => {
+  it('применяет серверную историю магазина public.device_hints для артикулов коробок (part:*) и распознаёт коробку iPhone 11 MHDJ3RU/A / UPC 194252099469', async () => {
     await preloadGsmaTacDatabase();
-    const user = userEvent.setup();
+    registerServerDeviceHints([
+      {
+        key: 'part:MTUX3',
+        brand: 'Apple',
+        modelName: 'Apple iPhone 15 Pro 256GB Natural Titanium',
+        storage: '256GB',
+        color: 'Natural Titanium',
+        hits: 10,
+      },
+    ]);
 
-    renderWithProviders(
-      <BulkReceivingModal
-        opened
-        onClose={() => undefined}
-        staff={OWNER_STAFF}
-        currentStore={STORE_POINT}
-        defaultWarehouseId="wh-cash"
-        warehouses={[
-          {
-            id: 'wh-cash',
-            name: 'Витрина ТЦ Союз',
-            kind: 'retail',
-            pointId: 'loc-main',
-            pointName: 'ТЦ Союз',
-          },
-        ]}
-        categories={[
-          { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
-          { id: 'cat-samsung', name: 'Смартфоны Samsung', parentId: null, isDevice: true, isUsed: false },
-        ]}
-        suppliers={[]}
-        existingProducts={[]}
-        existingRows={[]}
-        activeImeis={[]}
-      />,
-    );
-
-    // Вводим реальный GSMA IMEI Samsung Galaxy Z Fold 7 (350117731234561) при абсолютно пустом каталоге
-    const topScannerInput = screen.getByTestId('smart-box-scan-input');
-    await user.type(topScannerInput, '350117731234561');
-
-    await waitFor(() => {
-      const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
-      expect(modelInput.value).toBe('Samsung Galaxy Z Fold 7');
-    });
-
-    const storageInput = screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement;
-    expect(storageInput.value).toBe('256GB');
-    expect(screen.getByText(/Новая карточка создастся автоматически/i)).toBeTruthy();
-  });
-
-  it('распознаёт реальную коробку iPhone 11 128GB White (IMEI 350588700564529, MPN MHDJ3RU/A и UPC 194252099469) и показывает чипсы 64/128', async () => {
-    await preloadGsmaTacDatabase();
-    const user = userEvent.setup();
-
-    expect(lookupTacModel('350588700564529')?.model).toBe('iPhone 11');
-    expect(lookupTacModel('350588700737117')?.model).toBe('iPhone 11');
+    const partHit = lookupDeviceByCode('1PMTUX3ZP/A');
+    expect(partHit?.storage).toBe('256GB');
+    expect(partHit?.color).toBe('Natural Titanium');
 
     const mpnHit = lookupDeviceByCode('MHDJ3RU/A');
     expect(mpnHit?.modelName).toContain('iPhone 11');
@@ -280,44 +299,5 @@ describe('Полное распознавание IMEI (78 000+ GSMA TAC + се�
     expect(upcHit?.modelName).toContain('iPhone 11');
     expect(upcHit?.storage).toBe('128GB');
     expect(upcHit?.color).toBe('White');
-
-    renderWithProviders(
-      <BulkReceivingModal
-        opened
-        onClose={() => undefined}
-        staff={OWNER_STAFF}
-        currentStore={STORE_POINT}
-        defaultWarehouseId="wh-cash"
-        warehouses={[
-          {
-            id: 'wh-cash',
-            name: 'Витрина ТЦ Союз',
-            kind: 'retail',
-            pointId: 'loc-main',
-            pointName: 'ТЦ Союз',
-          },
-        ]}
-        categories={[
-          { id: 'cat-apple', name: 'Смартфоны Apple', parentId: null, isDevice: true, isUsed: false },
-        ]}
-        suppliers={[]}
-        existingProducts={[]}
-        existingRows={[]}
-        activeImeis={[]}
-      />,
-    );
-
-    const topScannerInput = screen.getByTestId('smart-box-scan-input');
-    await user.type(topScannerInput, '350588700564529');
-
-    await waitFor(() => {
-      const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
-      expect(modelInput.value).toBe('iPhone 11');
-    });
-
-    const storageInput = screen.getByRole('textbox', { name: 'Память' }) as HTMLInputElement;
-    expect(storageInput.value).toBe('64GB');
-    expect(screen.getByRole('button', { name: '64' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '128' })).toBeTruthy();
   });
 });
