@@ -114,8 +114,8 @@ const NAV_SECTIONS: NavSectionConfig[] = [
   },
   {
     key: 'printing',
-    label: 'Печать и шаблоны',
-    description: 'Этикетки IMEI, ценники и А4',
+    label: 'Редактор шаблонов',
+    description: 'Макеты ценников, этикеток и А4',
     icon: <Printer size={18} />,
   },
   {

@@ -2797,6 +2797,7 @@ export function BulkReceivingModal({
   return (
     <>
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={handleCloseModal}
         fullScreen={isMobile}

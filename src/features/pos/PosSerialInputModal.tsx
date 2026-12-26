@@ -151,6 +151,7 @@ export function PosSerialInputModal({
   return (
     <>
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={onClose}
         size="sm"

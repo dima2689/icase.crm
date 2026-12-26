@@ -966,6 +966,7 @@ export function PayrollTab({
 
         {/* 4. Модалка «Настройка ставок и правил мотивации» (мгновенный пересчёт) */}
         <Modal
+      closeOnClickOutside={false}
           opened={rulesModalOpen}
           onClose={() => setRulesModalOpen(false)}
           fullScreen={isMobile}
@@ -1172,6 +1173,7 @@ export function PayrollTab({
 
         {/* 5. Быстрая модалка редактирования Премии / Аванса за период в 1 клик */}
         <Modal
+      closeOnClickOutside={false}
           opened={Boolean(adjustmentDraft)}
           onClose={() => setAdjustmentDraft(null)}
           fullScreen={isMobile}

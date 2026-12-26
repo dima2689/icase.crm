@@ -208,6 +208,7 @@ export function ClientFormModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={() => {
         if (!isPending) onClose();

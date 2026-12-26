@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -79,6 +79,7 @@ import {
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
@@ -148,8 +149,30 @@ export function ShiftsScreen({
     useState<CashOutOperationType>('encashment');
   const [cancellingOpId, setCancellingOpId] = useState<string | null>(null);
   const [closeShiftModal, setCloseShiftModal] = useState(false);
-  const [inspectOpsShift, setInspectOpsShift] = useState<ShiftRecord | null>(null);
-  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [urlShiftEntityId, openShiftEntityInUrl, closeShiftEntityInUrl] = useUrlEntityId('shift');
+  const [cachedInspectShift, setCachedInspectShift] = useState<ShiftRecord | null>(null);
+  const setSelectedReceiptId = useCallback(
+    (id: string | null) => {
+      if (id) {
+        openShiftEntityInUrl(id);
+      } else {
+        closeShiftEntityInUrl();
+      }
+    },
+    [openShiftEntityInUrl, closeShiftEntityInUrl],
+  );
+  const setInspectOpsShift = useCallback(
+    (targetShift: ShiftRecord | null) => {
+      if (targetShift) {
+        setCachedInspectShift(targetShift);
+        openShiftEntityInUrl(`shift:${targetShift.id}`);
+      } else {
+        setCachedInspectShift(null);
+        closeShiftEntityInUrl();
+      }
+    },
+    [openShiftEntityInUrl, closeShiftEntityInUrl],
+  );
   const [pendingReceiptLookup, setPendingReceiptLookup] =
     useState<OpenWarrantyReceiptTarget | null>(null);
   const [exportingReceiptsExcel, setExportingReceiptsExcel] = useState(false);
@@ -215,10 +238,29 @@ export function ShiftsScreen({
     }
   }, [pendingReceiptLookup, allReceipts]);
 
-  const selectedReceipt = useMemo(
-    () => allReceipts.find((r) => r.id === selectedReceiptId) ?? null,
-    [allReceipts, selectedReceiptId],
-  );
+  const allShiftsHistory = shiftsHistoryQuery.data ?? [];
+  const selectedReceipt = useMemo(() => {
+    if (!urlShiftEntityId || urlShiftEntityId.startsWith('shift:')) return null;
+    return (
+      allReceipts.find(
+        (r) => String(r.id) === urlShiftEntityId || String(r.num) === urlShiftEntityId,
+      ) ?? null
+    );
+  }, [allReceipts, urlShiftEntityId]);
+
+  const inspectOpsShift = useMemo(() => {
+    if (!urlShiftEntityId || selectedReceipt) return null;
+    const rawId = urlShiftEntityId.startsWith('shift:')
+      ? urlShiftEntityId.slice('shift:'.length)
+      : urlShiftEntityId;
+    return (
+      allShiftsHistory.find((s) => String(s.id) === rawId) ??
+      (currentShift && String(currentShift.id) === rawId ? currentShift : null) ??
+      (cachedInspectShift && String(cachedInspectShift.id) === rawId
+        ? cachedInspectShift
+        : null)
+    );
+  }, [urlShiftEntityId, selectedReceipt, allShiftsHistory, currentShift, cachedInspectShift]);
 
   const filteredReceipts = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();

@@ -41,12 +41,12 @@ import {
   imposeLabelsOnA4,
   mergeThermalLabelBuffers,
 } from './a4GridImposition';
+import { openQuickPdfPreviewInPlace } from '../../utils/directPdfPrint';
 import {
   dispatchPdfBytesToPrinter,
   formatPriceTagInputs,
   generateRawPdfBytes,
   resolveAutoPriceTagTemplate,
-  uint8ToPdfBlob,
   type PriceTagStoreConfig,
 } from './printEngine';
 import { loadQzSettings, resolvePreferredPriceTagFormat } from './qzService';
@@ -344,17 +344,7 @@ export function BatchPriceTagModal({
     setBusyAction('preview');
     try {
       const built = await buildBatchPdfOutput();
-      const blob = uint8ToPdfBlob(built.pdfBytes);
-      const url = URL.createObjectURL(blob);
-      const openedWin = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!openedWin) {
-        setInlinePreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return url;
-        });
-      } else {
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      }
+      openQuickPdfPreviewInPlace(built.pdfBytes, built.jobTitle);
     } catch (err) {
       notifications.show({
         color: 'red',
@@ -430,6 +420,7 @@ export function BatchPriceTagModal({
   return (
     <>
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={onClose}
         fullScreen={isMobile}
@@ -774,6 +765,7 @@ export function BatchPriceTagModal({
 
       {/* Резервное встроенное окно PDF-предпросмотра, если браузер заблокировал всплывающую вкладку */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(inlinePreviewUrl)}
         onClose={() =>
           setInlinePreviewUrl((prev) => {

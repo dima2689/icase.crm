@@ -452,6 +452,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
 
       {/* Модалка создания нового шаблона */}
       <Modal
+      closeOnClickOutside={false}
         opened={createOpened}
         onClose={() => setCreateOpened(false)}
         title="Создание нового шаблона печати"
@@ -544,6 +545,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
 
       {/* Модалка подтверждения сброса встроенного пресета */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(resetConfirmTpl)}
         onClose={() => setResetConfirmTpl(null)}
         title="Сбросить шаблон к стандарту"

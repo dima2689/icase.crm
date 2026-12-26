@@ -1912,6 +1912,42 @@ export function receiptToWarrantyPrintData(
   };
 }
 
+export function receiptToThermalPrintData(receipt: CreatedSaleReceipt): PrintDataMap {
+  const rows: string[][] = receipt.items.map((it) => {
+    const net = (toKopeks(it.price) * it.qty - toKopeks(it.discount)) / 100;
+    const title = it.imei ? `${it.name}\nIMEI/SN: ${it.imei}` : it.name;
+    return [title, String(it.qty), formatMoney(net)];
+  });
+  if (receipt.tradeIn && receipt.tradeIn.amount > 0) {
+    rows.push([
+      `Зачёт Trade-In (${receipt.tradeIn.device || 'Б/У'})`,
+      '1',
+      `−${formatMoney(receipt.tradeIn.amount)}`,
+    ]);
+  }
+  const serialItem = receipt.items.find((it) => Boolean(it.imei)) ?? receipt.items[0];
+  const rawBarcode = (receipt.saleNum || serialItem?.imei || '1001').replace(/[^0-9A-Za-z-]/g, '');
+  const barcodeSafe = rawBarcode.length >= 3 ? rawBarcode : `RC-${rawBarcode || '1001'}`;
+
+  return {
+    ...DEFAULT_SAMPLE_DATA,
+    store_name: receipt.storeName.toLowerCase().includes('icase')
+      ? receipt.storeName
+      : `iCase · ${receipt.storeName}`,
+    store_address: receipt.storeAddress || '',
+    doc_number: `Чек №${receipt.saleNum}`,
+    date: formatDateTime(receipt.createdAt),
+    items_table: JSON.stringify(
+      rows.length > 0 ? rows : [['Продажа по чеку', '1', formatMoney(receipt.total)]],
+    ),
+    total_sum: formatMoney(receipt.total),
+    price: formatMoney(receipt.total),
+    client_name: receipt.customerName || 'Частный покупатель',
+    client_phone: receipt.customerPhone || '—',
+    barcode_imei: barcodeSafe,
+  };
+}
+
 export function repairToIntakeActPrintData(
   repair: Pick<
     RepairRecord,

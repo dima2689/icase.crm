@@ -261,6 +261,7 @@ export function EditCartItemModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened && Boolean(line)}
       onClose={onClose}
       fullScreen={isMobile}

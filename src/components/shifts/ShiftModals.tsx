@@ -120,6 +120,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -300,6 +301,7 @@ export function CashOperationModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -545,6 +547,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -778,6 +781,7 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={Boolean(shift)}
       onClose={onClose}
       fullScreen={isMobile}

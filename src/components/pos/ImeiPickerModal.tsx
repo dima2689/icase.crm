@@ -57,6 +57,7 @@ export function ImeiPickerModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={Boolean(item)}
       onClose={handleClose}
       title={

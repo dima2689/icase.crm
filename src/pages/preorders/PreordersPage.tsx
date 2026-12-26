@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
@@ -58,6 +58,7 @@ import { EditPreorderModal } from './EditPreorderModal';
 import { preorderToReceiptPrintData } from '../../features/printing/presets';
 import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
@@ -104,7 +105,20 @@ export function PreordersPage({
         ? instantPreorderQuery
         : debouncedPreorderQuery;
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editingOrder, setEditingOrder] = useState<PreorderRecord | null>(null);
+  const [urlPreorderId, openPreorderInUrl, closePreorderInUrl] = useUrlEntityId('preorder');
+  const [cachedEditingOrder, setCachedEditingOrder] = useState<PreorderRecord | null>(null);
+  const setEditingOrder = useCallback(
+    (nextOrder: PreorderRecord | null) => {
+      if (nextOrder) {
+        setCachedEditingOrder(nextOrder);
+        openPreorderInUrl(String(nextOrder.id));
+      } else {
+        setCachedEditingOrder(null);
+        closePreorderInUrl();
+      }
+    },
+    [openPreorderInUrl, closePreorderInUrl],
+  );
   const [cancellingOrder, setCancellingOrder] = useState<PreorderRecord | null>(null);
   const [refundAmount, setRefundAmount] = useState<number>(0);
   const [refundMethod, setRefundMethod] = useState<PreorderDepositMethod>('cash');
@@ -124,6 +138,18 @@ export function PreordersPage({
       ),
     [preordersQuery.data, archivedIdsSet],
   );
+
+  const editingOrder = useMemo(() => {
+    if (!urlPreorderId) return null;
+    const found = (preordersQuery.data ?? []).find(
+      (o) => String(o.id) === urlPreorderId || String(o.num) === urlPreorderId,
+    );
+    if (found) return found;
+    if (cachedEditingOrder && String(cachedEditingOrder.id) === urlPreorderId) {
+      return cachedEditingOrder;
+    }
+    return null;
+  }, [urlPreorderId, preordersQuery.data, cachedEditingOrder]);
 
   const tabCounts = useMemo(() => {
     const counts = {
@@ -857,6 +883,7 @@ export function PreordersPage({
 
       {/* Модалка выбора поступившего IMEI перед выдачей в POS */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(unitPickerOrder)}
         onClose={() => setUnitPickerOrder(null)}
         fullScreen={isMobile}
@@ -942,6 +969,7 @@ export function PreordersPage({
 
       {/* Модалка отмены предзаказа с предупреждением о возврате предоплаты */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(cancellingOrder)}
         onClose={() => setCancellingOrder(null)}
         fullScreen={isMobile}

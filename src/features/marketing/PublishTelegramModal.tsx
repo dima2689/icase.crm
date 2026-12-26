@@ -603,6 +603,7 @@ export function PublishTelegramModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened && Boolean(row)}
       onClose={onClose}
       fullScreen={isMobile}

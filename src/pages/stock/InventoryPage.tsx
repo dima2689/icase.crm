@@ -78,6 +78,7 @@ import {
   useResponsive,
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
+import { navigateBack } from '../../hooks/useUrlEntityId';
 import { exportInventoryToExcel } from '../../utils/excelExport';
 import {
   cleanImeiDigits,
@@ -1664,7 +1665,7 @@ export function InventoryPage({
             <Button
               variant="default"
               leftSection={<ArrowLeft size={16} />}
-              onClick={onBackToStock}
+              onClick={() => navigateBack(onBackToStock)}
             >
               Назад к складу
             </Button>
@@ -1846,7 +1847,7 @@ export function InventoryPage({
               <ActionIcon
                 variant="default"
                 size="md"
-                onClick={onBackToStock}
+                onClick={() => navigateBack(onBackToStock)}
                 aria-label="Вернуться к складу"
               >
                 <ArrowLeft size={16} />
@@ -2088,6 +2089,7 @@ export function InventoryPage({
 
       {/* Итоговая модалка формирования Акта расхождений */}
       <Modal
+      closeOnClickOutside={false}
         opened={finishModalOpened}
         onClose={() => setFinishModalOpened(false)}
         fullScreen={isMobile}

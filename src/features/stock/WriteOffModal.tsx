@@ -169,6 +169,7 @@ export function WriteOffModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}

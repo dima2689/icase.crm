@@ -378,6 +378,7 @@ export function CreateRepairModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={handleCloseAll}
       fullScreen={isMobile}

@@ -499,6 +499,7 @@ export function BackupAndOfflineCacheTab({
 
         {/* Модалка предпросмотра и подтверждения восстановления из JSON */}
         <Modal
+      closeOnClickOutside={false}
           opened={Boolean(pendingImport)}
           onClose={() => {
             if (!applyingRestore) setPendingImport(null);

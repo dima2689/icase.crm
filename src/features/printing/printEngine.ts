@@ -5,6 +5,11 @@ import {
   getPrintTemplateByIdSync,
   listPrintTemplatesSync,
 } from '../../api/printTemplates';
+import {
+  isMobilePrintEnvironment,
+  openQuickPdfPreviewInPlace,
+  printPdfBlobInPlace,
+} from '../../utils/directPdfPrint';
 import { PRESET_PRICE_TAG_IDS } from './presets';
 import {
   formatPriceTagInputs,
@@ -114,8 +119,8 @@ export async function dispatchPdfBytesToPrinter(
     }
   }
 
-  await printPdfViaIframe(pdfBlob);
-  if (!silent) {
+  await printPdfBlobInPlace(pdfBytes, options.jobTitle);
+  if (!silent && !isMobilePrintEnvironment()) {
     notifications.show({
       color: 'blue',
       title: 'Ценники отправлены на печать',
@@ -131,73 +136,22 @@ export async function dispatchPdfBytesToPrinter(
 export async function openPdfPreview(
   templateOrRecord: Template | PrintTemplateRecord,
   itemsData: PrintDataMap[],
-  options?: { forceA4Grid?: boolean; fillA4Sheet?: boolean },
+  options?: { forceA4Grid?: boolean; fillA4Sheet?: boolean; title?: string },
 ): Promise<void> {
   const blob = await generatePdfBlob(templateOrRecord, itemsData, options);
-  const url = URL.createObjectURL(blob);
-  const opened = window.open(url, '_blank', 'noopener,noreferrer');
-  if (!opened) {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'icase-preview.pdf';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const title =
+    options?.title ||
+    ('name' in templateOrRecord && typeof templateOrRecord.name === 'string'
+      ? templateOrRecord.name
+      : 'Предпросмотр PDF');
+  openQuickPdfPreviewInPlace(bytes, title);
 }
 
-/** Печать PDF Blob через скрытый iframe (авто-fallback при отсутствии QZ Tray) */
-export function printPdfViaIframe(pdfBlob: Blob): Promise<void> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(pdfBlob);
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.style.opacity = '0';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.src = url;
-
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      window.setTimeout(() => {
-        if (iframe.parentNode) {
-          iframe.parentNode.removeChild(iframe);
-        }
-        URL.revokeObjectURL(url);
-      }, 1500);
-    };
-
-    iframe.onload = () => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } catch {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
-      window.setTimeout(() => {
-        cleanup();
-        resolve();
-      }, 1000);
-    };
-
-    iframe.onerror = () => {
-      cleanup();
-      resolve();
-    };
-
-    document.body.appendChild(iframe);
-    window.setTimeout(() => {
-      cleanup();
-      resolve();
-    }, 30_000);
-  });
+/** Печать PDF Blob на месте через directPdfPrint (скрытый iframe на ПК / QuickPrintPreviewModal на мобильном) */
+export async function printPdfViaIframe(pdfBlob: Blob, title?: string): Promise<void> {
+  const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
+  await printPdfBlobInPlace(bytes, title);
 }
 
 export interface PrintDocumentsResult {
@@ -248,8 +202,10 @@ export async function printDocuments(
       }
     }
 
-    await printPdfViaIframe(pdfBlob);
-    if (!silent) {
+    const pdfBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+    const printTitle = `${templateRecord.name}${useA4Grid ? ' (сетка А4)' : ''}`;
+    await printPdfBlobInPlace(pdfBytes, printTitle);
+    if (!silent && !isMobilePrintEnvironment()) {
       notifications.show({
         color: 'blue',
         title: 'Документ отправлен на печать',
@@ -332,6 +288,16 @@ export async function printByTemplateType(
   options?: { silentNotifications?: boolean },
 ): Promise<PrintDocumentsResult> {
   const tpl = getDefaultPrintTemplateSync(type);
+  return printDocuments(tpl, itemsData, options);
+}
+
+export async function printSalesReceipt80mm(
+  itemsData: PrintDataMap[],
+  options?: { silentNotifications?: boolean },
+): Promise<PrintDocumentsResult> {
+  const tpl =
+    getPrintTemplateByIdSync('preset-sales-receipt-80x150') ??
+    getDefaultPrintTemplateSync('receipt');
   return printDocuments(tpl, itemsData, options);
 }
 

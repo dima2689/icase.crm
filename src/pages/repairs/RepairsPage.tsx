@@ -1,6 +1,6 @@
 import { isOwnerOrAdminUser } from '../../auth/permissions';
 import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -53,6 +53,7 @@ import {
 } from '../../api/types';
 import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { CreateRepairModal } from './CreateRepairModal';
 import { RepairDetailsDrawer } from './RepairDetailsDrawer';
@@ -134,7 +135,17 @@ export function RepairsPage({
     useState<PendingClientContext | null>(null);
   const [intakeWarrantyDraft, setIntakeWarrantyDraft] =
     useState<PendingWarrantyRepairDraft | null>(null);
-  const [selectedRepairId, setSelectedRepairId] = useState<string | null>(null);
+  const [urlRepairId, openRepairInUrl, closeRepairInUrl] = useUrlEntityId('repair');
+  const setSelectedRepairId = useCallback(
+    (id: string | null) => {
+      if (id) {
+        openRepairInUrl(id);
+      } else {
+        closeRepairInUrl();
+      }
+    },
+    [openRepairInUrl, closeRepairInUrl],
+  );
 
   useEffect(() => {
     if (!pendingCustomer) return;
@@ -249,9 +260,15 @@ export function RepairsPage({
   }, [searchedRepairs, statusTab]);
 
   const selectedFallbackRepair = useMemo(
-    () => allRepairs.find((r) => r.id === selectedRepairId) ?? null,
-    [allRepairs, selectedRepairId],
+    () =>
+      urlRepairId
+        ? (allRepairs.find(
+            (r) => String(r.id) === urlRepairId || String(r.num) === urlRepairId,
+          ) ?? null)
+        : null,
+    [allRepairs, urlRepairId],
   );
+  const selectedRepairId = selectedFallbackRepair?.id ?? urlRepairId;
 
   const activeIntakeStore = useMemo(
     () =>

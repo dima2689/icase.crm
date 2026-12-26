@@ -1214,6 +1214,7 @@ export function DailySummaryPage({
       {/* МОДАЛКА НАСТРОЙКИ ДНЕВНОГО ПЛАНА ВЫРУЧКИ (RBAC) */}
       {canEditDailyPlan && (
         <Modal
+      closeOnClickOutside={false}
           opened={planModalOpen}
           onClose={() => setPlanModalOpen(false)}
           fullScreen={isMobile}
@@ -1279,6 +1280,7 @@ export function DailySummaryPage({
 
       {/* МОДАЛКА ВЫБОРА КОНКРЕТНОГО УСТРОЙСТВА (IMEI) ПРИ ВЫДАЧЕ ПРЕДЗАКАЗА В POS */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(unitPickerOrder)}
         onClose={() => setUnitPickerOrder(null)}
         fullScreen={isMobile}

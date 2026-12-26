@@ -2,7 +2,7 @@ import {
   filterVisibleWarehouses,
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -75,6 +75,7 @@ import { printByTemplateType } from '../../features/printing/printEngine';
 import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { clearPersistedState, usePersistedState } from '../../hooks/usePersistedState';
+import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -303,7 +304,41 @@ export function StockScreen({
     opened: boolean;
     seedRows: StockRow[];
   }>({ opened: false, seedRows: [] });
-  const [historyRow, setHistoryRow] = useState<StockRow | null>(null);
+  const [urlItemId, openItemInUrl, closeItemInUrl] = useUrlEntityId('item');
+  const [cachedHistoryRow, setCachedHistoryRow] = useState<StockRow | null>(null);
+  const setHistoryRow = useCallback(
+    (nextRow: StockRow | null) => {
+      if (nextRow) {
+        setCachedHistoryRow(nextRow);
+        openItemInUrl(nextRow.unitId || nextRow.rowId);
+      } else {
+        setCachedHistoryRow(null);
+        closeItemInUrl();
+      }
+    },
+    [openItemInUrl, closeItemInUrl],
+  );
+  const historyRow = useMemo(() => {
+    if (!urlItemId) return null;
+    const allStockRows = stockQuery.data?.rows ?? [];
+    const found = allStockRows.find(
+      (r) =>
+        r.rowId === urlItemId ||
+        (r.unitId && String(r.unitId) === urlItemId) ||
+        String(r.productId) === urlItemId ||
+        (r.imei && r.imei === urlItemId) ||
+        (r.serialNo && r.serialNo === urlItemId),
+    );
+    if (found) return found;
+    if (
+      cachedHistoryRow &&
+      (cachedHistoryRow.rowId === urlItemId ||
+        (cachedHistoryRow.unitId && String(cachedHistoryRow.unitId) === urlItemId))
+    ) {
+      return cachedHistoryRow;
+    }
+    return null;
+  }, [urlItemId, stockQuery.data?.rows, cachedHistoryRow]);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
   const [stockTab, setStockTab] = usePersistedState<'products' | 'services' | 'documents'>('crm_page_stock_tab', 'products');
   const stockDocsCountQuery = useStockDocuments(staff, true);
@@ -2490,15 +2525,12 @@ export function StockScreen({
         }
         onClose={() => setHistoryRow(null)}
         onSendToPos={(targetRow) => {
-          setHistoryRow(null);
           onSendToPos(targetRow);
         }}
         onOpenTransfer={(targetRow) => {
-          setHistoryRow(null);
           setTransferModalState({ opened: true, seedRows: [targetRow] });
         }}
         onQuickTransfer={(targetRow) => {
-          setHistoryRow(null);
           setQuickTransferState({ opened: true, seedRows: [targetRow] });
         }}
         reservation={historyRow ? findReservationForStockRow(historyRow, reservationsMap) : null}

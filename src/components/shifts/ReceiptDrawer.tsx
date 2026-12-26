@@ -43,8 +43,14 @@ import {
   type ShiftRecord,
   type StaffProfile,
 } from '../../api/types';
-import { receiptToWarrantyPrintData } from '../../features/printing/presets';
-import { printByTemplateType } from '../../features/printing/printEngine';
+import {
+  receiptToThermalPrintData,
+  receiptToWarrantyPrintData,
+} from '../../features/printing/presets';
+import {
+  printByTemplateType,
+  printSalesReceipt80mm,
+} from '../../features/printing/printEngine';
 import { formatDateTime, formatMoney, generateUuid } from '../../utils/format';
 import {
   createRefundSchema,
@@ -134,6 +140,7 @@ export function ReceiptDrawer({
   const { isMobile } = useResponsive();
   const { online } = useCrmNetworkStatus();
   const [printingDoc, setPrintingDoc] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
 
   const hasTradeIn = Boolean(
@@ -151,9 +158,22 @@ export function ReceiptDrawer({
       const mapped = mapReceiptToCreatedSaleReceipt(receipt);
       await printByTemplateType('document', [receiptToWarrantyPrintData(mapped, '1 год')]);
     } catch {
-      window.print();
+      // уведомление уже показано printDocuments
     } finally {
       setPrintingDoc(false);
+    }
+  };
+
+  const handlePrintThermalReceipt = async () => {
+    if (!receipt) return;
+    setPrintingReceipt(true);
+    try {
+      const mapped = mapReceiptToCreatedSaleReceipt(receipt);
+      await printSalesReceipt80mm([receiptToThermalPrintData(mapped)]);
+    } catch {
+      // уведомление уже показано printDocuments
+    } finally {
+      setPrintingReceipt(false);
     }
   };
 
@@ -382,7 +402,8 @@ export function ReceiptDrawer({
                   <Button
                     variant="default"
                     leftSection={<Printer size={15} />}
-                    onClick={() => window.print()}
+                    loading={printingReceipt}
+                    onClick={() => void handlePrintThermalReceipt()}
                   >
                     Чек (80 мм)
                   </Button>
@@ -641,6 +662,7 @@ export function RefundReceiptModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}

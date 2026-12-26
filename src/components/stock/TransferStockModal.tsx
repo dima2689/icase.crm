@@ -207,6 +207,7 @@ export function TransferStockModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       title={

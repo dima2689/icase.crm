@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   CalendarCheck,
   Pencil,
+  Printer,
   Save,
   ShoppingCart,
   Trash2,
@@ -43,6 +44,8 @@ import {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import { preorderToReceiptPrintData } from '../../features/printing/presets';
+import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
 import { useResponsive } from '../../hooks/useResponsive';
 import { extractPhone10, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 
@@ -115,6 +118,7 @@ export function EditPreorderModal({
   const [status, setStatus] = useState<PreorderEffectiveStatusKey>('waiting');
   const [comment, setComment] = useState('');
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const isClosed = order?.status === 'done' || order?.status === 'cancelled';
@@ -301,6 +305,7 @@ export function EditPreorderModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -662,6 +667,38 @@ export function EditPreorderModal({
                 Выдать / В кассу
               </Button>
             )}
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="crm-touch-btn"
+              leftSection={<Printer size={15} />}
+              loading={printingReceipt}
+              data-testid="edit-preorder-print-btn"
+              onClick={() => {
+                setPrintingReceipt(true);
+                const previewRecord: PreorderRecord = {
+                  ...order,
+                  customerName: customerName.trim() || order.customerName,
+                  customerPhoneDisplay: customerPhone.trim() || order.customerPhoneDisplay,
+                  displayModelName: composedPreviewTitle || order.displayModelName,
+                  memory: normalizeMemoryLabel(memory) || memory.trim(),
+                  color: color.trim(),
+                  price,
+                  depositPaid: deposit,
+                  depositMethod: deposit > 0 ? depositMethod : null,
+                  remainingAmount: fromKopeks(Math.max(0, toKopeks(price) - toKopeks(deposit))),
+                  dueDate: dueDate.trim() || null,
+                  comment: comment.trim(),
+                };
+                void printPreorderReceiptA4([
+                  preorderToReceiptPrintData(previewRecord, currentStore?.name || 'iCase'),
+                ]).finally(() => setPrintingReceipt(false));
+              }}
+            >
+              Печать А4
+            </Button>
 
             <Button
               type="button"

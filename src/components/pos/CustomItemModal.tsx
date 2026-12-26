@@ -96,6 +96,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={handleClose}
       fullScreen={isMobile}

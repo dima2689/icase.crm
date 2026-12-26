@@ -30,6 +30,7 @@ import {
 } from './auth/permissions';
 import { CrmAppShell } from './components/CrmAppShell';
 import { CrmErrorBoundary } from './components/CrmErrorBoundary';
+import { QuickPrintPreviewModal } from './components/QuickPrintPreviewModal';
 import { RouteLoadingSkeleton } from './components/RouteLoadingSkeleton';
 import {
   loadLocationsConfig,
@@ -40,6 +41,12 @@ import type { DeadStockAgeFilter } from './components/stock/StockScreen';
 import type { OpenWarrantyReceiptTarget } from './features/warranty/WarrantyCheckerModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
+import {
+  ENTITY_QUERY_PARAM_KEYS,
+  pushSpaHistoryUrl,
+  readMergedSearchString,
+  replaceSpaHistoryUrl,
+} from './hooks/useUrlEntityId';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 
 const LazyPosScreen = lazy(() =>
@@ -114,7 +121,7 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   clients: 'Клиенты',
   'price-monitor': 'Мониторинг цен',
   analytics: 'Аналитика',
-  printing: 'Печать и шаблоны',
+  printing: 'Редактор шаблонов',
   settings: 'Настройки',
 };
 
@@ -176,18 +183,53 @@ function readRouteFromUrl(): ParsedUrlRoute | null {
   return null;
 }
 
-function syncUrlWithRoute(section: AppSectionKey, stockSubView: 'list' | 'inventory' = 'list'): void {
+interface SyncUrlRouteOptions {
+  push?: boolean;
+  entityParam?: { key: string; value: string } | null;
+}
+
+function syncUrlWithRoute(
+  section: AppSectionKey,
+  stockSubView: 'list' | 'inventory' = 'list',
+  options?: SyncUrlRouteOptions,
+): void {
   if (typeof window === 'undefined') return;
   try {
+    const currentParsed = readRouteFromUrl();
+    const isRouteChanged =
+      !currentParsed ||
+      currentParsed.section !== section ||
+      currentParsed.stockSubView !== stockSubView;
+
     const cleanPath =
       window.location.pathname && window.location.pathname !== '/'
         ? '/'
         : window.location.pathname || '/';
     const hashTarget =
       section === 'stock' && stockSubView === 'inventory' ? 'stock/inventory' : section;
-    const targetUrl = `${cleanPath}#${hashTarget}`;
-    if (`${window.location.pathname}${window.location.hash}` !== targetUrl) {
-      window.history.replaceState(null, '', targetUrl);
+
+    const params = new URLSearchParams(readMergedSearchString());
+    if (options?.push && isRouteChanged) {
+      // При переходе в новый раздел очищаем entity-параметры открытой шторки предыдущего раздела
+      // (в предыдущей записи истории браузера они остаются нетронутыми для кнопки «Назад»!).
+      for (const entityKey of ENTITY_QUERY_PARAM_KEYS) {
+        params.delete(entityKey);
+      }
+    }
+    if (options?.entityParam) {
+      params.set(options.entityParam.key, options.entityParam.value);
+    }
+
+    const searchPart = params.toString();
+    const targetUrl = `${cleanPath}${searchPart ? `?${searchPart}` : ''}#${hashTarget}`;
+    const currentFull = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+    if (currentFull !== targetUrl) {
+      if (options?.push && isRouteChanged) {
+        pushSpaHistoryUrl(targetUrl);
+      } else {
+        replaceSpaHistoryUrl(targetUrl);
+      }
     }
   } catch {
     // ignore history API errors in restricted environments
@@ -314,19 +356,20 @@ export function App() {
       profile: StaffProfile,
       requested: ParsedUrlRoute | null,
       notifyOnDeny: boolean,
+      routeOptions?: SyncUrlRouteOptions,
     ) => {
       const defaultAllowed = resolveDefaultSectionForProfile(profile);
       if (!requested) {
         setActiveSection(defaultAllowed);
         setStockSubView('list');
-        syncUrlWithRoute(defaultAllowed, 'list');
+        syncUrlWithRoute(defaultAllowed, 'list', { push: false });
         return;
       }
 
       if (!checkSectionAccessForStaff(profile, requested.section)) {
         setActiveSection(defaultAllowed);
         setStockSubView('list');
-        syncUrlWithRoute(defaultAllowed, 'list');
+        syncUrlWithRoute(defaultAllowed, 'list', { push: false });
         if (notifyOnDeny) {
           notifications.show({
             color: 'orange',
@@ -344,7 +387,7 @@ export function App() {
       ) {
         setActiveSection(defaultAllowed);
         setStockSubView('list');
-        syncUrlWithRoute(defaultAllowed, 'list');
+        syncUrlWithRoute(defaultAllowed, 'list', { push: false });
         if (notifyOnDeny) {
           notifications.show({
             color: 'orange',
@@ -360,6 +403,7 @@ export function App() {
       syncUrlWithRoute(
         requested.section,
         requested.section === 'stock' ? requested.stockSubView : 'list',
+        routeOptions,
       );
     },
     [],
@@ -502,14 +546,22 @@ export function App() {
     persistStoreId(storeId);
   };
 
-  const handleSelectSection = (nextSection: AppSectionKey) => {
+  const handleSelectSection = (
+    nextSection: AppSectionKey,
+    entityParam?: { key: string; value: string } | null,
+  ) => {
     if (!staff) return;
-    applyGuardedRoute(staff, { section: nextSection, stockSubView: 'list' }, true);
+    applyGuardedRoute(staff, { section: nextSection, stockSubView: 'list' }, true, {
+      push: true,
+      entityParam,
+    });
   };
 
   const handleOpenInventory = () => {
     if (!staff) return;
-    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'inventory' }, true);
+    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'inventory' }, true, {
+      push: true,
+    });
   };
 
   const handleNavigateToDeadStock = (locationId?: string) => {
@@ -518,7 +570,9 @@ export function App() {
       handleSelectStore(locationId);
     }
     setPendingStockAgeFilter('aging_30');
-    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true);
+    applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true, {
+      push: true,
+    });
   };
 
   const handleSignOut = async () => {
@@ -678,7 +732,7 @@ export function App() {
       handleSelectStore(target.pointId);
     }
     setPendingOpenReceipt(target);
-    handleSelectSection('shifts');
+    handleSelectSection('shifts', target.saleId ? { key: 'shift', value: target.saleId } : null);
   };
 
   const handleSendStockRowToRepair = async (row: StockRow, store: StorePoint | null) => {
@@ -735,7 +789,7 @@ export function App() {
   const handleOpenRepairOrder = (repairId: string) => {
     if (!canAccessSection(staff, 'repairs')) return;
     setPendingOpenRepairId(repairId);
-    handleSelectSection('repairs');
+    handleSelectSection('repairs', { key: 'repair', value: repairId });
   };
 
   const handleIssuePreorderInPos = (ctx: PendingPreorderCheckoutContext) => {
@@ -797,10 +851,13 @@ export function App() {
                   if (row) {
                     setPendingSpotlightStockRowId(row.rowId);
                     setPendingSpotlightStockSearch(row.imei || row.serialNo || row.model);
-                  } else if (fallbackSearch) {
-                    setPendingSpotlightStockSearch(fallbackSearch);
+                    handleSelectSection('stock', { key: 'item', value: row.unitId || row.rowId });
+                  } else {
+                    if (fallbackSearch) {
+                      setPendingSpotlightStockSearch(fallbackSearch);
+                    }
+                    handleSelectSection('stock');
                   }
-                  handleSelectSection('stock');
                 }}
               />,
             );
@@ -845,7 +902,7 @@ export function App() {
                       staff={staff}
                       currentStore={currentStore}
                       onBackToStock={() =>
-                        applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, false)
+                        applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, false, { push: true })
                       }
                     />,
                     'Инвентаризация склада',
@@ -925,7 +982,7 @@ export function App() {
                 staff={staff}
                 onStartReceiveFromMarket={(draft) => {
                   setPendingMarketReceive(draft);
-                  applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true);
+                  applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true, { push: true });
                 }}
               />,
             );
@@ -958,7 +1015,7 @@ export function App() {
 
           if (effectiveSection === 'printing' && staffPerms.canAccessSection('printing')) {
             return wrapRouteView(
-              <LazyPrintingPage staff={staff} currentStore={currentStore} />,
+              <LazyPrintingPage staff={staff} currentStore={currentStore} onNavigateBack={() => handleSelectSection(defaultAllowedSection)} />,
             );
           }
 
@@ -1002,7 +1059,7 @@ export function App() {
           }
 
           return wrapRouteView(
-            <LazyPrintingPage staff={staff} currentStore={currentStore} />,
+            <LazyPrintingPage staff={staff} currentStore={currentStore} onNavigateBack={() => handleSelectSection(defaultAllowedSection)} />,
           );
         }}
       </CrmAppShell>
@@ -1067,11 +1124,11 @@ export function App() {
         onOpenStockItem={(row: StockRow) => {
           setPendingSpotlightStockRowId(row.rowId);
           setPendingSpotlightStockSearch(row.imei || row.serialNo || row.model);
-          handleSelectSection('stock');
+          handleSelectSection('stock', { key: 'item', value: row.unitId || row.rowId });
         }}
         onOpenClient={(client: ClientRecord) => {
           setPendingOpenClientId(client.id);
-          handleSelectSection('clients');
+          handleSelectSection('clients', { key: 'client', value: client.id });
         }}
         onOpenReceipt={(receipt: ReceiptRecord) => {
           handleOpenWarrantySaleReceipt({
@@ -1085,6 +1142,8 @@ export function App() {
         }}
       />
       </CrmErrorBoundary>
+
+      <QuickPrintPreviewModal />
     </PermissionsProvider>
   );
 }

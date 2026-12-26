@@ -381,6 +381,7 @@ export function EditStockItemModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened && Boolean(row)}
       onClose={onClose}
       fullScreen={isMobile}

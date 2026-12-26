@@ -3766,6 +3766,7 @@ export function PosScreen({
       </Drawer>
 
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(reservedWarningState)}
         onClose={() => setReservedWarningState(null)}
         fullScreen={Boolean(isBelowDesktop)}

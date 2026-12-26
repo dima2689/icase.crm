@@ -231,6 +231,7 @@ export function CameraScannerModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={handleSafeClose}
       fullScreen={isMobile}

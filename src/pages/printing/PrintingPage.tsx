@@ -1,11 +1,25 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Badge, Box, Center, Group, Loader, Paper, Skeleton, Stack, Tabs, Text, Title } from '@mantine/core';
-import { LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
+import {
+  Badge,
+  Box,
+  Button,
+  Center,
+  Group,
+  Loader,
+  Paper,
+  Skeleton,
+  Stack,
+  Tabs,
+  Text,
+  Title,
+} from '@mantine/core';
+import { ArrowLeft, LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { navigateBack } from '../../hooks/useUrlEntityId';
 import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
@@ -17,9 +31,14 @@ const LazyTemplateDesignerTab = lazy(() =>
 export interface PrintingPageProps {
   staff?: StaffProfile | null;
   currentStore?: StorePoint | null;
+  onNavigateBack?: () => void;
 }
 
-export function PrintingPage({ staff = null, currentStore = null }: PrintingPageProps) {
+export function PrintingPage({
+  staff = null,
+  currentStore = null,
+  onNavigateBack,
+}: PrintingPageProps) {
   const { canEditPrintTemplates } = usePermissions();
   const templatesQuery = usePrintTemplates();
   const templates = templatesQuery.data ?? [];
@@ -52,15 +71,19 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
     setActiveTab('designer');
   };
 
+  const handleBack = () => {
+    navigateBack(onNavigateBack);
+  };
+
   return (
     <Stack gap="sm" className="crm-page-shell">
       {activeTab !== 'designer' && (
         <Paper p="md" radius="md" style={{ border: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-            <Box style={{ minWidth: 0 }}>
+            <Box style={{ minWidth: 0, flex: '1 1 280px' }}>
               <Group gap="xs" align="center" wrap="wrap">
                 <Printer size={22} color="#2563EB" />
-                <Title order={3}>Печать, ценники и шаблоны документов</Title>
+                <Title order={3}>Редактор шаблонов печати</Title>
                 <Badge variant="light" color="blue" className="tabular-nums">
                   Конструктор макетов
                 </Badge>
@@ -70,6 +93,18 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
                 гарантийных талонов и договоров с печатью на термопринтер или сеткой на А4.
               </Text>
             </Box>
+
+            {onNavigateBack && (
+              <Button
+                variant="default"
+                size="sm"
+                leftSection={<ArrowLeft size={16} />}
+                onClick={handleBack}
+                data-testid="printing-back-btn"
+              >
+                Назад
+              </Button>
+            )}
           </Group>
         </Paper>
       )}
@@ -81,21 +116,35 @@ export function PrintingPage({ staff = null, currentStore = null }: PrintingPage
         radius="md"
         keepMounted={false}
       >
-        <Box className="crm-scroll-strip" mb="sm">
-          <Tabs.List style={{ flexWrap: 'nowrap' }}>
-            <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
-              Библиотека шаблонов
-            </Tabs.Tab>
-            <RequirePermission permission="canEditPrintTemplates">
-              <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
-                Визуальный конструктор
+        <Group justify="space-between" align="center" wrap="wrap" gap="xs" mb="sm">
+          <Box className="crm-scroll-strip" style={{ flex: '1 1 auto', minWidth: 0 }}>
+            <Tabs.List style={{ flexWrap: 'nowrap' }}>
+              <Tabs.Tab value="library" leftSection={<LayoutTemplate size={15} />}>
+                Библиотека шаблонов
               </Tabs.Tab>
-            </RequirePermission>
-            <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
-              Подключение принтеров
-            </Tabs.Tab>
-          </Tabs.List>
-        </Box>
+              <RequirePermission permission="canEditPrintTemplates">
+                <Tabs.Tab value="designer" leftSection={<PenTool size={15} />}>
+                  Визуальный конструктор
+                </Tabs.Tab>
+              </RequirePermission>
+              <Tabs.Tab value="qz" leftSection={<Settings2 size={15} />}>
+                Подключение принтеров
+              </Tabs.Tab>
+            </Tabs.List>
+          </Box>
+
+          {activeTab === 'designer' && onNavigateBack && (
+            <Button
+              variant="default"
+              size="xs"
+              leftSection={<ArrowLeft size={14} />}
+              onClick={handleBack}
+              data-testid="printing-designer-back-btn"
+            >
+              Назад
+            </Button>
+          )}
+        </Group>
 
         <Tabs.Panel value="library">
           {templatesQuery.isLoading ? (

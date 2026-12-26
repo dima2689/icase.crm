@@ -161,4 +161,61 @@ test.describe('Навигация по всем экранам и переклю
     await gotoCrmRoute(page, '/shifts');
     await expect(page.getByRole('tab', { name: /История смен и операций/i })).toHaveAttribute('aria-selected', 'true');
   });
+
+  test('синхронизирует открытую карточку с URL (?item=ID), восстанавливает её после F5 и возврата «Назад» из /print, печатает на месте и защищает модалки от клика мимо', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'admin' });
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // 1. Клик по строке товара открывает шторку и записывает ?item=... в URL
+    await page.locator('main').getByText('Apple iPhone 16 Pro 256GB').first().click();
+    const itemDrawer = page.getByRole('dialog').last();
+    await expect(itemDrawer).toBeVisible();
+    await expect(itemDrawer).toContainText('Apple iPhone 16 Pro 256GB');
+    expect(page.url()).toContain('item=');
+
+    // 2. Печать этикетки из карточки выполняется «на месте» — шторка НЕ закрывается и страница НЕ уходит на /print
+    await itemDrawer.getByRole('button', { name: 'Печать' }).click();
+    await page.getByRole('menuitem', { name: 'Этикетка' }).click();
+    await page.waitForTimeout(500);
+    await expect(itemDrawer).toBeVisible();
+    expect(page.url()).toContain('#stock');
+    expect(page.url()).toContain('item=');
+
+    // 3. Перезагрузка страницы (F5) автоматически восстанавливает открытую карточку по ?item=ID
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const reloadedDrawer = page.getByRole('dialog').last();
+    await expect(reloadedDrawer).toBeVisible();
+    await expect(reloadedDrawer).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // 4. Переходим в «Редактор шаблонов» (/print) через Spotlight с открытой карточкой и жмём «Назад» — возвращаемся в ?item=...#stock с открытой карточкой
+    await page.keyboard.press('Control+k');
+    const spotlightInput = page
+      .locator('input[placeholder*="Поиск"], .mantine-Spotlight-search input, input.mantine-Spotlight-search')
+      .last();
+    await expect(spotlightInput).toBeVisible();
+    await spotlightInput.fill('Редактор ценников');
+    await page.getByText('Редактор ценников и документов').first().click();
+    await expect(page).toHaveURL(/#printing/);
+    await page.getByTestId('printing-back-btn').click();
+    await expect(page).toHaveURL(/item=.*#stock/);
+    await expect(page.getByRole('dialog').last()).toContainText('Apple iPhone 16 Pro 256GB');
+
+    // Закрываем шторку по Esc — параметр item удаляется из URL
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(page.url()).not.toContain('item=');
+
+    // 5. Защита модалок ввода от случайного клика мимо (closeOnClickOutside={false})
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const receiveModal = page.getByRole('dialog').last();
+    await expect(receiveModal).toBeVisible();
+    await page.mouse.click(8, 8);
+    await page.waitForTimeout(250);
+    await expect(receiveModal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(receiveModal).toBeHidden();
+  });
 });

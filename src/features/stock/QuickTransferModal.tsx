@@ -600,6 +600,7 @@ export function QuickTransferModal({
   return (
     <>
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={onClose}
         fullScreen={isMobile}

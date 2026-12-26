@@ -257,6 +257,7 @@ function CreateStaffModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -573,6 +574,7 @@ function EditStaffModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}

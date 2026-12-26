@@ -298,6 +298,7 @@ export function WarrantyCheckerModal({
   return (
     <>
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={onClose}
         size="lg"

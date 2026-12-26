@@ -277,6 +277,7 @@ export function ImportPriceListModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={importMutation.isPending ? () => {} : onClose}
       size="xl"

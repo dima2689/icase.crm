@@ -2355,6 +2355,7 @@ export function TemplateDesignerTab({
 
       {/* Модалка переименования и назначения шаблона (из меню «Ещё») */}
       <Modal
+      closeOnClickOutside={false}
         opened={renameModalOpen}
         onClose={() => setRenameModalOpen(false)}
         title="Название и назначение шаблона"
@@ -2406,6 +2407,7 @@ export function TemplateDesignerTab({
 
       {/* Модалка создания нового шаблона */}
       <Modal
+      closeOnClickOutside={false}
         opened={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
         title="Новый шаблон печати"
@@ -2502,6 +2504,7 @@ export function TemplateDesignerTab({
 
       {/* Защита от случайной потери правок при переключении шаблона */}
       <Modal
+      closeOnClickOutside={false}
         opened={Boolean(pendingSwitchTemplate)}
         onClose={() => setPendingSwitchTemplate(null)}
         title="Сохранить изменения перед переключением?"
@@ -2550,6 +2553,7 @@ export function TemplateDesignerTab({
 
       {/* Подтверждение сброса встроенного пресета к стандарту */}
       <Modal
+      closeOnClickOutside={false}
         opened={resetConfirmOpen}
         onClose={() => setResetConfirmOpen(false)}
         title="Сбросить шаблон к стандарту"

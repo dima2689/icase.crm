@@ -1,5 +1,5 @@
 import { usePermissions } from '../../auth/permissions';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -60,6 +60,7 @@ import {
   toKopeks,
 } from '../../utils/format';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { ClientDetailsDrawer } from './ClientDetailsDrawer';
 import { ClientFormModal } from './ClientFormModal';
 
@@ -114,7 +115,17 @@ export function ClientsPage({
 
   const [formOpened, setFormOpened] = useState(false);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [selectedClientId, openClientInUrl, closeClientInUrl] = useUrlEntityId('client');
+  const setSelectedClientId = useCallback(
+    (id: string | null) => {
+      if (id) {
+        openClientInUrl(id);
+      } else {
+        closeClientInUrl();
+      }
+    },
+    [openClientInUrl, closeClientInUrl],
+  );
 
   useEffect(() => {
     if (!pendingOpenClientId) return;
@@ -739,7 +750,6 @@ export function ClientsPage({
         staff={staff}
         onEditClient={(client) => handleOpenEdit(client)}
         onStartSaleForClient={(client) => {
-          setSelectedClientId(null);
           onStartPosSaleForClient({
             id: client.id,
             name: client.name,
@@ -748,7 +758,6 @@ export function ClientsPage({
           });
         }}
         onStartRepairForClient={(client) => {
-          setSelectedClientId(null);
           onStartRepairForClient({
             id: client.id,
             name: client.name,
@@ -759,7 +768,6 @@ export function ClientsPage({
         onOpenRepairOrder={
           onOpenRepairOrder
             ? (repairId) => {
-                setSelectedClientId(null);
                 onOpenRepairOrder(repairId);
               }
             : undefined

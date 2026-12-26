@@ -258,6 +258,7 @@ export function QuickCreateModelModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       size="sm"

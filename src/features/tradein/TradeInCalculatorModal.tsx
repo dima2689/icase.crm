@@ -963,6 +963,7 @@ export function TradeInCalculatorModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}

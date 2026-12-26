@@ -413,6 +413,7 @@ export function AvitoCardGeneratorModal({
 
   return (
     <Modal
+      closeOnClickOutside={false}
       opened={opened && Boolean(row)}
       onClose={onClose}
       fullScreen={isMobile}

@@ -879,6 +879,7 @@ export function LocationsSettingsTab({
 
         {/* Модалка редактирования реквизитов точки */}
         <Modal
+      closeOnClickOutside={false}
           opened={Boolean(requisitesTarget)}
           onClose={() => {
             if (!savingRequisites) setRequisitesTarget(null);
@@ -962,6 +963,7 @@ export function LocationsSettingsTab({
 
         {/* Модалка создания новой торговой точки (+ Добавить точку) */}
         <Modal
+      closeOnClickOutside={false}
           opened={createModalOpen}
           onClose={() => {
             if (!createPointMutation.isPending) setCreateModalOpen(false);

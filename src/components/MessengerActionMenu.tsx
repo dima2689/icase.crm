@@ -229,6 +229,7 @@ export function MessengerActionMenu({
       </Group>
 
       <Modal
+      closeOnClickOutside={false}
         opened={opened}
         onClose={() => setOpened(false)}
         fullScreen={isMobile}

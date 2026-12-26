@@ -15,8 +15,14 @@ import { useState } from 'react';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CheckCircle2, FileText, Plus, Printer } from 'lucide-react';
 import type { CreatedSaleReceipt } from '../../api/types';
-import { receiptToWarrantyPrintData } from '../../features/printing/presets';
-import { printByTemplateType } from '../../features/printing/printEngine';
+import {
+  receiptToThermalPrintData,
+  receiptToWarrantyPrintData,
+} from '../../features/printing/presets';
+import {
+  printByTemplateType,
+  printSalesReceipt80mm,
+} from '../../features/printing/printEngine';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 
 const PAY_METHOD_LABELS: Record<string, string> = {
@@ -39,6 +45,7 @@ export function SaleSuccessModal({
 }: SaleSuccessModalProps) {
   const { isMobile } = useResponsive();
   const [printingWarranty, setPrintingWarranty] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
   const formattedDate = receipt ? formatDateTime(receipt.createdAt) : '';
 
   const handlePrintWarranty = async () => {
@@ -53,11 +60,24 @@ export function SaleSuccessModal({
     }
   };
 
+  const handlePrintReceipt = async () => {
+    if (!receipt) return;
+    setPrintingReceipt(true);
+    try {
+      await printSalesReceipt80mm([receiptToThermalPrintData(receipt)]);
+    } catch {
+      // уведомление уже показано printDocuments
+    } finally {
+      setPrintingReceipt(false);
+    }
+  };
+
   return (
     <>
       <Modal
         opened={Boolean(receipt)}
         onClose={onNewSale}
+        closeOnClickOutside={false}
         title={
           <Group gap="xs">
             <ThemeIcon color="teal" variant="light" radius="xl" size={28}>
@@ -193,7 +213,8 @@ export function SaleSuccessModal({
                 <Button
                   variant="default"
                   leftSection={<Printer size={16} />}
-                  onClick={() => window.print()}
+                  loading={printingReceipt}
+                  onClick={() => void handlePrintReceipt()}
                 >
                   Печать чека
                 </Button>
