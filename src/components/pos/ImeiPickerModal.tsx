@@ -1,3 +1,4 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useMemo, useState } from 'react';
 import {
   Badge,
@@ -89,7 +90,7 @@ export function ImeiPickerModal({
             placeholder="Быстрый фильтр по последним цифрам IMEI или серийному номеру…"
             leftSection={<Search size={16} />}
             value={filterQuery}
-            onChange={(e) => setFilterQuery(e.currentTarget.value)}
+            onChange={(e) => setFilterQuery(normalizeScannerCode(e.currentTarget.value))}
           />
 
           <ScrollArea.Autosize mah={isMobile ? 'calc(100dvh - 230px)' : 380} offsetScrollbars>

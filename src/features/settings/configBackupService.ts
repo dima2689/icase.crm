@@ -1,5 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { listPrintTemplatesSync } from '../../api/printTemplates';
+import {
+  listPrintTemplatesSync,
+  replaceAllPrintTemplatesInStorage,
+} from '../../api/printTemplates';
 import {
   MESSENGER_TEMPLATES_STORAGE_KEY,
   type MessengerTemplateRecord,
@@ -79,9 +82,9 @@ import {
 } from '../services/servicesCatalog';
 import { TRADEIN_CHECKLIST_STORAGE_KEY } from '../tradein/tradeInChecklist';
 import {
+  loadUsedPhotosMetaMap,
   normalizeUsedPhotosMetaMap,
-  STOCK_PHOTOS_UPDATED_EVENT,
-  USED_PHOTOS_META_STORAGE_KEY,
+  saveUsedPhotosMetaMap,
   type UsedPhotosMetaMap,
 } from '../stock/stockPhotoStorage';
 import {
@@ -109,7 +112,6 @@ export const CRM_BACKUP_SCHEMA_VERSION = 1 as const;
 export const CRM_BACKUP_APP_ID = 'crm-pos' as const;
 export const CRM_CONFIG_BACKUP_APPLIED_EVENT = 'crm-config-backup-applied';
 
-const PRINT_TEMPLATES_STORAGE_KEY = 'icase_print_templates_v1';
 const PRINT_TEMPLATES_SEEDED_KEY = 'icase_print_templates_seeded_ids_v1';
 const QZ_SETTINGS_STORAGE_KEY = 'icase_qz_settings_v1';
 const QZ_ROUTING_LEGACY_KEY = 'icase_qz_routing_v1';
@@ -437,11 +439,8 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
           }
       : null;
 
-  // 9g. Синхронизированные ссылки и метаданные фото Б/У устройств (crm_used_photos_meta_v1)
-  const rawUsedPhotosMeta = readJsonFromLocalStorage<unknown>(USED_PHOTOS_META_STORAGE_KEY);
-  const normUsedPhotosMeta = rawUsedPhotosMeta
-    ? normalizeUsedPhotosMetaMap(rawUsedPhotosMeta)
-    : {};
+  // 9g. Синхронизированные ссылки и метаданные фото Б/У устройств (IndexedDB + кэш памяти)
+  const normUsedPhotosMeta = loadUsedPhotosMetaMap();
   const usedPhotosMeta =
     Object.keys(normUsedPhotosMeta).length > 0 ? normUsedPhotosMeta : null;
 
@@ -1083,15 +1082,13 @@ export function applyCrmBackup(
       : incomingTemplates.map((t) => t.id);
 
     if (mode === 'replace') {
-      writeJsonToLocalStorage(PRINT_TEMPLATES_STORAGE_KEY, incomingTemplates);
-      writeJsonToLocalStorage(PRINT_TEMPLATES_SEEDED_KEY, incomingSeeded);
+      replaceAllPrintTemplatesInStorage(incomingTemplates, incomingSeeded);
     } else {
       const localTemplates = listPrintTemplatesSync();
       const localSeeded = readJsonFromLocalStorage<string[]>(PRINT_TEMPLATES_SEEDED_KEY) ?? [];
       const mergedTemplates = mergeTemplatesArray(localTemplates, incomingTemplates);
       const mergedSeeded = Array.from(new Set([...localSeeded, ...incomingSeeded]));
-      writeJsonToLocalStorage(PRINT_TEMPLATES_STORAGE_KEY, mergedTemplates);
-      writeJsonToLocalStorage(PRINT_TEMPLATES_SEEDED_KEY, mergedSeeded);
+      replaceAllPrintTemplatesInStorage(mergedTemplates, mergedSeeded);
     }
     appliedSectionsCount += 1;
   }
@@ -1438,22 +1435,14 @@ export function applyCrmBackup(
     appliedSectionsCount += 1;
   }
 
-  // 10h. Метаданные фото Б/У товаров (crm_used_photos_meta_v1)
+  // 10h. Метаданные фото Б/У товаров (IndexedDB + лёгкий индекс в localStorage)
   if (sections.usedPhotosMeta && isPlainRecord(sections.usedPhotosMeta)) {
     const incPhotos = normalizeUsedPhotosMetaMap(sections.usedPhotosMeta);
     if (mode === 'replace') {
-      writeJsonToLocalStorage(USED_PHOTOS_META_STORAGE_KEY, incPhotos);
+      saveUsedPhotosMetaMap(incPhotos);
     } else {
-      const curPhotos = normalizeUsedPhotosMetaMap(
-        readJsonFromLocalStorage<unknown>(USED_PHOTOS_META_STORAGE_KEY),
-      );
-      writeJsonToLocalStorage(
-        USED_PHOTOS_META_STORAGE_KEY,
-        mergeUpdatedAtDictionary(curPhotos, incPhotos),
-      );
-    }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event(STOCK_PHOTOS_UPDATED_EVENT));
+      const curPhotos = loadUsedPhotosMetaMap();
+      saveUsedPhotosMetaMap(mergeUpdatedAtDictionary(curPhotos, incPhotos));
     }
     appliedSectionsCount += 1;
   }

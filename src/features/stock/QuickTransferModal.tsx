@@ -1,3 +1,4 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import {
   useCallback,
   useEffect,
@@ -721,7 +722,7 @@ export function QuickTransferModal({
                   data-testid="quick-transfer-scan-input"
                   value={scanInput}
                   onChange={(e) => {
-                    setScanInput(e.currentTarget.value);
+                    setScanInput(normalizeScannerCode(e.currentTarget.value));
                     if (scanErrorMessage) setScanErrorMessage(null);
                   }}
                   onKeyDown={handleInputKeyDown}

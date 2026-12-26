@@ -1,3 +1,4 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -465,7 +466,7 @@ export function EditStockItemModal({
                   size={isMobile ? 'md' : 'sm'}
                   placeholder="Например: IP16P-256-NT"
                   classNames={{ input: 'mono-imei' }}
-                  {...register('sku')}
+                  {...register('sku', { onChange: (e) => setValue('sku', normalizeScannerCode(e.target.value), { shouldDirty: true }) })}
                 />
 
                 <Box>
@@ -520,7 +521,7 @@ export function EditStockItemModal({
                     size={isMobile ? 'md' : 'sm'}
                     placeholder="Серийный номер"
                     classNames={{ input: 'mono-imei' }}
-                    {...register('serialNo')}
+                    {...register('serialNo', { onChange: (e) => setValue('serialNo', normalizeScannerCode(e.target.value), { shouldDirty: true }) })}
                   />
                 </SimpleGrid>
               )}

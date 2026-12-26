@@ -9,9 +9,12 @@ import type {
   PrintTemplateType,
 } from '../features/printing/types';
 import { generateUuid } from '../utils/format';
+import { idbGet, idbSet } from '../utils/offlineCache';
+import { safeStorageSetItem } from '../utils/storageQuotaGuard';
 
 const STORAGE_KEY = 'icase_print_templates_v1';
 const SEEDED_PRESETS_KEY = 'icase_print_templates_seeded_ids_v1';
+export const PRINT_TEMPLATES_IDB_KEY = 'idb_print_templates_v1';
 const QUERY_KEY = ['printTemplates'] as const;
 
 const AUTO_MERGE_RECENT_PRESET_IDS = new Set<string>([
@@ -24,63 +27,216 @@ const AUTO_MERGE_RECENT_PRESET_IDS = new Set<string>([
   PRESET_PRICE_TAG_IDS.thermalUsed,
 ]);
 
-function readFromStorage(): PrintTemplateRecord[] {
+let inMemoryTemplatesCache: PrintTemplateRecord[] | null = null;
+let idbAuthoritativeLoaded = false;
+
+function containsHeavyBase64Payload(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return value.length > 1024 && (/^data:/i.test(value) || /^[A-Za-z0-9+/=]{1024,}$/.test(value));
+  }
+  if (Array.isArray(value)) {
+    return value.some(containsHeavyBase64Payload);
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some(containsHeavyBase64Payload);
+  }
+  return false;
+}
+
+function stripHeavyBase64Strings<T>(value: T): T {
+  if (typeof value === 'string') {
+    if (
+      value.length > 1024 &&
+      (/^data:/i.test(value) || /^[A-Za-z0-9+/=]{1024,}$/.test(value))
+    ) {
+      return '' as unknown as T;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripHeavyBase64Strings(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = stripHeavyBase64Strings(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function mergeMissingFactoryPresets(stored: PrintTemplateRecord[]): {
+  merged: PrintTemplateRecord[];
+  seededIds: string[];
+  changed: boolean;
+} {
+  const defaults = buildDefaultPrintTemplates();
+  const defaultIds = defaults.map((d) => d.id);
+  const storedIds = new Set(stored.map((t) => t.id));
+
+  let seededIds: Set<string>;
   try {
+    const rawSeeded =
+      typeof window !== 'undefined' ? window.localStorage.getItem(SEEDED_PRESETS_KEY) : null;
+    seededIds = rawSeeded
+      ? new Set(JSON.parse(rawSeeded) as string[])
+      : new Set(
+          defaultIds.filter(
+            (id) => !AUTO_MERGE_RECENT_PRESET_IDS.has(id) || storedIds.has(id),
+          ),
+        );
+  } catch {
+    seededIds = new Set();
+  }
+
+  let changed = false;
+  const newlyAdded: PrintTemplateRecord[] = [];
+  for (const def of defaults) {
+    if (!storedIds.has(def.id) && !seededIds.has(def.id)) {
+      const alreadyHasDefaultOfType =
+        stored.some((t) => t.type === def.type && t.isDefault) ||
+        newlyAdded.some((t) => t.type === def.type && t.isDefault);
+      newlyAdded.push(
+        alreadyHasDefaultOfType && def.isDefault ? { ...def, isDefault: false } : def,
+      );
+      seededIds.add(def.id);
+      changed = true;
+    } else if (!seededIds.has(def.id)) {
+      seededIds.add(def.id);
+      changed = true;
+    }
+  }
+
+  const merged = newlyAdded.length > 0 ? [...newlyAdded, ...stored] : stored;
+  return {
+    merged,
+    seededIds: Array.from(seededIds),
+    changed,
+  };
+}
+
+function writeLightweightShadowToLocalStorage(
+  templates: PrintTemplateRecord[],
+  seededIds?: string[],
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const stripped = stripHeavyBase64Strings(templates);
+    safeStorageSetItem(window.localStorage, STORAGE_KEY, JSON.stringify(stripped));
+    if (seededIds) {
+      safeStorageSetItem(window.localStorage, SEEDED_PRESETS_KEY, JSON.stringify(seededIds));
+    }
+  } catch {
+    // Полная копия всегда сохранена в IndexedDB и оперативной памяти
+  }
+}
+
+/**
+ * Прозрачно мигрирует тяжёлые шаблоны `pdfme` (с base64-шрифтами/изображениями/подложками PDF)
+ * из `localStorage` в `IndexedDB` (`idb_print_templates_v1`) и наполняет синхронный кэш в памяти.
+ */
+export async function hydratePrintTemplatesFromIdb(): Promise<PrintTemplateRecord[]> {
+  try {
+    const idbStored = await idbGet<PrintTemplateRecord[]>(PRINT_TEMPLATES_IDB_KEY);
+    let localParsed: PrintTemplateRecord[] | null = null;
+    let localHadHeavyBase64 = false;
+
+    if (typeof window !== 'undefined') {
+      try {
+        const rawLocal = window.localStorage.getItem(STORAGE_KEY);
+        if (rawLocal) {
+          const parsed = JSON.parse(rawLocal) as unknown;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            localParsed = parsed as PrintTemplateRecord[];
+            localHadHeavyBase64 = containsHeavyBase64Payload(localParsed);
+          }
+        }
+      } catch {
+        localParsed = null;
+      }
+    }
+
+    if (Array.isArray(idbStored) && idbStored.length > 0) {
+      // Если в localStorage появились более свежие записи (например, после импорта или старого кода) — сливаем по id/updatedAt
+      let combined = idbStored;
+      if (localParsed && localHadHeavyBase64) {
+        const byId = new Map<string, PrintTemplateRecord>();
+        for (const t of idbStored) byId.set(t.id, t);
+        for (const lt of localParsed) {
+          const existing = byId.get(lt.id);
+          if (!existing || (lt.updatedAt || '') > (existing.updatedAt || '')) {
+            byId.set(lt.id, lt);
+          }
+        }
+        combined = Array.from(byId.values());
+      }
+      const { merged, seededIds } = mergeMissingFactoryPresets(combined);
+      inMemoryTemplatesCache = merged;
+      idbAuthoritativeLoaded = true;
+      await idbSet(PRINT_TEMPLATES_IDB_KEY, merged);
+      if (localHadHeavyBase64) {
+        writeLightweightShadowToLocalStorage(merged, seededIds);
+      }
+      return merged;
+    }
+
+    if (localParsed && localParsed.length > 0) {
+      const { merged, seededIds } = mergeMissingFactoryPresets(localParsed);
+      inMemoryTemplatesCache = merged;
+      idbAuthoritativeLoaded = true;
+      await idbSet(PRINT_TEMPLATES_IDB_KEY, merged);
+      writeLightweightShadowToLocalStorage(merged, seededIds);
+      return merged;
+    }
+
     const defaults = buildDefaultPrintTemplates();
     const defaultIds = defaults.map((d) => d.id);
-    const raw = localStorage.getItem(STORAGE_KEY);
+    inMemoryTemplatesCache = defaults;
+    idbAuthoritativeLoaded = true;
+    await idbSet(PRINT_TEMPLATES_IDB_KEY, defaults);
+    writeLightweightShadowToLocalStorage(defaults, defaultIds);
+    return defaults;
+  } catch {
+    return readFromStorage();
+  }
+}
+
+function readFromStorage(): PrintTemplateRecord[] {
+  try {
+    const hasLocalKey =
+      typeof window !== 'undefined' && window.localStorage.getItem(STORAGE_KEY) !== null;
+
+    if (inMemoryTemplatesCache && (idbAuthoritativeLoaded || hasLocalKey)) {
+      return inMemoryTemplatesCache;
+    }
+
+    const defaults = buildDefaultPrintTemplates();
+    const defaultIds = defaults.map((d) => d.id);
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : null;
     if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(defaultIds));
+      inMemoryTemplatesCache = defaults;
+      writeLightweightShadowToLocalStorage(defaults, defaultIds);
+      void idbSet(PRINT_TEMPLATES_IDB_KEY, defaults);
       return defaults;
     }
+
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(defaultIds));
+      inMemoryTemplatesCache = defaults;
+      writeLightweightShadowToLocalStorage(defaults, defaultIds);
+      void idbSet(PRINT_TEMPLATES_IDB_KEY, defaults);
       return defaults;
     }
 
     const stored = parsed as PrintTemplateRecord[];
-    const storedIds = new Set(stored.map((t) => t.id));
-    let seededIds: Set<string>;
-    try {
-      const rawSeeded = localStorage.getItem(SEEDED_PRESETS_KEY);
-      seededIds = rawSeeded
-        ? new Set(JSON.parse(rawSeeded) as string[])
-        : new Set(
-            defaultIds.filter(
-              (id) => !AUTO_MERGE_RECENT_PRESET_IDS.has(id) || storedIds.has(id),
-            ),
-          );
-    } catch {
-      seededIds = new Set();
-    }
+    const hadHeavy = containsHeavyBase64Payload(stored);
+    const { merged, seededIds, changed } = mergeMissingFactoryPresets(stored);
+    inMemoryTemplatesCache = merged;
 
-    let changed = false;
-    const newlyAdded: PrintTemplateRecord[] = [];
-    for (const def of defaults) {
-      if (!storedIds.has(def.id) && !seededIds.has(def.id)) {
-        // Не перехватываем флаг isDefault, если у пользователя уже выбран свой дефолт этого типа
-        const alreadyHasDefaultOfType =
-          stored.some((t) => t.type === def.type && t.isDefault) ||
-          newlyAdded.some((t) => t.type === def.type && t.isDefault);
-        newlyAdded.push(
-          alreadyHasDefaultOfType && def.isDefault ? { ...def, isDefault: false } : def,
-        );
-        seededIds.add(def.id);
-        changed = true;
-      } else if (!seededIds.has(def.id)) {
-        seededIds.add(def.id);
-        changed = true;
-      }
-    }
-
-    const merged = newlyAdded.length > 0 ? [...newlyAdded, ...stored] : stored;
-
-    if (changed) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-      localStorage.setItem(SEEDED_PRESETS_KEY, JSON.stringify(Array.from(seededIds)));
+    if (changed || hadHeavy) {
+      void idbSet(PRINT_TEMPLATES_IDB_KEY, merged);
+      writeLightweightShadowToLocalStorage(merged, seededIds);
     }
     return merged;
   } catch {
@@ -88,12 +244,18 @@ function readFromStorage(): PrintTemplateRecord[] {
   }
 }
 
-function writeToStorage(templates: PrintTemplateRecord[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
-  } catch {
-    throw new Error('Не удалось сохранить шаблоны в локальное хранилище браузера');
-  }
+function writeToStorage(templates: PrintTemplateRecord[], seededIds?: string[]): void {
+  inMemoryTemplatesCache = templates;
+  idbAuthoritativeLoaded = true;
+  void idbSet(PRINT_TEMPLATES_IDB_KEY, templates);
+  writeLightweightShadowToLocalStorage(templates, seededIds);
+}
+
+export function replaceAllPrintTemplatesInStorage(
+  templates: PrintTemplateRecord[],
+  seededPresetIds?: string[],
+): void {
+  writeToStorage(templates, seededPresetIds);
 }
 
 export function listPrintTemplatesSync(): PrintTemplateRecord[] {
@@ -101,6 +263,9 @@ export function listPrintTemplatesSync(): PrintTemplateRecord[] {
 }
 
 export async function listPrintTemplates(): Promise<PrintTemplateRecord[]> {
+  if (!idbAuthoritativeLoaded) {
+    return hydratePrintTemplatesFromIdb();
+  }
   return readFromStorage();
 }
 
@@ -160,6 +325,7 @@ export async function savePrintTemplate(
   }
 
   writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return normalized;
 }
 
@@ -176,6 +342,7 @@ export async function setDefaultPrintTemplate(id: string): Promise<PrintTemplate
       : t,
   );
   writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return next;
 }
 
@@ -195,7 +362,9 @@ export async function duplicatePrintTemplate(id: string): Promise<PrintTemplateR
     createdAt: now,
     updatedAt: now,
   };
-  writeToStorage([copy, ...all]);
+  const next = [copy, ...all];
+  writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return copy;
 }
 
@@ -212,9 +381,9 @@ export async function deletePrintTemplate(id: string): Promise<PrintTemplateReco
     }
   }
   writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return next;
 }
-
 
 export function exportPrintTemplatesJson(templates?: PrintTemplateRecord[]): string {
   const payload = templates ?? readFromStorage();
@@ -273,7 +442,9 @@ export async function importPrintTemplatesJson(rawJson: string): Promise<number>
   }
 
   const all = readFromStorage();
-  writeToStorage([...validItems, ...all]);
+  const next = [...validItems, ...all];
+  writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return validItems.length;
 }
 
@@ -343,13 +514,9 @@ export async function resetSinglePresetTemplate(templateId: string): Promise<Pri
     isDefault: idx >= 0 ? all[idx].isDefault : factory.isDefault,
     updatedAt: new Date().toISOString(),
   };
-  if (idx >= 0) {
-    const next = [...all];
-    next[idx] = restored;
-    writeToStorage(next);
-  } else {
-    writeToStorage([restored, ...all]);
-  }
+  const next = idx >= 0 ? all.map((t, i) => (i === idx ? restored : t)) : [restored, ...all];
+  writeToStorage(next);
+  await idbSet(PRINT_TEMPLATES_IDB_KEY, next);
   return restored;
 }
 

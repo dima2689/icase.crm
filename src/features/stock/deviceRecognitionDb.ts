@@ -1,3 +1,4 @@
+import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
 import Fuse from 'fuse.js';
 import type { CategoryRecord, StockListResponse } from '../../api/types';
 
@@ -390,7 +391,7 @@ export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
 function writeStorageJsonSafe(key: string, value: unknown): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    safeStorageSetItem(window.localStorage, key, JSON.stringify(value));
   } catch {
     // ignore storage quota errors in restricted environments
   }

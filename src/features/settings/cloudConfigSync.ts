@@ -1,3 +1,7 @@
+import {
+  isClientSecretAccessBlocked,
+  purgeIntegrationSecretsFromLocalStorage,
+} from '../../utils/clientSecretHygiene';
 import { supabase } from '../../api/client';
 import type { RecordedPosSaleSerialRecord } from '../pos/posSerialPromptConfig';
 import type { StockReservationRecord, StockReservationsMap } from '../stock/stockReservations';
@@ -277,6 +281,9 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
           const prev = window.localStorage.getItem(meta.storageKey);
           if (prev !== serialized) {
             window.localStorage.setItem(meta.storageKey, serialized);
+            if (isClientSecretAccessBlocked()) {
+              purgeIntegrationSecretsFromLocalStorage();
+            }
             window.dispatchEvent(new CustomEvent(meta.eventName));
           }
         } catch {

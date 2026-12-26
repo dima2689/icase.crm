@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { Suspense, useEffect, useState } from 'react';
 import {
   Badge,
   Box,
@@ -24,7 +25,7 @@ import type { PrintTemplateRecord } from '../../features/printing/types';
 import { QzSettingsTab } from './QzSettingsTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
 
-const LazyTemplateDesignerTab = lazy(() =>
+const LazyTemplateDesignerTab = lazyWithRetry(() =>
   import('./TemplateDesignerTab').then((m) => ({ default: m.TemplateDesignerTab })),
 );
 

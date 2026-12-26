@@ -1,5 +1,6 @@
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { syncServicesCatalogFromSupabase } from './features/services/servicesCatalog';
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
@@ -41,6 +42,16 @@ import type { DeadStockAgeFilter } from './components/stock/StockScreen';
 import type { OpenWarrantyReceiptTarget } from './features/warranty/WarrantyCheckerModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
+import { resumeOutboxAfterAuth } from './services/offlineOutbox';
+import {
+  enforceClientSecretHygieneForStaff,
+  performSafeLogoutCleanup,
+} from './utils/clientSecretHygiene';
+import {
+  broadcastTabLocationChanged,
+  broadcastTabLogout,
+  subscribeTabSyncMessages,
+} from './utils/tabSyncChannel';
 import {
   ENTITY_QUERY_PARAM_KEYS,
   pushSpaHistoryUrl,
@@ -49,47 +60,47 @@ import {
 } from './hooks/useUrlEntityId';
 import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
 
-const LazyPosScreen = lazy(() =>
+const LazyPosScreen = lazyWithRetry(() =>
   import('./components/pos/PosScreen').then((m) => ({ default: m.PosScreen })),
 );
-const LazyStockScreen = lazy(() =>
+const LazyStockScreen = lazyWithRetry(() =>
   import('./components/stock/StockScreen').then((m) => ({ default: m.StockScreen })),
 );
-const LazyDailySummaryPage = lazy(() =>
+const LazyDailySummaryPage = lazyWithRetry(() =>
   import('./pages/dashboard/DailySummaryPage').then((m) => ({ default: m.DailySummaryPage })),
 );
-const LazyPreordersPage = lazy(() =>
+const LazyPreordersPage = lazyWithRetry(() =>
   import('./pages/preorders/PreordersPage').then((m) => ({ default: m.PreordersPage })),
 );
-const LazyInventoryPage = lazy(() =>
+const LazyInventoryPage = lazyWithRetry(() =>
   import('./pages/stock/InventoryPage').then((m) => ({ default: m.InventoryPage })),
 );
-const LazyRepairsPage = lazy(() =>
+const LazyRepairsPage = lazyWithRetry(() =>
   import('./pages/repairs/RepairsPage').then((m) => ({ default: m.RepairsPage })),
 );
-const LazyShiftsScreen = lazy(() =>
+const LazyShiftsScreen = lazyWithRetry(() =>
   import('./components/shifts/ShiftsScreen').then((m) => ({ default: m.ShiftsScreen })),
 );
-const LazyClientsPage = lazy(() =>
+const LazyClientsPage = lazyWithRetry(() =>
   import('./pages/clients/ClientsPage').then((m) => ({ default: m.ClientsPage })),
 );
-const LazyPriceMonitorPage = lazy(() =>
+const LazyPriceMonitorPage = lazyWithRetry(() =>
   import('./pages/market/PriceMonitorPage').then((m) => ({ default: m.PriceMonitorPage })),
 );
-const LazyAnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
-const LazyPrintingPage = lazy(() =>
+const LazyAnalyticsPage = lazyWithRetry(() => import('./pages/analytics/AnalyticsPage'));
+const LazyPrintingPage = lazyWithRetry(() =>
   import('./pages/printing/PrintingPage').then((m) => ({ default: m.PrintingPage })),
 );
-const LazySettingsPage = lazy(() =>
+const LazySettingsPage = lazyWithRetry(() =>
   import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
-const LazyCustomerDisplayPage = lazy(() => import('./pages/pos/CustomerDisplayPage'));
-const LazyWarrantyCheckerModal = lazy(() =>
+const LazyCustomerDisplayPage = lazyWithRetry(() => import('./pages/pos/CustomerDisplayPage'));
+const LazyWarrantyCheckerModal = lazyWithRetry(() =>
   import('./features/warranty/WarrantyCheckerModal').then((m) => ({
     default: m.WarrantyCheckerModal,
   })),
 );
-const LazyQuickPreorderModal = lazy(() =>
+const LazyQuickPreorderModal = lazyWithRetry(() =>
   import('./features/preorders/QuickPreorderModal').then((m) => ({
     default: m.QuickPreorderModal,
   })),
@@ -452,10 +463,12 @@ export function App() {
         return;
       }
       const ctx = await fetchStartupAuthContext(data.session.user);
+      enforceClientSecretHygieneForStaff(ctx.staff);
       setStaff(ctx.staff);
       setInitialStores(ctx.points);
       setAuthError(null);
       resolveInitialSelection(ctx.staff, ctx.points);
+      void resumeOutboxAfterAuth();
     } catch (err) {
       setStaff(null);
       setAuthError(err instanceof Error ? err.message : 'Ошибка проверки доступа');
@@ -544,6 +557,7 @@ export function App() {
   const handleSelectStore = (storeId: string) => {
     setSelectedStoreId(storeId);
     persistStoreId(storeId);
+    broadcastTabLocationChanged(storeId);
   };
 
   const handleSelectSection = (
@@ -576,11 +590,47 @@ export function App() {
   };
 
   const handleSignOut = async () => {
-    await signOutStaff();
-    setStaff(null);
-    setWarrantyCheckerOpened(false);
-    queryClient.clear();
+    try {
+      await signOutStaff();
+    } finally {
+      await performSafeLogoutCleanup();
+      broadcastTabLogout();
+      setStaff(null);
+      setInitialStores([]);
+      setWarrantyCheckerOpened(false);
+      queryClient.clear();
+    }
   };
+
+  // Межвкладочная синхронизация через BroadcastChannel('crm_tab_sync_v1'): logout, смена точки и статус смены
+  useEffect(() => {
+    return subscribeTabSyncMessages((msg) => {
+      if (msg.type === 'logout') {
+        void performSafeLogoutCleanup();
+        setStaff(null);
+        setInitialStores([]);
+        setWarrantyCheckerOpened(false);
+        queryClient.clear();
+        return;
+      }
+      if (msg.type === 'location_changed') {
+        if (staff && evaluatePermissions(staff).isBoundToAssignedPoint) {
+          return;
+        }
+        setSelectedStoreId(msg.locationId);
+        persistStoreId(msg.locationId);
+        void queryClient.invalidateQueries({ queryKey: ['shift'] });
+        void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+        return;
+      }
+      if (msg.type === 'shift_changed') {
+        void queryClient.invalidateQueries({ queryKey: ['shift'] });
+        void queryClient.invalidateQueries({ queryKey: ['shifts'] });
+        void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
+        void queryClient.invalidateQueries({ queryKey: ['receipts'] });
+      }
+    });
+  }, [staff, queryClient]);
 
   if (isCustomerDisplayRoute()) {
     return (

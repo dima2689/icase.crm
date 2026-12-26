@@ -1,3 +1,4 @@
+import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import type { StockRow } from '../../api/types';
 import { getLocationOverrideById } from '../locations/useVisibleLocations';
@@ -124,9 +125,9 @@ export function loadMarketingConfig(): MarketingExportConfig {
     return {
       channelId: typeof parsed.channelId === 'string' ? parsed.channelId.trim() : defaults.channelId,
       customBotToken:
-        typeof parsed.customBotToken === 'string'
+        !isClientSecretAccessBlocked() && typeof parsed.customBotToken === 'string'
           ? parsed.customBotToken.trim()
-          : defaults.customBotToken,
+          : '',
       storeName:
         typeof parsed.storeName === 'string' && parsed.storeName.trim()
           ? parsed.storeName.trim()

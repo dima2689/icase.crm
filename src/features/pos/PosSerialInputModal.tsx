@@ -1,3 +1,4 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -222,7 +223,7 @@ export function PosSerialInputModal({
                   aria-label="IMEI или серийный номер"
                   leftSection={<Barcode size={18} color="#2563EB" />}
                   value={rawValue}
-                  onChange={(event) => setRawValue(event.currentTarget.value)}
+                  onChange={(event) => setRawValue(normalizeScannerCode(event.currentTarget.value))}
                   styles={{
                     input: {
                       fontFamily:

@@ -2,9 +2,14 @@ import { useEffect, useState } from 'react';
 import type { StockRow } from '../../api/types';
 import type { CompressedPhotoResult } from '../../utils/imageCompression';
 import { idbDel, idbGet, idbSet } from '../../utils/offlineCache';
+import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
 
 export const STOCK_PHOTOS_UPDATED_EVENT = 'crm-stock-photos-updated';
 export const USED_PHOTOS_META_STORAGE_KEY = 'crm_used_photos_meta_v1';
+export const USED_PHOTOS_META_IDB_KEY = 'idb_used_photos_meta_v1';
+
+let inMemoryUsedPhotosMeta: UsedPhotosMetaMap | null = null;
+let usedPhotosIdbLoaded = false;
 export const MAX_STOCK_DEVICE_PHOTOS = 10;
 
 export interface StoredStockPhotoRecord {
@@ -157,12 +162,98 @@ export function normalizeUsedPhotosMetaMap(raw: unknown): UsedPhotosMetaMap {
   return result;
 }
 
+function stripBase64ThumbsFromPhotosMeta(map: UsedPhotosMetaMap): UsedPhotosMetaMap {
+  const light: UsedPhotosMetaMap = {};
+  for (const [k, rec] of Object.entries(map)) {
+    const { coverThumbDataUrl: _omitThumb, ...rest } = rec;
+    void _omitThumb;
+    light[k] = rest;
+  }
+  return light;
+}
+
+export async function hydrateUsedPhotosMetaFromIdb(): Promise<UsedPhotosMetaMap> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const idbRaw = await idbGet<unknown>(USED_PHOTOS_META_IDB_KEY);
+    const idbMap = idbRaw ? normalizeUsedPhotosMetaMap(idbRaw) : {};
+
+    let localMap: UsedPhotosMetaMap = {};
+    let localHadBase64 = false;
+    try {
+      const rawLocal = window.localStorage.getItem(USED_PHOTOS_META_STORAGE_KEY);
+      if (rawLocal) {
+        if (rawLocal.includes('data:image/')) {
+          localHadBase64 = true;
+        }
+        localMap = normalizeUsedPhotosMetaMap(JSON.parse(rawLocal));
+      }
+      // Прозрачно переносим устаревшие ключи черновиков фото Б/У из localStorage в IndexedDB
+      const legacyDraftKeys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && /^crm_used_photo_draft/i.test(k)) {
+          legacyDraftKeys.push(k);
+        }
+      }
+      for (const dk of legacyDraftKeys) {
+        const val = window.localStorage.getItem(dk);
+        if (val) {
+          await idbSet(`migrated_${dk}`, val);
+        }
+        window.localStorage.removeItem(dk);
+      }
+    } catch {
+      localMap = {};
+    }
+
+    const merged: UsedPhotosMetaMap = { ...localMap, ...idbMap };
+    for (const [k, locRec] of Object.entries(localMap)) {
+      const cur = merged[k];
+      if (!cur || (locRec.updatedAt || '') > (cur.updatedAt || '')) {
+        merged[k] = locRec;
+      } else if (!cur.coverThumbDataUrl && locRec.coverThumbDataUrl) {
+        merged[k] = { ...cur, coverThumbDataUrl: locRec.coverThumbDataUrl };
+      }
+    }
+
+    inMemoryUsedPhotosMeta = merged;
+    usedPhotosIdbLoaded = true;
+    await idbSet(USED_PHOTOS_META_IDB_KEY, merged);
+    if (localHadBase64 && Object.keys(merged).length > 0) {
+      safeStorageSetItem(
+        window.localStorage,
+        USED_PHOTOS_META_STORAGE_KEY,
+        JSON.stringify(stripBase64ThumbsFromPhotosMeta(merged)),
+      );
+    }
+    notifyStockPhotosUpdated('');
+    return merged;
+  } catch {
+    return loadUsedPhotosMetaMap();
+  }
+}
+
 export function loadUsedPhotosMetaMap(): UsedPhotosMetaMap {
   if (typeof window === 'undefined') return {};
   try {
+    const hasLocalKey = window.localStorage.getItem(USED_PHOTOS_META_STORAGE_KEY) !== null;
+    if (inMemoryUsedPhotosMeta && (usedPhotosIdbLoaded || hasLocalKey)) {
+      return inMemoryUsedPhotosMeta;
+    }
     const raw = window.localStorage.getItem(USED_PHOTOS_META_STORAGE_KEY);
     if (!raw) return {};
-    return normalizeUsedPhotosMetaMap(JSON.parse(raw));
+    const parsed = normalizeUsedPhotosMetaMap(JSON.parse(raw));
+    inMemoryUsedPhotosMeta = parsed;
+    if (raw.includes('data:image/')) {
+      void idbSet(USED_PHOTOS_META_IDB_KEY, parsed);
+      safeStorageSetItem(
+        window.localStorage,
+        USED_PHOTOS_META_STORAGE_KEY,
+        JSON.stringify(stripBase64ThumbsFromPhotosMeta(parsed)),
+      );
+    }
+    return parsed;
   } catch {
     return {};
   }
@@ -170,14 +261,22 @@ export function loadUsedPhotosMetaMap(): UsedPhotosMetaMap {
 
 export function saveUsedPhotosMetaMap(nextMap: UsedPhotosMetaMap, changedItemId = ''): void {
   if (typeof window === 'undefined') return;
+  const normalized = normalizeUsedPhotosMetaMap(nextMap);
+  inMemoryUsedPhotosMeta = normalized;
+  usedPhotosIdbLoaded = true;
+  void idbSet(USED_PHOTOS_META_IDB_KEY, normalized);
   try {
-    if (Object.keys(nextMap).length === 0) {
+    if (Object.keys(normalized).length === 0) {
       window.localStorage.removeItem(USED_PHOTOS_META_STORAGE_KEY);
     } else {
-      window.localStorage.setItem(USED_PHOTOS_META_STORAGE_KEY, JSON.stringify(nextMap));
+      safeStorageSetItem(
+        window.localStorage,
+        USED_PHOTOS_META_STORAGE_KEY,
+        JSON.stringify(stripBase64ThumbsFromPhotosMeta(normalized)),
+      );
     }
   } catch {
-    // ignore storage quota errors
+    // Полная карта с base64-превью уже сохранена в IndexedDB и оперативной памяти
   }
   notifyStockPhotosUpdated(changedItemId);
 }

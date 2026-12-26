@@ -1,5 +1,6 @@
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { notifications } from '@mantine/notifications';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Badge,
@@ -71,12 +72,12 @@ import {
 } from '../../utils/stockAge';
 import { StockDevicePhotosBlock } from '../../features/stock/StockDevicePhotosBlock';
 
-const LazyPriceTagPrintModal = lazy(() =>
+const LazyPriceTagPrintModal = lazyWithRetry(() =>
   import('../../features/printing/PriceTagPrintModal').then((m) => ({
     default: m.PriceTagPrintModal,
   })),
 );
-const LazyAvitoCardGeneratorModal = lazy(() =>
+const LazyAvitoCardGeneratorModal = lazyWithRetry(() =>
   import('../../features/stock/AvitoCardGeneratorModal').then((m) => ({
     default: m.AvitoCardGeneratorModal,
   })),

@@ -8,8 +8,10 @@ import {
   Burger,
   Button,
   Divider,
+  Alert,
   Group,
   Kbd,
+  Modal,
   NavLink,
   Select,
   Stack,
@@ -33,8 +35,7 @@ import {
   Store,
   TrendingUp,
   Users,
-  Wifi,
-  WifiOff,
+  AlertTriangle,
   Wrench,
 } from 'lucide-react';
 import { usePreorders } from '../api/preorders';
@@ -47,7 +48,9 @@ import {
 } from '../api/types';
 import { usePermissions } from '../auth/permissions';
 import { useCrmNetworkStatus } from '../utils/offlineCatalogSync';
+import { getUnsentOutboxCount } from '../services/offlineOutbox';
 import { OfflineBanner } from './OfflineBanner';
+import { OfflineSyncBadge } from './OfflineSyncBadge';
 import { OpenShiftModal } from './shifts/ShiftModals';
 
 interface NavSectionConfig {
@@ -160,6 +163,7 @@ export function CrmAppShell({
   const [openShiftModal, { open: showOpenShiftModal, close: hideOpenShiftModal }] = useDisclosure(false);
   const { online: isOnline } = useCrmNetworkStatus();
   const [signingOut, setSigningOut] = useState(false);
+  const [logoutWarningCount, setLogoutWarningCount] = useState<number | null>(null);
 
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
@@ -177,13 +181,23 @@ export function CrmAppShell({
   const canSwitchStore = perms.canSwitchStore;
   const canManageShift = perms.canAccessSection('shifts');
 
-  const handleLogout = async () => {
+  const executeLogoutNow = async () => {
+    setLogoutWarningCount(null);
     setSigningOut(true);
     try {
       await onSignOut();
     } finally {
       setSigningOut(false);
     }
+  };
+
+  const handleLogout = async () => {
+    const unsentCount = getUnsentOutboxCount();
+    if (unsentCount > 0) {
+      setLogoutWarningCount(unsentCount);
+      return;
+    }
+    await executeLogoutNow();
   };
 
   const initials = staff.fullName
@@ -402,15 +416,7 @@ export function CrmAppShell({
                 </Tooltip>
               )}
 
-              <Badge
-                visibleFrom="sm"
-                color={isOnline ? 'green' : 'orange'}
-                variant="dot"
-                size="md"
-                leftSection={isOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
-              >
-                {isOnline ? 'Онлайн' : 'Офлайн'}
-              </Badge>
+              <OfflineSyncBadge staff={staff} currentStore={currentStore} />
 
               <Divider orientation="vertical" h={28} visibleFrom="md" />
 
@@ -527,6 +533,50 @@ export function CrmAppShell({
         store={currentStore}
         staff={staff}
       />
+
+      <Modal
+        closeOnClickOutside={false}
+        opened={logoutWarningCount !== null}
+        onClose={() => setLogoutWarningCount(null)}
+        centered
+        size="md"
+        radius="md"
+        title={
+          <Group gap="xs">
+            <AlertTriangle size={18} color="#D97706" />
+            <Text fw={700} size="md">
+              Неотправленные операции в очереди
+            </Text>
+          </Group>
+        }
+      >
+        <Stack gap="md">
+          <Alert color="orange" variant="light" icon={<AlertTriangle size={16} />}>
+            <Text size="sm" fw={700}>
+              В очереди есть неотправленные операции ({logoutWarningCount ?? 0} шт.)
+            </Text>
+            <Text size="xs" mt={4}>
+              При выходе из аккаунта все сохранённые операции останутся в защищённой очереди на
+              этом устройстве и будут отправлены после повторного входа.
+            </Text>
+          </Alert>
+
+          <Group justify="flex-end" gap="xs" className="crm-sticky-modal-footer">
+            <Button variant="default" size="sm" onClick={() => setLogoutWarningCount(null)}>
+              Остаться
+            </Button>
+            <Button
+              color="orange"
+              size="sm"
+              loading={signingOut}
+              onClick={() => void executeLogoutNow()}
+              data-testid="confirm-logout-with-outbox-btn"
+            >
+              Выйти, сохранив очередь
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </>
   );
 }

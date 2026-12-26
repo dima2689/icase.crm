@@ -1,0 +1,606 @@
+import { useSyncExternalStore } from 'react';
+import { notifications } from '@mantine/notifications';
+import { supabase } from '../api/client';
+import { generateUuid } from '../utils/format';
+import { isLikelyNetworkOfflineError } from '../utils/offlineCache';
+
+export const OFFLINE_OUTBOX_STORAGE_KEY = 'crm_offline_outbox_v1';
+export const OFFLINE_OUTBOX_UPDATED_EVENT = 'crm-offline-outbox-updated';
+
+export type OutboxItemStatus =
+  | 'pending'
+  | 'sending'
+  | 'paused_auth'
+  | 'conflict'
+  | 'failed';
+
+export interface OutboxOperationRecord {
+  id: string;
+  kind: string;
+  title: string;
+  payload: Record<string, unknown>;
+  status: OutboxItemStatus;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  lastStatusCode?: number | null;
+  serverError?: string | null;
+  serverResponse?: unknown;
+}
+
+export interface OfflineOutboxSnapshot {
+  items: OutboxOperationRecord[];
+  pendingCount: number;
+  pausedAuthCount: number;
+  conflictCount: number;
+  unsentTotalCount: number;
+  isPausedAuth: boolean;
+  isFlushing: boolean;
+  lastFlushAt: string | null;
+}
+
+export type OutboxOperationExecutor = (
+  item: OutboxOperationRecord,
+) => Promise<unknown>;
+
+const executorsByKind = new Map<string, OutboxOperationExecutor>();
+
+let outboxItems: OutboxOperationRecord[] = [];
+let isPausedAuth = false;
+let isFlushing = false;
+let lastFlushAt: string | null = null;
+let initializedFromStorage = false;
+
+let cachedSnapshot: OfflineOutboxSnapshot | null = null;
+const subscribers = new Set<() => void>();
+
+function normalizeOutboxRecord(raw: unknown): OutboxOperationRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+  const kind = typeof rec.kind === 'string' && rec.kind.trim() ? rec.kind.trim() : '';
+  if (!id || !kind) return null;
+
+  const rawStatus = rec.status;
+  const status: OutboxItemStatus =
+    rawStatus === 'paused_auth' ||
+    rawStatus === 'conflict' ||
+    rawStatus === 'failed' ||
+    rawStatus === 'pending'
+      ? rawStatus
+      : 'pending';
+
+  return {
+    id,
+    kind,
+    title:
+      typeof rec.title === 'string' && rec.title.trim()
+        ? rec.title.trim()
+        : `Операция ${kind}`,
+    payload:
+      rec.payload && typeof rec.payload === 'object' && !Array.isArray(rec.payload)
+        ? (rec.payload as Record<string, unknown>)
+        : {},
+    status,
+    attempts: Math.max(0, Number(rec.attempts) || 0),
+    createdAt:
+      typeof rec.createdAt === 'string' && rec.createdAt
+        ? rec.createdAt
+        : new Date().toISOString(),
+    updatedAt:
+      typeof rec.updatedAt === 'string' && rec.updatedAt
+        ? rec.updatedAt
+        : new Date().toISOString(),
+    lastStatusCode:
+      typeof rec.lastStatusCode === 'number' && Number.isFinite(rec.lastStatusCode)
+        ? rec.lastStatusCode
+        : null,
+    serverError: typeof rec.serverError === 'string' ? rec.serverError : null,
+    serverResponse: rec.serverResponse ?? null,
+  };
+}
+
+function ensureLoadedFromStorage(): void {
+  if (initializedFromStorage) return;
+  initializedFromStorage = true;
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_OUTBOX_STORAGE_KEY);
+    if (!raw) {
+      outboxItems = [];
+      isPausedAuth = false;
+      return;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      outboxItems = [];
+      return;
+    }
+    outboxItems = parsed
+      .map(normalizeOutboxRecord)
+      .filter((it): it is OutboxOperationRecord => it !== null);
+    isPausedAuth = outboxItems.some((it) => it.status === 'paused_auth');
+  } catch {
+    outboxItems = [];
+    isPausedAuth = false;
+  }
+}
+
+function persistOutboxToStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (outboxItems.length === 0) {
+      window.localStorage.removeItem(OFFLINE_OUTBOX_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(
+        OFFLINE_OUTBOX_STORAGE_KEY,
+        JSON.stringify(outboxItems),
+      );
+    }
+  } catch {
+    // Ошибки переполнения localStorage перехватываются без падения очереди в памяти
+  }
+}
+
+function rebuildSnapshot(): OfflineOutboxSnapshot {
+  ensureLoadedFromStorage();
+  let pendingCount = 0;
+  let pausedAuthCount = 0;
+  let conflictCount = 0;
+
+  for (const item of outboxItems) {
+    if (item.status === 'pending' || item.status === 'sending') pendingCount += 1;
+    else if (item.status === 'paused_auth') pausedAuthCount += 1;
+    else if (item.status === 'conflict') conflictCount += 1;
+  }
+
+  return {
+    items: [...outboxItems],
+    pendingCount,
+    pausedAuthCount,
+    conflictCount,
+    unsentTotalCount: outboxItems.length,
+    isPausedAuth: isPausedAuth || pausedAuthCount > 0,
+    isFlushing,
+    lastFlushAt,
+  };
+}
+
+function emitOutboxChange(): void {
+  cachedSnapshot = rebuildSnapshot();
+  for (const sub of subscribers) {
+    sub();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new Event(OFFLINE_OUTBOX_UPDATED_EVENT));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function getOutboxSnapshot(): OfflineOutboxSnapshot {
+  ensureLoadedFromStorage();
+  if (!cachedSnapshot) {
+    cachedSnapshot = rebuildSnapshot();
+  }
+  return cachedSnapshot;
+}
+
+export function getUnsentOutboxCount(): number {
+  return getOutboxSnapshot().unsentTotalCount;
+}
+
+function subscribeOutbox(listener: () => void): () => void {
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+  };
+}
+
+export function useOfflineOutboxState(): OfflineOutboxSnapshot {
+  return useSyncExternalStore(
+    subscribeOutbox,
+    getOutboxSnapshot,
+    getOutboxSnapshot,
+  );
+}
+
+/**
+ * Регистрирует обработчик отправки для конкретного типа офлайн-операции (`rpc`, `pos_sale`, `stock_doc` и др.).
+ */
+export function registerOutboxExecutor(
+  kind: string,
+  executor: OutboxOperationExecutor,
+): void {
+  executorsByKind.set(kind, executor);
+}
+
+// Стандартный универсальный исполнитель RPC-вызовов Supabase
+registerOutboxExecutor('supabase_rpc', async (item) => {
+  const fnName = String(item.payload.rpcName ?? '').trim();
+  const rpcArgs =
+    item.payload.args && typeof item.payload.args === 'object'
+      ? (item.payload.args as Record<string, unknown>)
+      : {};
+  if (!fnName) {
+    throw { status: 400, message: 'Не указано имя RPC-функции в офлайн-записи' };
+  }
+  const { data, error } = await supabase.rpc(fnName, rpcArgs);
+  if (error) {
+    throw error;
+  }
+  return data;
+});
+
+export interface ClassifiedOutboxError {
+  category: 'auth' | 'conflict' | 'network' | 'other';
+  statusCode: number | null;
+  message: string;
+  rawResponse: unknown;
+}
+
+export function classifyOutboxServerError(error: unknown): ClassifiedOutboxError {
+  const rec =
+    error && typeof error === 'object'
+      ? (error as Record<string, unknown>)
+      : {};
+
+  const rawStatus =
+    typeof rec.status === 'number'
+      ? rec.status
+      : typeof rec.statusCode === 'number'
+        ? rec.statusCode
+        : typeof rec.httpStatus === 'number'
+          ? rec.httpStatus
+          : null;
+
+  const pgOrAppCode = typeof rec.code === 'string' ? rec.code.trim() : '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof rec.message === 'string'
+        ? rec.message
+        : typeof rec.error === 'string'
+          ? rec.error
+          : String(error ?? 'Неизвестная ошибка сервера');
+
+  const responsePayload = rec.response ?? rec.details ?? rec.body ?? error;
+
+  // 1. Истёкший токен / отказ авторизации (401 / 403 / JWT expired)
+  if (
+    rawStatus === 401 ||
+    rawStatus === 403 ||
+    pgOrAppCode === 'PGRST301' ||
+    pgOrAppCode === '42501' ||
+    /\b(?:401|403)\b|jwt expired|invalid jwt|unauthorized|токен ист[её]к|сессия истекла/i.test(
+      message,
+    )
+  ) {
+    return {
+      category: 'auth',
+      statusCode: rawStatus === 403 ? 403 : 401,
+      message,
+      rawResponse: responsePayload,
+    };
+  }
+
+  // 2. Конфликт данных (409 / 400 / дубликат IMEI / товар уже продан)
+  if (
+    rawStatus === 409 ||
+    rawStatus === 400 ||
+    pgOrAppCode === '23505' ||
+    pgOrAppCode === '23514' ||
+    pgOrAppCode === 'P0001' ||
+    /\b409\b|уже продан|already sold|conflict|конфликт|не в наличии|дубликат/i.test(message)
+  ) {
+    return {
+      category: 'conflict',
+      statusCode: rawStatus === 400 ? 400 : 409,
+      message,
+      rawResponse: responsePayload,
+    };
+  }
+
+  if (isLikelyNetworkOfflineError(error)) {
+    return {
+      category: 'network',
+      statusCode: rawStatus,
+      message,
+      rawResponse: responsePayload,
+    };
+  }
+
+  return {
+    category: 'other',
+    statusCode: rawStatus,
+    message,
+    rawResponse: responsePayload,
+  };
+}
+
+export function enqueueOutboxOperation(input: {
+  id?: string;
+  kind: string;
+  title: string;
+  payload: Record<string, unknown>;
+}): OutboxOperationRecord {
+  ensureLoadedFromStorage();
+  const now = new Date().toISOString();
+  const record: OutboxOperationRecord = {
+    id: input.id?.trim() || generateUuid(),
+    kind: input.kind.trim(),
+    title: input.title.trim() || `Операция ${input.kind}`,
+    payload: { ...input.payload },
+    status: isPausedAuth ? 'paused_auth' : 'pending',
+    attempts: 0,
+    createdAt: now,
+    updatedAt: now,
+    lastStatusCode: null,
+    serverError: null,
+    serverResponse: null,
+  };
+  outboxItems = [...outboxItems, record];
+  persistOutboxToStorage();
+  emitOutboxChange();
+  return record;
+}
+
+export interface FlushOutboxOptions {
+  customExecutor?: OutboxOperationExecutor;
+  silentNotifications?: boolean;
+}
+
+export interface FlushOutboxResult {
+  sentCount: number;
+  pausedForAuth: boolean;
+  newConflictsCount: number;
+  remainingCount: number;
+}
+
+/**
+ * Последовательно отправляет накопленную очередь `offlineOutbox`:
+ * - `401` / `403`: НЕ помечает запись `failed` и НЕ удаляет — ставит очередь на паузу (`paused_auth`)
+ *   и показывает уведомление о необходимости повторного входа;
+ * - `409` / `400`: переводит запись в `conflict`, сохраняет ответ сервера и отображает предупреждение в `OfflineSyncBadge`.
+ */
+export async function flushOutbox(
+  options?: FlushOutboxOptions,
+): Promise<FlushOutboxResult> {
+  ensureLoadedFromStorage();
+  if (isFlushing) {
+    return {
+      sentCount: 0,
+      pausedForAuth: isPausedAuth,
+      newConflictsCount: 0,
+      remainingCount: outboxItems.length,
+    };
+  }
+
+  const actionableIds = outboxItems
+    .filter((it) => it.status === 'pending' || (!isPausedAuth && it.status === 'paused_auth'))
+    .map((it) => it.id);
+
+  if (actionableIds.length === 0) {
+    return {
+      sentCount: 0,
+      pausedForAuth: isPausedAuth,
+      newConflictsCount: 0,
+      remainingCount: outboxItems.length,
+    };
+  }
+
+  isFlushing = true;
+  emitOutboxChange();
+
+  let sentCount = 0;
+  let newConflictsCount = 0;
+  let pausedDuringRun = false;
+
+  try {
+    for (const targetId of actionableIds) {
+      const idx = outboxItems.findIndex((it) => it.id === targetId);
+      if (idx < 0) continue;
+      const current = outboxItems[idx];
+
+      const executor =
+        options?.customExecutor ?? executorsByKind.get(current.kind);
+      if (!executor) {
+        continue;
+      }
+
+      outboxItems[idx] = {
+        ...current,
+        status: 'sending',
+        attempts: current.attempts + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      emitOutboxChange();
+
+      try {
+        await executor(outboxItems[idx]);
+        outboxItems = outboxItems.filter((it) => it.id !== targetId);
+        sentCount += 1;
+        persistOutboxToStorage();
+        emitOutboxChange();
+      } catch (err) {
+        const classified = classifyOutboxServerError(err);
+        const now = new Date().toISOString();
+
+        if (classified.category === 'auth') {
+          isPausedAuth = true;
+          pausedDuringRun = true;
+          // Ни одна операция не теряется и не помечается failed — переводим в paused_auth
+          outboxItems = outboxItems.map((it) =>
+            it.id === targetId || it.status === 'pending' || it.status === 'sending'
+              ? {
+                  ...it,
+                  status: 'paused_auth',
+                  lastStatusCode: classified.statusCode,
+                  serverError: classified.message,
+                  updatedAt: now,
+                }
+              : it,
+          );
+          persistOutboxToStorage();
+          emitOutboxChange();
+
+          if (!options?.silentNotifications) {
+            notifications.show({
+              id: 'crm-outbox-paused-auth',
+              color: 'orange',
+              autoClose: 10_000,
+              title: 'Очередь синхронизации на паузе',
+              message:
+                'Сессия истекла — войдите заново для отправки сохранённых операций',
+            });
+          }
+          break;
+        }
+
+        if (classified.category === 'conflict') {
+          newConflictsCount += 1;
+          outboxItems = outboxItems.map((it) =>
+            it.id === targetId
+              ? {
+                  ...it,
+                  status: 'conflict',
+                  lastStatusCode: classified.statusCode,
+                  serverError: classified.message,
+                  serverResponse: classified.rawResponse,
+                  updatedAt: now,
+                }
+              : it,
+          );
+          persistOutboxToStorage();
+          emitOutboxChange();
+
+          if (!options?.silentNotifications) {
+            notifications.show({
+              id: `crm-outbox-conflict-${targetId}`,
+              color: 'red',
+              autoClose: 9000,
+              title: 'Конфликт офлайн-операции',
+              message: `${current.title}: ${classified.message}`,
+            });
+          }
+          continue;
+        }
+
+        if (classified.category === 'network') {
+          // Сеть снова пропала — возвращаем в pending до следующего онлайн-окна
+          outboxItems = outboxItems.map((it) =>
+            it.id === targetId
+              ? { ...it, status: 'pending', updatedAt: now }
+              : it,
+          );
+          persistOutboxToStorage();
+          emitOutboxChange();
+          break;
+        }
+
+        outboxItems = outboxItems.map((it) =>
+          it.id === targetId
+            ? {
+                ...it,
+                status: 'failed',
+                lastStatusCode: classified.statusCode,
+                serverError: classified.message,
+                serverResponse: classified.rawResponse,
+                updatedAt: now,
+              }
+            : it,
+        );
+        persistOutboxToStorage();
+        emitOutboxChange();
+      }
+    }
+  } finally {
+    isFlushing = false;
+    lastFlushAt = new Date().toISOString();
+    emitOutboxChange();
+  }
+
+  return {
+    sentCount,
+    pausedForAuth: pausedDuringRun || isPausedAuth,
+    newConflictsCount,
+    remainingCount: outboxItems.length,
+  };
+}
+
+/**
+ * Автоматически снимает паузу `paused_auth` и запускает `flushOutbox()` сразу после успешной авторизации.
+ */
+export async function resumeOutboxAfterAuth(
+  options?: FlushOutboxOptions,
+): Promise<FlushOutboxResult> {
+  ensureLoadedFromStorage();
+  const hasPausedOrPending = outboxItems.some(
+    (it) => it.status === 'paused_auth' || it.status === 'pending',
+  );
+  isPausedAuth = false;
+  if (!hasPausedOrPending) {
+    emitOutboxChange();
+    return {
+      sentCount: 0,
+      pausedForAuth: false,
+      newConflictsCount: 0,
+      remainingCount: outboxItems.length,
+    };
+  }
+
+  const now = new Date().toISOString();
+  outboxItems = outboxItems.map((it) =>
+    it.status === 'paused_auth'
+      ? { ...it, status: 'pending', updatedAt: now }
+      : it,
+  );
+  persistOutboxToStorage();
+  emitOutboxChange();
+
+  return flushOutbox(options);
+}
+
+export function dismissOutboxItem(id: string): void {
+  ensureLoadedFromStorage();
+  outboxItems = outboxItems.filter((it) => it.id !== id);
+  if (!outboxItems.some((it) => it.status === 'paused_auth')) {
+    isPausedAuth = false;
+  }
+  persistOutboxToStorage();
+  emitOutboxChange();
+}
+
+export function retryOutboxItem(id: string): void {
+  ensureLoadedFromStorage();
+  const now = new Date().toISOString();
+  outboxItems = outboxItems.map((it) =>
+    it.id === id
+      ? {
+          ...it,
+          status: 'pending',
+          serverError: null,
+          serverResponse: null,
+          lastStatusCode: null,
+          updatedAt: now,
+        }
+      : it,
+  );
+  isPausedAuth = false;
+  persistOutboxToStorage();
+  emitOutboxChange();
+  void flushOutbox();
+}
+
+export function resetOutboxForTests(): void {
+  outboxItems = [];
+  isPausedAuth = false;
+  isFlushing = false;
+  lastFlushAt = null;
+  initializedFromStorage = true;
+  cachedSnapshot = null;
+  persistOutboxToStorage();
+  emitOutboxChange();
+}

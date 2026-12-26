@@ -15,6 +15,10 @@ export interface ClassifiedScanResult<T extends BarcodeLookupProduct = BarcodeLo
 }
 
 import { playScanError, playScanSuccess, playScanWarning } from '../utils/scannerAudio';
+import {
+  normalizeScannerCode,
+  SCANNER_MAX_INTER_KEY_MS,
+} from '../utils/scannerNormalizer';
 
 /**
  * Короткий звуковой отклик сканера на базе Web Audio API (с учётом настройки вкл/выкл звука).
@@ -84,11 +88,7 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
   const sanitized = sanitizeScannedRawCode(rawCode);
   if (!sanitized) return null;
 
-  const compactUpper = sanitized
-    .replace(/\s+/g, '')
-    .split('')
-    .map((ch) => RU_TO_EN_SCAN_MAP[ch.toLowerCase()] ?? ch.toUpperCase())
-    .join('');
+  const compactUpper = normalizeScannerCode(sanitized.replace(/\s+/g, ''), { strictLatinField: true });
 
   const digitsOnly = compactUpper.replace(/\D+/g, '');
   const onlyDigitsAndHyphens = /^[\d\-]+$/.test(compactUpper);
@@ -191,7 +191,7 @@ function rollbackLeakedInputSuffix(el: Element | null, leakedRaw: string): void 
 export function useBarcodeScanner({
   enabled,
   onScan,
-  maxInterKeyMs = 50,
+  maxInterKeyMs = SCANNER_MAX_INTER_KEY_MS,
   minLength = 6,
 }: UseBarcodeScannerOptions): void {
   const onScanRef = useRef(onScan);
@@ -224,7 +224,7 @@ export function useBarcodeScanner({
 
       if (event.key === 'Enter' || event.key === 'Tab') {
         const delta = lastTs > 0 ? now - lastTs : Infinity;
-        const candidate = sanitizeScannedRawCode(decodedBuffer);
+        const candidate = normalizeScannerCode(decodedBuffer, { interKeyMs: 10, strictLatinField: true });
         const leakedRaw = rawTypedBuffer;
         resetBuffer();
 

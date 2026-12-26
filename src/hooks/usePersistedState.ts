@@ -1,3 +1,4 @@
+import { safeStorageSetItem } from '../utils/storageQuotaGuard';
 import {
   useCallback,
   useEffect,
@@ -96,10 +97,10 @@ export function writePersistedState<T>(
   if (!store || !key) return serialized;
   try {
     if (store.getItem(key) !== serialized) {
-      store.setItem(key, serialized);
+      safeStorageSetItem(store, key, serialized);
     }
   } catch {
-    // Безопасно игнорируем QuotaExceededError или ограничения приватного режима
+    safeStorageSetItem(store, key, serialized);
   }
   return serialized;
 }

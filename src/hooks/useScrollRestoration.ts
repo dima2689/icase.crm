@@ -1,3 +1,4 @@
+import { safeStorageSetItem } from '../utils/storageQuotaGuard';
 import { useEffect, useRef } from 'react';
 
 function normalizeRouteKey(rawPath?: string): string {
@@ -52,7 +53,7 @@ function applyScrollTop(pathname: string, targetTop: number): boolean {
 function saveScrollOffsetSafe(pathname: string, scrollTop: number): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(getStorageScrollKey(pathname), String(Math.max(0, Math.round(scrollTop))));
+    safeStorageSetItem(window.sessionStorage, getStorageScrollKey(pathname), String(Math.max(0, Math.round(scrollTop))));
   } catch {
     // Безопасно игнорируем ошибки sessionStorage
   }

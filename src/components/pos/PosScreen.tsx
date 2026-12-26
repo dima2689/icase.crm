@@ -1,5 +1,8 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import { useDuplicatePosTabGuard } from '../../utils/tabSyncChannel';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -126,7 +129,7 @@ import {
 } from '../../features/stock/stockReservations';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
 
-const LazyTradeInCalculatorModal = lazy(() =>
+const LazyTradeInCalculatorModal = lazyWithRetry(() =>
   import('../../features/tradein/TradeInCalculatorModal').then((m) => ({
     default: m.TradeInCalculatorModal,
   })),
@@ -255,6 +258,7 @@ export function PosScreen({
 }: PosScreenProps) {
   const isBelowDesktop = useMediaQuery('(max-width: 61.99em)');
   const isMobile = Boolean(useMediaQuery('(max-width: 48em)'));
+  const { hasDuplicatePosTab } = useDuplicatePosTabGuard(true);
   const isTouchDevice =
     isMobile ||
     (typeof window !== 'undefined' &&
@@ -3182,6 +3186,23 @@ export function PosScreen({
                 </Alert>
               )}
 
+              {hasDuplicatePosTab && (
+                <Alert
+                  color="orange"
+                  variant="light"
+                  radius="md"
+                  py={8}
+                  px="sm"
+                  data-testid="pos-duplicate-tab-warning"
+                >
+                  <Text size="xs" fw={600} c="orange.9" lh={1.35}>
+                    Внимание: POS-касса одновременно открыта во второй вкладке этого браузера.
+                    Закройте дублирующую вкладку, чтобы случайно не пробить чек дважды и не
+                    перезаписать корзину.
+                  </Text>
+                </Alert>
+              )}
+
               <Group gap="xs" wrap="nowrap">
                 <TextInput
                   ref={searchInputRef}
@@ -3221,7 +3242,7 @@ export function PosScreen({
                       const candidate = rawVal.trim();
                       e.preventDefault();
                       if (candidate.length >= 6 && !/\s/.test(candidate)) {
-                        handlePosBarcodeOrImeiScan(candidate);
+                        handlePosBarcodeOrImeiScan(normalizeScannerCode(candidate));
                       } else {
                         setInstantSubmittedPosQuery(rawVal);
                       }

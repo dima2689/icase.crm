@@ -1,3 +1,4 @@
+import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import { useEffect, useState } from 'react';
 
 export const WP_MEDIA_CONFIG_STORAGE_KEY = 'crm_wp_media_config_v1';
@@ -76,7 +77,16 @@ export function loadWpMediaConfig(): WpMediaClientConfig {
   try {
     const raw = window.localStorage.getItem(WP_MEDIA_CONFIG_STORAGE_KEY);
     if (!raw) return createDefaultWpMediaConfig();
-    return normalizeWpMediaConfig(JSON.parse(raw));
+    const parsed = normalizeWpMediaConfig(JSON.parse(raw));
+    if (isClientSecretAccessBlocked()) {
+      return {
+        ...parsed,
+        wpAppPassword: '',
+        wcConsumerKey: '',
+        wcConsumerSecret: '',
+      };
+    }
+    return parsed;
   } catch {
     return createDefaultWpMediaConfig();
   }
@@ -92,6 +102,9 @@ export function notifyWpMediaConfigUpdated(): void {
 }
 
 export function saveWpMediaConfig(patch: Partial<WpMediaClientConfig>): WpMediaClientConfig {
+  if (isClientSecretAccessBlocked()) {
+    return loadWpMediaConfig();
+  }
   const current = loadWpMediaConfig();
   const next: WpMediaClientConfig = normalizeWpMediaConfig({
     ...current,

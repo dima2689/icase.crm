@@ -12,12 +12,19 @@ import '@mantine/spotlight/styles.css';
 import 'mantine-react-table/styles.css';
 import './styles/app.css';
 import { App } from './App';
+import { hydratePrintTemplatesFromIdb } from './api/printTemplates';
+import { hydrateUsedPhotosMetaFromIdb } from './features/stock/stockPhotoStorage';
 import { crmTheme } from './theme';
+import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import {
   hydrateOfflineQueryCache,
   isLikelyNetworkOfflineError,
   subscribeOfflineQueryCache,
 } from './utils/offlineCache';
+import { requestPersistentBrowserStorage } from './utils/storageQuotaGuard';
+
+installVitePreloadErrorHandler();
+void requestPersistentBrowserStorage();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,7 +50,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 async function bootstrapCrmApp(): Promise<void> {
   await Promise.race([
-    hydrateOfflineQueryCache(queryClient),
+    Promise.allSettled([
+      hydrateOfflineQueryCache(queryClient),
+      hydratePrintTemplatesFromIdb(),
+      hydrateUsedPhotosMetaFromIdb(),
+    ]),
     new Promise<void>((resolve) => {
       window.setTimeout(resolve, 450);
     }),

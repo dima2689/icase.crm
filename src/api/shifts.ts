@@ -1,3 +1,4 @@
+import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
 import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -1002,8 +1003,9 @@ export function useOpenShift() {
       note?: string;
       requestId?: string;
     }) => openShiftAction(input),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       invalidateShiftQueries(queryClient);
+      broadcastTabShiftChanged(vars.pointId, 'opened');
     },
   });
 }
@@ -1019,8 +1021,9 @@ export function useCloseShift() {
       note?: string;
       requestId?: string;
     }) => closeShiftAction(input),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       invalidateShiftQueries(queryClient);
+      broadcastTabShiftChanged(vars.pointId, 'closed');
     },
   });
 }

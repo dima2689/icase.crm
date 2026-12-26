@@ -1,3 +1,4 @@
+import { flushOutbox } from '../services/offlineOutbox';
 import { useEffect, useRef } from 'react';
 import { Box, Group, Text, ThemeIcon } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
@@ -46,6 +47,7 @@ export function OfflineBanner({
         autoClose: 4500,
       });
 
+      void flushOutbox();
       void queryClient
         .invalidateQueries()
         .then(() => persistOfflineQuerySnapshot(queryClient, { updateSyncTimestamp: true }))

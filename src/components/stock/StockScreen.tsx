@@ -1,8 +1,9 @@
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -112,27 +113,27 @@ import {
 } from '../../features/marketing/marketingConfig';
 import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
 
-const LazyBatchPriceTagModal = lazy(() =>
+const LazyBatchPriceTagModal = lazyWithRetry(() =>
   import('../../features/printing/BatchPriceTagModal').then((m) => ({
     default: m.BatchPriceTagModal,
   })),
 );
-const LazyPriceTagPrintModal = lazy(() =>
+const LazyPriceTagPrintModal = lazyWithRetry(() =>
   import('../../features/printing/PriceTagPrintModal').then((m) => ({
     default: m.PriceTagPrintModal,
   })),
 );
-const LazyPublishTelegramModal = lazy(() =>
+const LazyPublishTelegramModal = lazyWithRetry(() =>
   import('../../features/marketing/PublishTelegramModal').then((m) => ({
     default: m.PublishTelegramModal,
   })),
 );
-const LazyBatchRepriceModal = lazy(() =>
+const LazyBatchRepriceModal = lazyWithRetry(() =>
   import('../../features/stock/BatchRepriceModal').then((m) => ({
     default: m.BatchRepriceModal,
   })),
 );
-const LazyImportPriceListModal = lazy(() =>
+const LazyImportPriceListModal = lazyWithRetry(() =>
   import('../../features/stock/ImportPriceListModal').then((m) => ({
     default: m.ImportPriceListModal,
   })),
@@ -155,12 +156,12 @@ import {
   type StockReservationsMap,
 } from '../../features/stock/stockReservations';
 import { WriteOffModal } from '../../features/stock/WriteOffModal';
-const LazyBulkReceivingModal = lazy(() =>
+const LazyBulkReceivingModal = lazyWithRetry(() =>
   import('./BulkReceivingModal').then((m) => ({
     default: m.BulkReceivingModal,
   })),
 );
-const LazyTradeInCalculatorModal = lazy(() =>
+const LazyTradeInCalculatorModal = lazyWithRetry(() =>
   import('../../features/tradein/TradeInCalculatorModal').then((m) => ({
     default: m.TradeInCalculatorModal,
   })),

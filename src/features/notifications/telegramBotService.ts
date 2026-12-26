@@ -1,3 +1,4 @@
+import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export const TELEGRAM_ALERTS_STORAGE_KEY = 'crm_telegram_alerts_config';
@@ -100,7 +101,10 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
     const ev = (parsed.events ?? {}) as Partial<TelegramAlertsEventsConfig>;
     return {
       enabled: Boolean(parsed.enabled),
-      botToken: typeof parsed.botToken === 'string' ? parsed.botToken.trim() : '',
+      botToken:
+        !isClientSecretAccessBlocked() && typeof parsed.botToken === 'string'
+          ? parsed.botToken.trim()
+          : '',
       chatId: typeof parsed.chatId === 'string' ? parsed.chatId.trim() : '',
       discountThresholdPercent: clampDiscountThreshold(parsed.discountThresholdPercent),
       events: {

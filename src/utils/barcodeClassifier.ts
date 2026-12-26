@@ -1,3 +1,4 @@
+import { convertRuToEnKeymap } from './scannerNormalizer';
 /**
  * Классификатор отсканированных кодов (EAN-13 / UPC-A, Apple & Samsung MPN, IMEI, S/N)
  * и строгий валидатор контрольной цифры 15-значного IMEI по алгоритму Луна (Luhn).
@@ -16,12 +17,6 @@ export interface ClassifiedBarcode {
   /** Результат проверки контрольной цифры по алгоритму Луна (только для type === 'imei') */
   luhnValid?: boolean;
 }
-
-const RU_SCANNER_TO_EN: Readonly<Record<string, string>> = {
-  й: 'Q', ц: 'W', у: 'E', к: 'R', е: 'T', н: 'Y', г: 'U', ш: 'I', щ: 'O', з: 'P',
-  ф: 'A', ы: 'S', в: 'D', а: 'F', п: 'G', р: 'H', о: 'J', л: 'K', д: 'L',
-  я: 'Z', ч: 'X', с: 'C', м: 'V', и: 'B', т: 'N', ь: 'M',
-};
 
 /**
  * Строгая проверка 15-значного IMEI по алгоритму Луна (ISO/IEC 7812 / 3GPP TS 23.003).
@@ -61,14 +56,11 @@ function normalizeScannerAscii(input: string): string {
     )
     .trim();
 
-  // Если сканер работал при включённой русской раскладке ОС (без пробелов внутри токена) — транслитерируем по клавишам
-  const converted = !/\s/.test(withoutLabel) && /[а-яё]/i.test(withoutLabel)
-    ? Array.from(withoutLabel)
-        .map((ch) => RU_SCANNER_TO_EN[ch.toLowerCase()] ?? ch)
-        .join('')
-    : withoutLabel;
-
-  return converted.toUpperCase();
+  // Если сканер работал при включённой русской раскладке ОС — транслитерируем ЙЦУКЕН -> QWERTY
+  if (!/\s/.test(withoutLabel) && /[а-яё№]/i.test(withoutLabel)) {
+    return convertRuToEnKeymap(withoutLabel);
+  }
+  return withoutLabel.toUpperCase();
 }
 
 function tryNormalizeAppleMpn(candidate: string): string | null {

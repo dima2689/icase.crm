@@ -1,3 +1,5 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import {
   classifyWarehouseZone,
   filterOperationalWarehouses,
@@ -5,7 +7,7 @@ import {
   useVisibleLocations,
 } from '../../features/locations/useVisibleLocations';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -84,12 +86,12 @@ import {
   useMarketPricesQuery,
 } from '../../features/market/marketPricesService';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
-const LazyBatchPriceTagModal = lazy(() =>
+const LazyBatchPriceTagModal = lazyWithRetry(() =>
   import('../../features/printing/BatchPriceTagModal').then((m) => ({
     default: m.BatchPriceTagModal,
   })),
 );
-const LazyPriceTagPrintModal = lazy(() =>
+const LazyPriceTagPrintModal = lazyWithRetry(() =>
   import('../../features/printing/PriceTagPrintModal').then((m) => ({
     default: m.PriceTagPrintModal,
   })),
@@ -3059,7 +3061,7 @@ export function BulkReceivingModal({
                     : 'Отсканируйте коробку (EAN / Артикул) или IMEI / S/N...'
                 }
                 value={smartBoxInput}
-                onChange={(e) => setSmartBoxInput(e.currentTarget.value)}
+                onChange={(e) => setSmartBoxInput(normalizeScannerCode(e.currentTarget.value))}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text').trim();
                   if (pasted.length >= 6) {
@@ -3752,7 +3754,26 @@ export function BulkReceivingModal({
                                 }
                                 value={field.value ?? ''}
                                 onChange={(e) => {
-                                  const raw = e.currentTarget.value;
+                                  const rawInput = e.currentTarget.value;
+                                  if (
+                                    /^[а-яё]{3,}\s+\S/i.test(rawInput.trim()) ||
+                                    /^[a-z]{3,}\s+[a-z0-9]/i.test(rawInput.trim())
+                                  ) {
+                                    field.onChange('');
+                                    clearErrors('serialOrImei');
+                                    setValue('modelId', '', { shouldValidate: false });
+                                    setValue('modelName', rawInput, {
+                                      shouldValidate: true,
+                                      shouldDirty: true,
+                                    });
+                                    applySmartPresetFromModelText(rawInput);
+                                    window.setTimeout(() => {
+                                      modelSelectRef.current?.focus();
+                                      modelCombobox.openDropdown();
+                                    }, 20);
+                                    return;
+                                  }
+                                  const raw = normalizeScannerCode(rawInput);
                                   const maybeBox = classifySmartCode(raw);
                                   if (
                                     maybeBox.type === 'mpn' ||
@@ -3762,22 +3783,10 @@ export function BulkReceivingModal({
                                     handleExternalScan(raw);
                                     return;
                                   }
-                                  if (
-                                    /[а-яё]/i.test(raw) ||
-                                    /^[a-z]{3,}\s+[a-z0-9]/i.test(raw.trim())
-                                  ) {
-                                    field.onChange('');
-                                    clearErrors('serialOrImei');
-                                    setValue('modelId', '', { shouldValidate: false });
-                                    setValue('modelName', raw, {
-                                      shouldValidate: true,
-                                      shouldDirty: true,
-                                    });
-                                    applySmartPresetFromModelText(raw);
-                                    window.setTimeout(() => {
-                                      modelSelectRef.current?.focus();
-                                      modelCombobox.openDropdown();
-                                    }, 20);
+                                  if (watchedTrackingType === 'imei' && /[A-Z]/.test(raw) && raw.length >= 4) {
+                                    setValue('trackingType', 'serial', { shouldDirty: true });
+                                    const normSerial = normalizeTrackingCode(raw);
+                                    field.onChange(normSerial);
                                     return;
                                   }
                                   if (watchedTrackingType === 'imei') {
@@ -3871,7 +3880,7 @@ export function BulkReceivingModal({
                                   label="Штрихкод EAN / Артикул"
                                   placeholder="Необязательно"
                                   value={field.value ?? ''}
-                                  onChange={(e) => field.onChange(e.currentTarget.value)}
+                                  onChange={(e) => field.onChange(normalizeScannerCode(e.currentTarget.value))}
                                   rightSection={
                                     field.value ? (
                                       <ActionIcon

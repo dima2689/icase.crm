@@ -1,3 +1,4 @@
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { pushCloudUiSetting, pushPosSaleSerialRecordToCloud } from '../settings/cloudConfigSync';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -192,7 +193,7 @@ export function cleanScannedSerialOrImei(raw: string): string {
     )
     .replace(/\s+/g, '');
 
-  const upper = strippedPrefix.replace(/[a-z]/g, (c) => c.toUpperCase());
+  const upper = normalizeScannerCode(strippedPrefix, { strictLatinField: true });
   // Если это цифровой IMEI (или хвост от 4 до 15 цифр) с дефисами/тире, очищаем разделители
   if (/^[\d\-–—/]+$/.test(upper)) {
     const digitsOnly = upper.replace(/\D+/g, '');
