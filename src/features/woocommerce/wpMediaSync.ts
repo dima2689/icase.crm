@@ -1,4 +1,5 @@
 import type { StockRow } from '../../api/types';
+import { getExtProxyAuthHeaders } from '../../utils/extProxyAuth';
 import { compressMultiplePhotos } from '../../utils/imageCompression';
 import {
   getStockPhotoItemId,
@@ -185,10 +186,13 @@ export async function uploadImageToWordPress(
     baseUrl: string,
     authHeader?: string,
   ): Promise<{ res: Response; rawText: string }> => {
+    const isProxy = baseUrl.startsWith('/');
+    const proxyHeaders = isProxy ? await getExtProxyAuthHeaders() : {};
     const headers: Record<string, string> = {
       'Content-Type': 'image/jpeg',
       'Content-Disposition': `attachment; filename="${attachmentFilename}"`,
       Accept: 'application/json',
+      ...proxyHeaders,
     };
     if (authHeader) {
       headers.Authorization = authHeader;
@@ -282,9 +286,11 @@ export async function uploadImageToWordPress(
     // Дополняем SEO-заголовок и alt-текст медиафайла (не прерывая процесс, если эндпоинт метаданных ограничен)
     if (meta.title.trim() || meta.altText.trim()) {
       const metaBaseUrl = usedProxy ? EXT_WP_MEDIA_PROXY_BASE : `${siteUrl}/wp-json/wp/v2`;
+      const proxyMetaHeaders = usedProxy ? await getExtProxyAuthHeaders() : {};
       const metaHeaders: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
         Accept: 'application/json',
+        ...proxyMetaHeaders,
       };
       if (!usedProxy && directAuthHeader) {
         metaHeaders.Authorization = directAuthHeader;
@@ -350,8 +356,10 @@ async function wooRestRequest<T>(params: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), WC_API_TIMEOUT_MS);
     try {
+      const proxyAuth = await getExtProxyAuthHeaders();
       const headers: Record<string, string> = {
         Accept: 'application/json',
+        ...proxyAuth,
       };
       let payloadBody: string | undefined;
       if (params.body !== undefined && params.method !== 'GET') {

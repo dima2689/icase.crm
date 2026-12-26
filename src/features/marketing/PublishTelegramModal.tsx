@@ -32,6 +32,10 @@ import {
   X,
 } from 'lucide-react';
 import type { StockRow } from '../../api/types';
+import {
+  getExtProxyAuthHeaders,
+  isServerExtProxyPreferred,
+} from '../../utils/extProxyAuth';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 import { compressMultiplePhotos, formatFileSize } from '../../utils/imageCompression';
@@ -99,12 +103,7 @@ function translateTelegramChannelError(rawDescription: string, status?: number):
 }
 
 function isTelegramChannelProxyDefaultEnabled(): boolean {
-  const raw = String(
-    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
-  )
-    .trim()
-    .toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  return isServerExtProxyPreferred();
 }
 
 function isTelegramChannelProxyUnavailable(res: Response, rawText: string): boolean {
@@ -178,8 +177,15 @@ export async function publishPostToTelegramChannel(params: {
       const base = baseCandidates[idx];
       const isProxy = base.startsWith('/');
       try {
+        const reqInit = buildInit();
+        const proxyAuth = isProxy ? await getExtProxyAuthHeaders() : {};
+        const mergedHeaders = {
+          ...((reqInit.headers as Record<string, string> | undefined) ?? {}),
+          ...proxyAuth,
+        };
         const res = await fetcher(`${base}/${methodName}`, {
-          ...buildInit(),
+          ...reqInit,
+          ...(Object.keys(mergedHeaders).length > 0 ? { headers: mergedHeaders } : {}),
           signal: controller.signal,
         });
         const rawText = await res.text();

@@ -1,4 +1,10 @@
 import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
+import {
+  bootstrapOwnerExtProxySecretsOnce,
+  getExtProxyAuthHeaders,
+  isServerExtProxyPreferred,
+  syncExtProxySecretsToServer,
+} from '../../utils/extProxyAuth';
 import { useEffect, useState } from 'react';
 
 export const WP_MEDIA_CONFIG_STORAGE_KEY = 'crm_wp_media_config_v1';
@@ -36,12 +42,7 @@ export interface WpMediaAccessCheckResult {
 }
 
 export function isExtProxyDefaultEnabled(): boolean {
-  const raw = String(
-    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
-  )
-    .trim()
-    .toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  return isServerExtProxyPreferred();
 }
 
 /**
@@ -130,6 +131,13 @@ export function loadWpMediaConfig(): WpMediaClientConfig {
         wcConsumerSecret: '',
       };
     }
+    if (parsed.wpUsername && parsed.wpAppPassword) {
+      bootstrapOwnerExtProxySecretsOnce({
+        siteUrl: parsed.siteUrl,
+        wpUsername: parsed.wpUsername,
+        wpAppPassword: parsed.wpAppPassword,
+      });
+    }
     return parsed;
   } catch {
     return createDefaultWpMediaConfig();
@@ -165,6 +173,11 @@ export function saveWpMediaConfig(patch: Partial<WpMediaClientConfig>): WpMediaC
       // ignore storage quota errors
     }
     notifyWpMediaConfigUpdated();
+    syncExtProxySecretsToServer({
+      siteUrl: next.siteUrl,
+      wpUsername: next.wpUsername,
+      wpAppPassword: next.wpAppPassword,
+    });
   }
 
   return next;
@@ -272,7 +285,12 @@ export async function testWordPressMediaAccess(
     baseUrl: string,
     authHeader?: string,
   ): Promise<{ res: Response; rawText: string }> => {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const isProxy = baseUrl.startsWith('/');
+    const proxyHeaders = isProxy ? await getExtProxyAuthHeaders() : {};
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...proxyHeaders,
+    };
     if (authHeader) {
       headers.Authorization = authHeader;
     }

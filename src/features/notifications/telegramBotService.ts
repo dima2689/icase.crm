@@ -1,16 +1,17 @@
 import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
+import {
+  bootstrapOwnerExtProxySecretsOnce,
+  getExtProxyAuthHeaders,
+  isServerExtProxyPreferred,
+  syncExtProxySecretsToServer,
+} from '../../utils/extProxyAuth';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export const TELEGRAM_ALERTS_STORAGE_KEY = 'crm_telegram_alerts_config';
 export const EXT_TELEGRAM_PROXY_BASE = '/ext/telegram';
 
 function isTelegramProxyDefaultEnabled(): boolean {
-  const raw = String(
-    (import.meta.env as Record<string, string | undefined>).VITE_USE_EXT_PROXY ?? '',
-  )
-    .trim()
-    .toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  return isServerExtProxyPreferred();
 }
 
 function isTelegramProxyRouteMissing(res: Response, contentType: string, rawBody: string): boolean {
@@ -127,12 +128,16 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
     }
     const parsed = JSON.parse(raw) as Partial<TelegramAlertsConfig>;
     const ev = (parsed.events ?? {}) as Partial<TelegramAlertsEventsConfig>;
+    const resolvedToken =
+      !isClientSecretAccessBlocked() && typeof parsed.botToken === 'string'
+        ? parsed.botToken.trim()
+        : '';
+    if (resolvedToken) {
+      bootstrapOwnerExtProxySecretsOnce({ telegramBotToken: resolvedToken });
+    }
     return {
       enabled: Boolean(parsed.enabled),
-      botToken:
-        !isClientSecretAccessBlocked() && typeof parsed.botToken === 'string'
-          ? parsed.botToken.trim()
-          : '',
+      botToken: resolvedToken,
       chatId: typeof parsed.chatId === 'string' ? parsed.chatId.trim() : '',
       discountThresholdPercent: clampDiscountThreshold(parsed.discountThresholdPercent),
       events: {
@@ -173,6 +178,9 @@ export function saveTelegramAlertsConfig(config: TelegramAlertsConfig): Telegram
   };
   try {
     localStorage.setItem(TELEGRAM_ALERTS_STORAGE_KEY, JSON.stringify(normalized));
+    if (normalized.botToken) {
+      syncExtProxySecretsToServer({ telegramBotToken: normalized.botToken });
+    }
   } catch {
     // Игнорируем переполнение localStorage, чтобы не блокировать интерфейс
   }
@@ -268,10 +276,12 @@ export async function sendTelegramAlert(
             const endpoint = candidateEndpoints[idx];
             const isProxyUrl = endpoint.startsWith('/');
             try {
+              const proxyAuth = isProxyUrl ? await getExtProxyAuthHeaders() : {};
               const res = await fetcher(endpoint, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
+                  ...proxyAuth,
                 },
                 body: bodyJson,
                 signal: controller.signal,

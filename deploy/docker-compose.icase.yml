@@ -24,13 +24,17 @@ services:
       - "127.0.0.1:${POSTGRES_PORT}:5432"
       - "127.0.0.1:${POOLER_PROXY_PORT_TRANSACTION}:6543"
 
-  # проброс ключей WooCommerce из .env в контейнер Edge Functions
+  # проброс серверных ключей интеграций (WooCommerce, WordPress Media, Telegram) в контейнер Edge Functions
   functions:
     environment:
       WC_SITE_URL: ${WC_SITE_URL:-}
       WC_CONSUMER_KEY: ${WC_CONSUMER_KEY:-}
       WC_CONSUMER_SECRET: ${WC_CONSUMER_SECRET:-}
       WC_WEBHOOK_SECRET: ${WC_WEBHOOK_SECRET:-}
+      WP_CMS_URL: ${WP_CMS_URL:-}
+      WP_APP_USER: ${WP_APP_USER:-}
+      WP_APP_PASSWORD: ${WP_APP_PASSWORD:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
 
   caddy:
     container_name: icase-caddy

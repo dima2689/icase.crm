@@ -57,6 +57,19 @@
 		}
 	}
 
+	# Серверный Zero-CORS прокси внешних интеграций (/ext/wp-media/*, /ext/wc/*, /ext/telegram/*)
+	# Проверяет JWT сотрудника CRM и подставляет серверные ключи внутри Edge Function site-sync
+	handle /ext/* {
+		rewrite * /functions/v1/site-sync{uri}
+		reverse_proxy api-gw:8000 {
+			header_up X-Forwarded-Proto https
+			transport http {
+				read_timeout 90s
+				write_timeout 90s
+			}
+		}
+	}
+
 	@price_monitor path /api/market-prices* /price-monitor /price-monitor/*
 	handle @price_monitor {
 		reverse_proxy icase-price-monitor:4090 {

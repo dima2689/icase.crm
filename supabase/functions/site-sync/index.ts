@@ -1,5 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { captureBackendError, initBackendTracker } from "../_shared/error-tracker.ts";
+import {
+  decryptExtProxySecrets,
+  encryptExtProxySecrets,
+  handleExtProxyHttpRequest,
+  matchExtProxyPath,
+} from "../_shared/extProxyHandler.ts";
 import { createOfficialWooTransport } from "../_shared/wooRestClient.ts";
 import {
   decryptWooSecretsFromSettings,
@@ -26,8 +32,9 @@ initBackendTracker();
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
   "Access-Control-Allow-Headers":
-    "authorization, apikey, content-type, x-client-info, x-cron-token",
+    "authorization, apikey, content-type, content-disposition, x-client-info, x-cron-token",
 };
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), {
@@ -58,16 +65,7 @@ Deno.serve(async (req) => {
     return data;
   };
 
-  let body: Record<string, any> = {};
-  try {
-    body = (await req.json()) ?? {};
-  } catch {
-    body = {};
-  }
-
-  const action = typeof body.action === "string" ? body.action : "";
-
-  // Авторизация: cron-токен, управляющие роли (owner/manager), либо активный сотрудник для фонового триггера кассы/склада
+  // Авторизация проверяется ДО чтения тела запроса, чтобы бинарные потоки /ext/wp-media и /ext/telegram не повреждались
   const cronToken = req.headers.get("x-cron-token");
   const isCronAllowed = cronToken ? Boolean(await rpc("site_check_cron", { p_token: cronToken })) : false;
 
@@ -94,6 +92,46 @@ Deno.serve(async (req) => {
   const isAdminAllowed =
     isCronAllowed ||
     (staffRole !== null && ["owner", "admin", "superadmin", "manager"].includes(staffRole));
+
+  const reqUrl = new URL(req.url);
+  if (matchExtProxyPath(reqUrl.pathname)) {
+    try {
+      const [{ data: stRow }, dbSiteCfg] = await Promise.all([
+        db.from("settings").select("site_fields").eq("id", 1).maybeSingle(),
+        rpc("site_config").catch(() => null),
+      ]);
+      const siteFields = (
+        stRow?.site_fields && typeof stRow.site_fields === "object" ? stRow.site_fields : {}
+      ) as Record<string, unknown>;
+      return await handleExtProxyHttpRequest({
+        req,
+        corsHeaders: cors,
+        caller: {
+          isAuthenticated,
+          staffRole,
+          isAdmin: isAdminAllowed,
+        },
+        siteFields,
+        dbSiteConfig: (dbSiteCfg && typeof dbSiteCfg === "object" ? dbSiteCfg : null) as Record<
+          string,
+          any
+        > | null,
+        masterKey: serviceRoleKey,
+      });
+    } catch (e) {
+      await captureBackendError(e, { fn: "site-sync:ext-proxy", req });
+      return json({ error: String((e as Error).message || e) }, 502);
+    }
+  }
+
+  let body: Record<string, any> = {};
+  try {
+    body = (await req.json()) ?? {};
+  } catch {
+    body = {};
+  }
+
+  const action = typeof body.action === "string" ? body.action : "";
   const isBackgroundStaffAllowed =
     isAdminAllowed ||
     (staffRole !== null && ["storekeeper", "seller"].includes(staffRole) && action === "woo_background_trigger");
@@ -452,6 +490,46 @@ Deno.serve(async (req) => {
       });
 
       return json({ ok: true });
+    }
+
+    // ── 2b. Сохранение зашифрованных серверных ключей прокси (/ext/wp-media и /ext/telegram) ──
+    if (action === "ext_save_proxy_secrets") {
+      if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
+      const { data: stRow } = await db.from("settings").select("site_fields").eq("id", 1).maybeSingle();
+      const curFields = (
+        stRow?.site_fields && typeof stRow.site_fields === "object" ? stRow.site_fields : {}
+      ) as Record<string, unknown>;
+      const prev = decryptExtProxySecrets(curFields._ext_proxy_encrypted_creds, serviceRoleKey);
+      const merged = {
+        siteUrl:
+          typeof body.siteUrl === "string" && body.siteUrl.trim() ? body.siteUrl.trim() : prev.siteUrl,
+        wpUsername:
+          typeof body.wpUsername === "string" && body.wpUsername.trim()
+            ? body.wpUsername.trim()
+            : prev.wpUsername,
+        wpAppPassword:
+          typeof body.wpAppPassword === "string" && body.wpAppPassword.trim()
+            ? body.wpAppPassword.trim()
+            : prev.wpAppPassword,
+        telegramBotToken:
+          typeof body.telegramBotToken === "string" && body.telegramBotToken.trim()
+            ? body.telegramBotToken.trim()
+            : prev.telegramBotToken,
+      };
+      const nextFields = {
+        ...curFields,
+        _ext_proxy_encrypted_creds: encryptExtProxySecrets(merged, serviceRoleKey),
+      };
+      const { error: updErr } = await db
+        .from("settings")
+        .update({ site_fields: nextFields })
+        .eq("id", 1);
+      if (updErr) throw new Error(updErr.message);
+      return json({
+        ok: true,
+        hasWpCredentials: Boolean(merged.wpUsername && merged.wpAppPassword),
+        hasTelegramBotToken: Boolean(merged.telegramBotToken),
+      });
     }
 
     // ── 3. Тест подключения к /wp-json/wc/v3/system_status ──

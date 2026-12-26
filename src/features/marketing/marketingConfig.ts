@@ -1,6 +1,7 @@
 import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import type { StockRow } from '../../api/types';
+import { syncExtProxySecretsToServer } from '../../utils/extProxyAuth';
 import { getLocationOverrideById } from '../locations/useVisibleLocations';
 import { loadTelegramAlertsConfig } from '../notifications/telegramBotService';
 
@@ -204,6 +205,9 @@ export function saveMarketingConfig(next: MarketingExportConfig): MarketingExpor
       window.localStorage.setItem(MARKETING_CONFIG_STORAGE_KEY, JSON.stringify(clean));
       window.dispatchEvent(new CustomEvent(MARKETING_UPDATED_EVENT));
       pushCloudUiSetting('marketing_config', clean);
+      if (clean.customBotToken) {
+        syncExtProxySecretsToServer({ telegramBotToken: clean.customBotToken });
+      }
     } catch {
       // ignore storage quota error
     }
