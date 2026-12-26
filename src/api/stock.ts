@@ -30,6 +30,7 @@ import {
   type StaffProfile,
   type StockDocTypeKey,
   type StockDocumentLineRecord,
+  type StockDocumentUnitSnapshot,
   type StockDocumentRecord,
   type StockListResponse,
   type StockRow,
@@ -2088,11 +2089,49 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
     const docId = String(l.doc_id ?? '');
     const pid = String(l.product_id ?? '');
     const prod = prodById.get(pid);
+    const lineCost =
+      allowCost && l.cost != null && Number.isFinite(Number(l.cost)) ? Number(l.cost) : null;
+    const salePrice =
+      l.sale_price != null && Number.isFinite(Number(l.sale_price))
+        ? Number(l.sale_price)
+        : prod?.price ?? null;
+
     const codes: string[] = [];
+    const unitSnapshots: StockDocumentUnitSnapshot[] = [];
     if (Array.isArray(l.new_units)) {
       for (const u of l.new_units as Array<Record<string, unknown>>) {
-        const code = String(u.imei || u.serial_no || '').trim();
-        if (code) codes.push(code);
+        const imeiStr = String(u.imei ?? '').trim();
+        const serialStr = String(u.serial_no ?? '').trim();
+        const code = imeiStr || serialStr;
+        if (code) {
+          codes.push(code);
+          const rawCond = String(u.condition ?? '').trim();
+          const batteryRaw = u.battery ?? u.battery_health;
+          const batteryNum =
+            batteryRaw != null && batteryRaw !== '' && Number.isFinite(Number(batteryRaw))
+              ? Math.max(0, Math.min(100, Math.round(Number(batteryRaw))))
+              : null;
+          const unitCost =
+            allowCost && u.cost != null && Number.isFinite(Number(u.cost))
+              ? Number(u.cost)
+              : lineCost;
+          const unitSalePrice =
+            u.sale_price != null && Number.isFinite(Number(u.sale_price))
+              ? Number(u.sale_price)
+              : u.price != null && Number.isFinite(Number(u.price))
+                ? Number(u.price)
+                : salePrice;
+          unitSnapshots.push({
+            code,
+            trackingType: /^\d{15}$/.test(code) ? 'imei' : 'serial',
+            condition: isUsedConditionText(rawCond) || batteryNum != null ? 'used' : 'new',
+            batteryHealth: batteryNum,
+            storage: String(u.memory ?? u.storage ?? '').trim(),
+            color: String(u.color ?? '').trim(),
+            cost: unitCost,
+            salePrice: unitSalePrice,
+          });
+        }
       }
     }
     if (Array.isArray(l.found_codes)) {
@@ -2109,13 +2148,6 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
           ? Number(l.counted) - Number(l.expected)
           : codes.length || 0;
 
-    const lineCost =
-      allowCost && l.cost != null && Number.isFinite(Number(l.cost)) ? Number(l.cost) : null;
-    const salePrice =
-      l.sale_price != null && Number.isFinite(Number(l.sale_price))
-        ? Number(l.sale_price)
-        : prod?.price ?? null;
-
     const bucket = linesByDoc.get(docId) ?? [];
     bucket.push({
       id: Number(l.id ?? bucket.length + 1),
@@ -2130,6 +2162,7 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
       cost: lineCost,
       salePrice,
       codes,
+      unitSnapshots: unitSnapshots.length > 0 ? unitSnapshots : undefined,
     });
     linesByDoc.set(docId, bucket);
   }

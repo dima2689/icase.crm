@@ -73,7 +73,19 @@ export function normalizeWarrantyCode(raw: string | null | undefined): string {
     .join('')
     .toUpperCase();
 
-  return converted.replace(/[^A-Z0-9._/]/g, '');
+  const strippedAlnum = converted.replace(/[^A-Z0-9._/]/g, '');
+  // Штрихкод серийного номера на коробках Apple имеет ведущий GS1-символ 'S' + 10/12 символов S/N (не путать с Samsung SM...)
+  if (
+    strippedAlnum.startsWith('S') &&
+    !strippedAlnum.startsWith('SM') &&
+    (strippedAlnum.length === 11 || strippedAlnum.length === 13) &&
+    /^[A-Z0-9]+$/.test(strippedAlnum) &&
+    /[A-Z]/.test(strippedAlnum.slice(1)) &&
+    /\d/.test(strippedAlnum.slice(1))
+  ) {
+    return strippedAlnum.slice(1);
+  }
+  return strippedAlnum;
 }
 
 export function loadWarrantyDefaults(): WarrantyDefaultsConfig {

@@ -1007,6 +1007,17 @@ export interface PendingPreorderCheckoutContext {
 
 export type StockDocTypeKey = 'in' | 'transfer' | 'writeoff' | 'inventory' | 'supret';
 
+export interface StockDocumentUnitSnapshot {
+  code: string;
+  trackingType: 'imei' | 'serial';
+  condition: 'new' | 'used';
+  batteryHealth: number | null;
+  storage: string;
+  color: string;
+  cost: number | null;
+  salePrice: number | null;
+}
+
 export interface StockDocumentLineRecord {
   id: number;
   docId: string;
@@ -1020,6 +1031,7 @@ export interface StockDocumentLineRecord {
   cost: number | null;
   salePrice: number | null;
   codes: string[];
+  unitSnapshots?: StockDocumentUnitSnapshot[];
 }
 
 export interface StockDocumentRecord {

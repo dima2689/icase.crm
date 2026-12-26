@@ -1,3 +1,8 @@
+import {
+  areColorsEquivalent,
+  extractColorFromText,
+  stripRecognizedColorsFromText,
+} from '../features/stock/tacDatabase';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { extractPhone10, formatPhoneDisplay, fromKopeks, toKopeks } from '../utils/format';
@@ -87,7 +92,12 @@ export function encodePreorderNote(
 export function normalizeMemoryLabel(raw: string | null | undefined): string {
   const clean = String(raw ?? '').trim().toUpperCase();
   if (!clean) return '';
-  if (clean === '1TB' || clean === '1 TB' || clean === '1024' || clean === '1024GB') return '1TB';
+  if (clean === '1TB' || clean === '1 TB' || clean === '1ТБ' || clean === '1024' || clean === '1024GB') {
+    return '1TB';
+  }
+  if (clean === '2TB' || clean === '2 TB' || clean === '2ТБ' || clean === '2048' || clean === '2048GB') {
+    return '2TB';
+  }
   const digits = clean.replace(/[^0-9]/g, '');
   if (digits === '64' || digits === '128' || digits === '256' || digits === '512') {
     return `${digits}GB`;
@@ -97,8 +107,9 @@ export function normalizeMemoryLabel(raw: string | null | undefined): string {
 
 export function extractMemoryChipFromText(text: string): string {
   const upper = text.toUpperCase();
-  if (/\b1\s*TB\b|\b1\s*ТБ\b/i.test(upper)) return '1TB';
-  const match = /\b(128|256|512)\s*(?:GB|ГБ)?\b/i.exec(upper);
+  if (/(?<![A-ZА-ЯЁ0-9])2\s*(?:TB|ТБ)(?![A-ZА-ЯЁ0-9])/iu.test(upper)) return '2TB';
+  if (/(?<![A-ZА-ЯЁ0-9])1\s*(?:TB|ТБ)(?![A-ZА-ЯЁ0-9])/iu.test(upper)) return '1TB';
+  const match = /(?<![A-ZА-ЯЁ0-9])(64|128|256|512)(?:\s*(?:GB|ГБ))?(?![A-ZА-ЯЁ0-9])/iu.exec(upper);
   return match ? match[1] : '';
 }
 
@@ -107,10 +118,31 @@ export function composePreorderModelTitle(
   memoryRaw?: string | null,
   colorRaw?: string | null,
 ): string {
-  const cleanBase = baseName.trim().replace(/\s+/g, ' ');
+  let cleanBase = baseName.trim().replace(/\s+/g, ' ');
   if (!cleanBase) return 'Устройство';
   const memLabel = normalizeMemoryLabel(memoryRaw);
   const colorLabel = String(colorRaw ?? '').trim();
+
+  // Если в базовом названии зашит ДРУГОЙ объём памяти (например выбрали карточку 256GB и переключили чипс на 512GB) — заменяем старый токен памяти
+  if (memLabel) {
+    const existingChip = extractMemoryChipFromText(cleanBase);
+    const existingNorm = normalizeMemoryLabel(existingChip);
+    if (existingNorm && existingNorm !== memLabel) {
+      cleanBase = cleanBase
+        .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024|2048)(?:\s*(?:gb|гб))?(?![a-zа-яё0-9])/giu, ' ')
+        .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+  }
+
+  // Если в базовом названии зашит ДРУГОЙ цвет, а продавец явно выбрал новый цвет — убираем старый цвет из базы
+  if (colorLabel) {
+    const existingColor = extractColorFromText(cleanBase);
+    if (existingColor && !areColorsEquivalent(existingColor, colorLabel)) {
+      cleanBase = stripRecognizedColorsFromText(cleanBase);
+    }
+  }
 
   const lowerBase = cleanBase.toLowerCase();
   const parts: string[] = [cleanBase];
@@ -119,15 +151,25 @@ export function composePreorderModelTitle(
     const rawDigits = memLabel.replace(/GB$/i, '').toLowerCase();
     const alreadyHasMem =
       lowerBase.includes(memLabel.toLowerCase()) ||
-      (rawDigits.length >= 3 && new RegExp(`\\b${rawDigits}\\b`, 'i').test(lowerBase)) ||
-      (memLabel === '1TB' && /\b1\s*(?:tb|тб)\b/i.test(lowerBase));
+      (rawDigits.length >= 2 &&
+        new RegExp(`(?<![a-zа-яё0-9])${rawDigits}(?:\\s*(?:gb|гб))?(?![a-zа-яё0-9])`, 'iu').test(
+          lowerBase,
+        )) ||
+      (memLabel === '1TB' && /(?<![a-zа-яё0-9])1\s*(?:tb|тб)(?![a-zа-яё0-9])/iu.test(lowerBase)) ||
+      (memLabel === '2TB' && /(?<![a-zа-яё0-9])2\s*(?:tb|тб)(?![a-zа-яё0-9])/iu.test(lowerBase));
     if (!alreadyHasMem) {
       parts.push(memLabel);
     }
   }
 
-  if (colorLabel && !lowerBase.includes(colorLabel.toLowerCase())) {
-    parts.push(colorLabel);
+  if (colorLabel) {
+    const existingColorAfter = extractColorFromText(cleanBase);
+    const alreadyHasColor =
+      lowerBase.includes(colorLabel.toLowerCase()) ||
+      (Boolean(existingColorAfter) && areColorsEquivalent(existingColorAfter, colorLabel));
+    if (!alreadyHasColor) {
+      parts.push(colorLabel);
+    }
   }
 
   return parts.join(' ').replace(/\s+/g, ' ').trim();

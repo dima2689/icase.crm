@@ -27,10 +27,12 @@ import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import {
+  Camera,
   CheckCircle2,
   FileText,
   ImagePlus,
   ShieldCheck,
+  Sparkles,
   Upload,
   UserCheck,
   Wrench,
@@ -49,8 +51,27 @@ import type {
 import { MaskedTextInput } from '../../components/MaskedTextInput';
 import { repairToIntakeActPrintData } from '../../features/printing/presets';
 import { printRepairActA4 } from '../../features/printing/printEngine';
-import type { PendingWarrantyRepairDraft } from '../../features/warranty/useWarrantyLookup';
-import { formatMoney, formatPhoneDisplay, generateUuid } from '../../utils/format';
+import {
+  formatSuggestedTacProductName,
+  isAccessoryOrSparePartName,
+  lookupTacModel,
+  preloadGsmaTacDatabase,
+} from '../../features/stock/tacDatabase';
+import { queryServerDeviceLookup, syncServerDeviceHints } from '../../features/stock/serverDeviceLookup';
+import {
+  normalizeWarrantyCode,
+  useWarrantyLookup,
+  type PendingWarrantyRepairDraft,
+} from '../../features/warranty/useWarrantyLookup';
+import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
+import { CameraScannerModal } from '../stock/CameraScannerModal';
+import {
+  classifyScannedCode,
+  isEsimEidBarcode,
+  isValidImeiLuhn,
+} from '../../utils/barcodeClassifier';
+import { cleanImeiDigits, formatMoney, formatPhoneDisplay, generateUuid } from '../../utils/format';
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import {
   CreateRepairSchema,
   type CreateRepairFormValues,
@@ -132,6 +153,10 @@ export function CreateRepairModal({
   const [createdOrder, setCreatedOrder] = useState<RepairRecord | null>(null);
   const [printingAct, setPrintingAct] = useState(false);
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [recognizedHint, setRecognizedHint] = useState<string | null>(null);
+  const autoRecognizedDeviceRef = useRef<string>('');
+  const lastEvaluatedCodeRef = useRef<string>('');
   const { activeServices: localCatalogServices } = useServicesCatalog();
   const dbServicesQuery = useServicePriceCatalog();
 
@@ -154,6 +179,20 @@ export function CreateRepairModal({
 
   const watchedPhone = watch('customerPhone');
   const watchedProblem = watch('problem');
+  const watchedImei = watch('imei');
+
+  const normalizedLookupCode = normalizeWarrantyCode(watchedImei);
+  const imeiDigits = cleanImeiDigits(watchedImei);
+  const is15DigitImei = /^\d{15}$/.test(normalizedLookupCode) || imeiDigits.length === 15;
+  const imeiLuhnOk = is15DigitImei ? isValidImeiLuhn(imeiDigits.slice(0, 15)) : null;
+
+  const warrantyHistoryLookup = useWarrantyLookup(
+    opened && !initialWarrantyDraft && normalizedLookupCode.length >= 8 ? normalizedLookupCode : '',
+    {
+      staff,
+      stores: currentStore ? [currentStore] : [],
+    },
+  );
 
   const customerLookupQuery = useCustomerLookup(watchedPhone);
   useEffect(() => {
@@ -206,8 +245,155 @@ export function CreateRepairModal({
       setPhotos([]);
       setSelectedServiceIds([]);
       setCreatedOrder(null);
+      setCameraOpen(false);
+      setRecognizedHint(null);
+      autoRecognizedDeviceRef.current = '';
+      lastEvaluatedCodeRef.current = '';
+      void preloadGsmaTacDatabase();
+      void syncServerDeviceHints();
     }
   }, [opened, initialCustomer, initialWarrantyDraft, reset]);
+
+  const applyScannedOrTypedRepairCode = (rawInput: string) => {
+    const trimmed = String(rawInput ?? '').trim();
+    if (!trimmed) return;
+
+    if (isEsimEidBarcode(trimmed)) {
+      playScannerBeep('error');
+      notifications.show({
+        color: 'orange',
+        title: 'Отсканирован EID (eSIM, 32 цифры)',
+        message: 'Отсканируйте штрихкод IMEI (15 цифр) или серийный номер S/N устройства',
+      });
+      setValue('imei', '', { shouldValidate: true });
+      return;
+    }
+
+    const normalized = !/\s/.test(trimmed) ? normalizeScannerCode(trimmed) : trimmed;
+    const classified = classifyScannedCode(normalized);
+    const canonicalValue =
+      classified.type === 'imei' || classified.type === 'serial'
+        ? classified.value
+        : normalizeWarrantyCode(normalized) || normalized;
+    setValue('imei', canonicalValue, { shouldDirty: true, shouldValidate: true });
+  };
+
+  // Глобальный перехват USB / Bluetooth сканера в модалке приёма ремонта
+  useBarcodeScanner({
+    enabled: opened && !cameraOpen && !createdOrder,
+    minLength: 8,
+    onScan: (scanned) => {
+      playScannerBeep('success');
+      applyScannedOrTypedRepairCode(scanned);
+    },
+  });
+
+  // 1. Приоритет №1: история продаж / склада CRM по точному 15-значному IMEI или серийному номеру
+  useEffect(() => {
+    if (!opened || initialWarrantyDraft) return;
+    const dossier = warrantyHistoryLookup.dossier;
+    if (!dossier || dossier.status === 'not_found') return;
+
+    const historyModel = (dossier.device?.model ?? '').trim();
+    if (historyModel && !isAccessoryOrSparePartName(historyModel)) {
+      const currentDevice = getValues('device').trim();
+      const canUpgradeDevice =
+        !currentDevice ||
+        currentDevice === autoRecognizedDeviceRef.current ||
+        historyModel.toLowerCase().startsWith(currentDevice.toLowerCase());
+      if (canUpgradeDevice) {
+        autoRecognizedDeviceRef.current = historyModel;
+        setValue('device', historyModel, { shouldDirty: true, shouldValidate: true });
+      }
+    }
+
+    const sale = dossier.sale;
+    if (sale) {
+      if (
+        sale.customerPhone &&
+        !getValues('customerPhone').replace(/\D+/g, '').trim()
+      ) {
+        setValue('customerPhone', formatPhoneDisplay(sale.customerPhone), {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+      if (
+        sale.customerName &&
+        sale.customerName !== 'Розничный покупатель' &&
+        sale.customerName !== 'Без имени' &&
+        !getValues('customerName').trim()
+      ) {
+        setValue('customerName', sale.customerName, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+      setRecognizedHint(
+        `Найдено в истории продаж CRM: чек №${sale.saleNum} (${dossier.statusTitle})`,
+      );
+    } else if (historyModel && !isAccessoryOrSparePartName(historyModel)) {
+      setRecognizedHint(`Устройство найдено в базе CRM: ${historyModel}`);
+    }
+  }, [opened, initialWarrantyDraft, warrantyHistoryLookup.dossier, getValues, setValue]);
+
+  // 2. Приоритет №2: 78 038 TAC GSMA + серверный public.device_lookup (строго без выдумывания памяти/цвета и без аксессуаров)
+  useEffect(() => {
+    if (!opened || initialWarrantyDraft) return;
+    const raw = String(watchedImei ?? '').trim();
+    if (!raw) {
+      lastEvaluatedCodeRef.current = '';
+      setRecognizedHint(null);
+      return;
+    }
+
+    if (isEsimEidBarcode(raw)) {
+      applyScannedOrTypedRepairCode(raw);
+      return;
+    }
+
+    const digits = cleanImeiDigits(raw);
+    if (digits.length !== 15) return;
+    if (lastEvaluatedCodeRef.current === digits) return;
+    lastEvaluatedCodeRef.current = digits;
+
+    const currentDevice = getValues('device').trim();
+    const canAutoSetModel = !currentDevice || currentDevice === autoRecognizedDeviceRef.current;
+
+    const localTacHit = lookupTacModel(digits);
+    if (localTacHit && !isAccessoryOrSparePartName(localTacHit.model)) {
+      const cleanName = formatSuggestedTacProductName(localTacHit);
+      if (cleanName && canAutoSetModel) {
+        autoRecognizedDeviceRef.current = cleanName;
+        setValue('device', cleanName, { shouldDirty: true, shouldValidate: true });
+        setRecognizedHint((prev) => prev ?? `Модель определена по TAC ${digits.slice(0, 8)}: ${cleanName}`);
+      }
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const serverHit = await queryServerDeviceLookup(digits);
+      if (cancelled || !serverHit) return;
+      const rawServerName = serverHit.existingUnit?.name || serverHit.modelName;
+      const serverModel = [serverHit.brand, rawServerName]
+        .filter(Boolean)
+        .join(' ')
+        .replace(/^(Apple)\s+Apple\s+/i, '$1 ')
+        .replace(/^(Samsung)\s+Samsung\s+/i, '$1 ')
+        .trim();
+      if (!serverModel || isAccessoryOrSparePartName(serverModel)) return;
+      const latestDevice = getValues('device').trim();
+      if (!latestDevice || latestDevice === autoRecognizedDeviceRef.current) {
+        autoRecognizedDeviceRef.current = serverModel;
+        setValue('device', serverModel, { shouldDirty: true, shouldValidate: true });
+        setRecognizedHint((prev) => prev ?? `Модель определена по базе IMEI: ${serverModel}`);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [opened, initialWarrantyDraft, watchedImei, getValues, setValue]);
 
   const handleKitChipsChange = (nextChips: string[]) => {
     let cleaned = nextChips;
@@ -565,12 +751,61 @@ export function CreateRepairModal({
                   )}
                 />
 
-                <TextInput
-                  label="IMEI / Серийный номер"
-                  placeholder="351234567890123 или S/N"
-                  className="mono-imei"
-                  {...register('imei')}
-                  error={errors.imei?.message}
+                <Controller
+                  control={control}
+                  name="imei"
+                  render={({ field }) => (
+                    <TextInput
+                      label={
+                        <Group gap={6} component="span" align="center" wrap="nowrap">
+                          <span>IMEI / Серийный номер</span>
+                          {imeiLuhnOk === true && (
+                            <Badge size="xs" color="teal" variant="light">
+                              ✓ Luhn OK
+                            </Badge>
+                          )}
+                          {imeiLuhnOk === false && (
+                            <Badge size="xs" color="orange" variant="light">
+                              Проверьте Luhn
+                            </Badge>
+                          )}
+                        </Group>
+                      }
+                      placeholder="Скан или ввод IMEI / S/N"
+                      className="mono-imei"
+                      value={field.value}
+                      onChange={(e) => {
+                        const rawVal = e.currentTarget.value;
+                        if (isEsimEidBarcode(rawVal)) {
+                          applyScannedOrTypedRepairCode(rawVal);
+                          return;
+                        }
+                        const nextVal =
+                          rawVal && !/\s/.test(rawVal)
+                            ? normalizeScannerCode(rawVal)
+                            : rawVal;
+                        field.onChange(nextVal);
+                      }}
+                      onBlur={() => {
+                        field.onBlur();
+                        if (field.value?.trim()) {
+                          applyScannedOrTypedRepairCode(field.value);
+                        }
+                      }}
+                      rightSection={
+                        <ActionIcon
+                          variant="subtle"
+                          color="blue"
+                          size="sm"
+                          aria-label="Сканировать IMEI камерой"
+                          onClick={() => setCameraOpen(true)}
+                        >
+                          <Camera size={15} />
+                        </ActionIcon>
+                      }
+                      error={errors.imei?.message}
+                    />
+                  )}
                 />
 
                 <TextInput
@@ -580,6 +815,20 @@ export function CreateRepairModal({
                   error={errors.devicePass?.message}
                 />
               </SimpleGrid>
+
+              {recognizedHint && (
+                <Group gap={6} align="center">
+                  <Badge
+                    size="sm"
+                    variant="light"
+                    color="teal"
+                    leftSection={<Sparkles size={11} />}
+                    data-testid="repair-imei-recognized-badge"
+                  >
+                    {recognizedHint}
+                  </Badge>
+                </Group>
+              )}
 
               <Stack gap={6}>
                 <Text size="xs" fw={600} c="dimmed">
@@ -769,6 +1018,18 @@ export function CreateRepairModal({
             </Group>
           </Box>
         </form>
+      )}
+
+      {cameraOpen && (
+        <CameraScannerModal
+          opened={cameraOpen}
+          onClose={() => setCameraOpen(false)}
+          closeOnDetect
+          onDetected={(code: string) => {
+            playScannerBeep('success');
+            applyScannedOrTypedRepairCode(code);
+          }}
+        />
       )}
     </Modal>
   );

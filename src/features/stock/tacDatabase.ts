@@ -609,6 +609,18 @@ export function extractColorFromText(rawText: string | null | undefined): string
   return '';
 }
 
+export function stripRecognizedColorsFromText(rawText: string | null | undefined): string {
+  let text = String(rawText ?? '').trim();
+  if (!text) return '';
+  for (const entry of KNOWN_COLOR_PATTERNS) {
+    const flags = entry.pattern.flags.includes('g')
+      ? entry.pattern.flags
+      : `${entry.pattern.flags}g`;
+    text = text.replace(new RegExp(entry.pattern.source, flags), ' ');
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 export function areColorsEquivalent(
   colorA: string | null | undefined,
   colorB: string | null | undefined,

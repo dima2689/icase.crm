@@ -79,6 +79,13 @@ import {
   useResponsiveMrtState,
 } from '../../hooks/useResponsive';
 import { navigateBack } from '../../hooks/useUrlEntityId';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  classifyScannedCode,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { exportInventoryToExcel } from '../../utils/excelExport';
 import {
   cleanImeiDigits,
@@ -607,12 +614,30 @@ export function InventoryPage({
    */
   const processScannedCode = useCallback(
     (rawInput: string): LastCameraScanStatus | undefined => {
-      const cleanedRaw = rawInput.trim();
+      const cleanedRaw = normalizeScannerCode(rawInput.trim());
       if (!cleanedRaw || !draft) return undefined;
 
-      const compactUpper = normalizeScanToken(cleanedRaw).toUpperCase();
-      const digitsOnly = cleanImeiDigits(cleanedRaw);
-      const is15DigitImei = /^\d{15}$/.test(compactUpper) || (digitsOnly.length === 15 && /^\d+$/.test(compactUpper));
+      if (isEsimEidBarcode(cleanedRaw)) {
+        triggerScanFeedback('duplicate', soundEnabled);
+        notifications.show({
+          color: 'orange',
+          title: 'Отсканирован EID (eSIM, 32 цифры)',
+          message: 'Это идентификатор eSIM, а не IMEI. Наведите сканер на штрихкод IMEI (15 цифр) или S/N.',
+        });
+        return {
+          code: cleanedRaw,
+          label: 'Пропущен EID (нужен IMEI / S/N)',
+          color: 'yellow',
+        };
+      }
+
+      const classified = classifyScannedCode(cleanedRaw);
+      const compactUpper = (classified.value || normalizeScanToken(cleanedRaw)).toUpperCase();
+      const digitsOnly = cleanImeiDigits(compactUpper);
+      const is15DigitImei =
+        classified.type === 'imei' ||
+        /^\d{15}$/.test(compactUpper) ||
+        (digitsOnly.length === 15 && /^\d+$/.test(compactUpper));
       const nowIso = new Date().toISOString();
 
       // 1. Поиск среди ожидаемых серийных устройств выбранного склада (IMEI, IMEI2, S/N)
@@ -621,9 +646,9 @@ export function InventoryPage({
         const im1 = item.imei.trim().toUpperCase();
         const im2 = item.imei2.trim().toUpperCase();
         const sn = item.serialNo.trim().replace(/\s+/g, '').toUpperCase();
-        if (im1 && (im1 === compactUpper || (is15DigitImei && im1 === digitsOnly))) return true;
-        if (im2 && (im2 === compactUpper || (is15DigitImei && im2 === digitsOnly))) return true;
-        if (sn && sn === compactUpper) return true;
+        if (im1 && (im1 === compactUpper || (is15DigitImei && im1 === digitsOnly) || areSerialOrImeiCodesEquivalent(cleanedRaw, im1))) return true;
+        if (im2 && (im2 === compactUpper || (is15DigitImei && im2 === digitsOnly) || areSerialOrImeiCodesEquivalent(cleanedRaw, im2))) return true;
+        if (sn && (sn === compactUpper || areSerialOrImeiCodesEquivalent(cleanedRaw, sn))) return true;
         return false;
       });
 
@@ -682,12 +707,15 @@ export function InventoryPage({
         };
       }
 
-      // 2. Поиск среди количественных товаров этого склада по штрихкоду или артикулу (инкремент +1)
+      // 2. Поиск среди количественных товаров этого склада по штрихкоду (EAN-13 <-> UPC-A) или артикулу (инкремент +1)
       const quantIndex = draft.items.findIndex((item) => {
         if (item.kind !== 'quantity') return false;
         const bc = item.barcode.trim().replace(/\s+/g, '').toUpperCase();
         const sku = item.sku.trim().replace(/\s+/g, '').toUpperCase();
-        return (bc && bc === compactUpper) || (sku && sku === compactUpper);
+        return (
+          (bc && (bc === compactUpper || areProductBarcodesEquivalent(cleanedRaw, bc))) ||
+          (sku && sku === compactUpper)
+        );
       });
 
       if (quantIndex >= 0) {
@@ -736,11 +764,11 @@ export function InventoryPage({
         };
       }
 
-      // 2b. Защита от сканирования общего EAN-штрихкода коробки вместо IMEI/S/N серийного устройства
+      // 2b. Защита от сканирования общего EAN/UPC-штрихкода коробки вместо IMEI/S/N серийного устройства
       const serialModelByBarcode = draft.items.find((item) => {
         if (item.kind !== 'serial') return false;
         const bc = item.barcode.trim().replace(/\s+/g, '').toUpperCase();
-        return Boolean(bc && bc === compactUpper);
+        return Boolean(bc && (bc === compactUpper || areProductBarcodesEquivalent(cleanedRaw, bc)));
       });
 
       if (serialModelByBarcode) {

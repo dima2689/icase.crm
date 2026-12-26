@@ -47,6 +47,12 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import {
+  areColorsEquivalent,
+  extractColorFromText,
+  getOfficialModelSpecs,
+  stripRecognizedColorsFromText,
+} from '../stock/tacDatabase';
 import { notifyTelegramPreorder } from '../notifications/telegramBotService';
 import { preorderToReceiptPrintData } from '../printing/presets';
 import { printPreorderReceiptA4 } from '../printing/printEngine';
@@ -93,13 +99,18 @@ function computeDueDateIso(offsetDays: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function stripMemoryTokens(name: string): string {
-  return name
-    .replace(/\b(?:64|128|256|512|1024)\s*(?:gb|гб)?\b/gi, '')
-    .replace(/\b1\s*(?:tb|тб)\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+function stripVariantSpecTokens(name: string): string {
+  const withoutColors = stripRecognizedColorsFromText(name);
+  const cleaned = withoutColors
+    .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024|2048)(?:\s*(?:gb|гб))?(?![a-zа-яё0-9])/giu, ' ')
+    .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, ' ');
+  return cleaned.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function officialStorageToPreorderChip(storage: string): string {
+  const clean = storage.trim().toUpperCase();
+  if (clean === '1TB' || clean === '2TB') return clean;
+  return clean.replace(/GB$/i, '');
 }
 
 export function QuickPreorderModal({
@@ -296,21 +307,36 @@ export function QuickPreorderModal({
     }
   };
 
-  const handleSelectMemoryChip = (chip: string) => {
-    const nextMem = watchedMemory === chip ? '' : chip;
-    setValue('memory', nextMem, { shouldDirty: true });
+  const officialSpecs = useMemo(
+    () => getOfficialModelSpecs(watchedModelName),
+    [watchedModelName],
+  );
 
-    if (!nextMem || !watchedModelName.trim()) return;
+  const effectiveMemoryChips = useMemo<readonly string[]>(() => {
+    if (officialSpecs && officialSpecs.memories.length > 0) {
+      return officialSpecs.memories.map(officialStorageToPreorderChip);
+    }
+    return PREORDER_MEMORY_CHIPS;
+  }, [officialSpecs]);
 
-    // Пытаемся найти соседнюю конфигурацию модели с выбранным объёмом памяти в каталоге
-    const baseStem = stripMemoryTokens(watchedModelName);
+  const syncSiblingCatalogVariant = (targetMemoryChip: string, targetColor: string) => {
+    if (!watchedModelName.trim()) return;
+    const baseStem = stripVariantSpecTokens(watchedModelName);
     if (!baseStem) return;
+
     const sibling = catalogModels.find((cand) => {
-      if (stripMemoryTokens(cand.name) !== baseStem) return false;
-      const candChip =
-        cand.memory.replace(/GB$/i, '').trim().toUpperCase() ||
-        extractMemoryChipFromText(cand.name).toUpperCase();
-      return candChip === nextMem.toUpperCase();
+      if (stripVariantSpecTokens(cand.name) !== baseStem) return false;
+      if (targetMemoryChip) {
+        const candChip =
+          cand.memory.replace(/GB$/i, '').trim().toUpperCase() ||
+          extractMemoryChipFromText(cand.name).toUpperCase();
+        if (candChip !== targetMemoryChip.toUpperCase()) return false;
+      }
+      if (targetColor.trim()) {
+        const candColor = (cand.color || extractColorFromText(cand.name)).trim();
+        if (candColor && !areColorsEquivalent(candColor, targetColor)) return false;
+      }
+      return true;
     });
 
     if (sibling) {
@@ -320,16 +346,23 @@ export function QuickPreorderModal({
         setValue('price', sibling.price, { shouldDirty: true, shouldValidate: true });
       }
     } else if (watchedProductId) {
-      // Если в каталоге был выбран другой объём памяти, снимаем жёсткий productId, чтобы создать точную конфигурацию
-      const selectedProd = catalogModels.find((c) => c.id === watchedProductId);
-      const selectedChip = selectedProd
-        ? selectedProd.memory.replace(/GB$/i, '').trim().toUpperCase() ||
-          extractMemoryChipFromText(selectedProd.name).toUpperCase()
-        : '';
-      if (selectedChip && selectedChip !== nextMem.toUpperCase()) {
-        setValue('productId', null, { shouldDirty: true });
-      }
+      setValue('productId', null, { shouldDirty: true });
     }
+  };
+
+  const handleSelectMemoryChip = (chip: string) => {
+    const nextMem = watchedMemory.toUpperCase() === chip.toUpperCase() ? '' : chip;
+    setValue('memory', nextMem, { shouldDirty: true });
+    if (nextMem) {
+      syncSiblingCatalogVariant(nextMem, watchedColor);
+    }
+  };
+
+  const handleSelectOfficialColorChip = (colorOption: string) => {
+    const isSame = Boolean(watchedColor.trim()) && areColorsEquivalent(watchedColor, colorOption);
+    const nextColor = isSame ? '' : colorOption;
+    setValue('color', nextColor, { shouldDirty: true });
+    syncSiblingCatalogVariant(watchedMemory, nextColor);
   };
 
   const handleDepositChip = (preset: 'zero' | '5000' | '10000' | 'full') => {
@@ -594,10 +627,10 @@ export function QuickPreorderModal({
               <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
                 <Box>
                   <Text size="xs" fw={500} mb={4}>
-                    Память (1 тап)
+                    {officialSpecs ? 'Память (офиц.)' : 'Память (1 тап)'}
                   </Text>
                   <Group gap={4} wrap="wrap">
-                    {PREORDER_MEMORY_CHIPS.map((chip) => {
+                    {effectiveMemoryChips.map((chip) => {
                       const active = watchedMemory.toUpperCase() === chip.toUpperCase();
                       return (
                         <Button
@@ -608,6 +641,7 @@ export function QuickPreorderModal({
                           variant={active ? 'filled' : 'default'}
                           color={active ? 'blue' : 'gray'}
                           className="tabular-nums"
+                          data-testid={`preorder-memory-chip-${chip}`}
                           onClick={() => handleSelectMemoryChip(chip)}
                         >
                           {chip}
@@ -617,13 +651,36 @@ export function QuickPreorderModal({
                   </Group>
                 </Box>
 
-                <TextInput
-                  size="xs"
-                  label="Цвет (необязательно)"
-                  placeholder="Desert / Black…"
-                  {...register('color')}
-                  error={errors.color?.message}
-                />
+                <Box>
+                  <TextInput
+                    size="xs"
+                    label="Цвет (необязательно)"
+                    placeholder="Desert / Black…"
+                    {...register('color')}
+                    error={errors.color?.message}
+                  />
+                  {officialSpecs && officialSpecs.colors.length > 0 && (
+                    <Group gap={4} mt={4} wrap="wrap">
+                      {officialSpecs.colors.map((col) => {
+                        const active =
+                          Boolean(watchedColor.trim()) && areColorsEquivalent(watchedColor, col);
+                        return (
+                          <Badge
+                            key={col}
+                            size="xs"
+                            variant={active ? 'filled' : 'outline'}
+                            color={active ? 'blue' : 'gray'}
+                            style={{ cursor: 'pointer', textTransform: 'none' }}
+                            data-testid={`preorder-color-chip-${col}`}
+                            onClick={() => handleSelectOfficialColorChip(col)}
+                          >
+                            {col}
+                          </Badge>
+                        );
+                      })}
+                    </Group>
+                  )}
+                </Box>
 
                 <Controller
                   control={control}

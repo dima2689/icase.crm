@@ -49,7 +49,12 @@ import type {
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
-import { classifyScannedCode } from '../../utils/barcodeClassifier';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  classifyScannedCode,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
 import { cleanImeiDigits, generateUuid } from '../../utils/format';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import {
@@ -103,19 +108,23 @@ export function normalizeTransferScanCode(rawInput: string): string {
 
   const withoutPrefix = printable
     .replace(
-      /^(?:(?:imei\s*[12]?|имей\s*[12]?|s\/n|с\/н|sn|сн|ser(?:ial)?(?:\s*no\.?|\s*number)?)\s*[:#\-=]?\s*)/i,
+      /^(?:(?:\(s\)\s*)?(?:imei(?:\s*\/\s*meid)?\s*[12]?|имей\s*[12]?|s\/n|с\/н|sn|сн|ser(?:ial)?(?:\s*no\.?|\s*number)?)\s*[:#\-=]?\s*)/i,
       '',
     )
     .trim();
 
   if (!withoutPrefix) return '';
 
-  const classified = classifyScannedCode(withoutPrefix);
-  if (classified.type === 'imei' && classified.value) {
+  const normalizedLayout = !/\s/.test(withoutPrefix)
+    ? normalizeScannerCode(withoutPrefix)
+    : withoutPrefix;
+
+  const classified = classifyScannedCode(normalizedLayout);
+  if ((classified.type === 'imei' || classified.type === 'serial') && classified.value) {
     return classified.value;
   }
 
-  return withoutPrefix.replace(/[\s\-–—]+/g, '').toUpperCase();
+  return normalizedLayout.replace(/[\s\-–—]+/g, '').toUpperCase();
 }
 
 export function stockRowToQuickTransferItem(row: StockRow): QuickTransferQueueItem {
@@ -155,9 +164,14 @@ function matchesRowByNormalizedCode(row: StockRow, normalizedCode: string): bool
   const rowDisplayNorm = normalizeTransferScanCode(row.codeDisplay || '');
 
   return (
-    (rowImeiNorm.length >= 4 && rowImeiNorm === normalizedCode) ||
-    (rowSerialNorm.length >= 4 && rowSerialNorm === normalizedCode) ||
-    (rowBarcodeNorm.length >= 4 && rowBarcodeNorm === normalizedCode) ||
+    (rowImeiNorm.length >= 4 &&
+      (rowImeiNorm === normalizedCode || areSerialOrImeiCodesEquivalent(normalizedCode, row.imei))) ||
+    (rowSerialNorm.length >= 4 &&
+      (rowSerialNorm === normalizedCode ||
+        areSerialOrImeiCodesEquivalent(normalizedCode, row.serialNo))) ||
+    (rowBarcodeNorm.length >= 4 &&
+      (rowBarcodeNorm === normalizedCode ||
+        areProductBarcodesEquivalent(normalizedCode, row.barcode))) ||
     (rowDisplayNorm.length >= 4 &&
       rowDisplayNorm !== 'БЕЗIMEI' &&
       rowDisplayNorm === normalizedCode)
@@ -176,6 +190,14 @@ export function tryAddScannedRowToTransferQueue(params: {
   allInStockRows: readonly StockRow[];
   currentQueue: readonly QuickTransferQueueItem[];
 }): QuickTransferScanResult {
+  if (isEsimEidBarcode(params.rawInput)) {
+    return {
+      ok: false,
+      reason: 'not_found_on_source',
+      message:
+        'Отсканирован EID (eSIM, 32 цифры) — отсканируйте штрихкод IMEI (15 цифр), S/N или EAN/UPC товара',
+    };
+  }
   const cleanCode = normalizeTransferScanCode(params.rawInput);
   if (!cleanCode) {
     return {

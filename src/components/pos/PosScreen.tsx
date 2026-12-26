@@ -1,4 +1,10 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  classifyScannedCode,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
 import { useDuplicatePosTabGuard } from '../../utils/tabSyncChannel';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
@@ -1122,24 +1128,39 @@ export function PosScreen({
   };
 
   const handlePosBarcodeOrImeiScan = (rawScanned: string): boolean => {
-    const trimmed = String(rawScanned ?? '').trim();
+    const normalizedInput = normalizeScannerCode(String(rawScanned ?? '').trim());
+    if (normalizedInput.length < 4) return false;
+
+    if (isEsimEidBarcode(normalizedInput)) {
+      playScanError();
+      notifications.show({
+        color: 'orange',
+        title: 'Отсканирован EID (eSIM, 32 цифры)',
+        message: 'Наведите сканер на штрихкод IMEI (15 цифр), S/N или EAN/UPC коробки',
+      });
+      setSearchQuery('');
+      return false;
+    }
+
+    const classified = classifyScannedCode(normalizedInput);
+    const trimmed = classified.value || normalizedInput;
     if (trimmed.length < 4 || /\s/.test(trimmed)) return false;
 
     const normUpper = trimmed.toUpperCase();
     const digits = cleanImeiDigits(trimmed);
-    const is15Digits = /^[\d-]+$/.test(trimmed) && digits.length === 15;
+    const is15Digits = classified.type === 'imei' || (/^[\d-]+$/.test(trimmed) && digits.length === 15);
 
-    // 1. Точное совпадение с серийным экземпляром (IMEI / S/N)
+    // 1. Точное совпадение с серийным экземпляром (IMEI / IMEI2 / S/N, включая штрихкод S+Serial на коробках Apple)
     for (const item of catalogItems) {
       if (item.kind !== 'product') continue;
       for (const unit of item.units) {
         const uImeiDigits = cleanImeiDigits(unit.imei);
-        const uImeiUpper = (unit.imei || '').trim().toUpperCase();
-        const uSerialUpper = (unit.serialNo || '').trim().toUpperCase();
+        const uImei2Digits = cleanImeiDigits(unit.imei2);
         const matched =
-          (is15Digits && uImeiDigits === digits) ||
-          (uImeiUpper.length >= 4 && uImeiUpper === normUpper) ||
-          (uSerialUpper.length >= 4 && uSerialUpper === normUpper);
+          (is15Digits && (uImeiDigits === digits || uImei2Digits === digits)) ||
+          areSerialOrImeiCodesEquivalent(normalizedInput, unit.imei) ||
+          areSerialOrImeiCodesEquivalent(normalizedInput, unit.imei2) ||
+          areSerialOrImeiCodesEquivalent(normalizedInput, unit.serialNo);
         if (matched) {
           if (selectedUnitIds.has(unit.id)) {
             playScanError();
@@ -1158,12 +1179,14 @@ export function PosScreen({
       }
     }
 
-    // 2. Точное совпадение со штрихкодом товара (EAN / внутренний баркод)
+    // 2. Совпадение со штрихкодом товара (EAN-13 <-> UPC-A, Apple 1P MPN или внутренний SKU)
     const barcodeItem = catalogItems.find(
       (it) =>
         it.kind === 'product' &&
-        Boolean(it.barcode) &&
-        it.barcode.replace(/\s+/g, '').toUpperCase() === normUpper,
+        ((Boolean(it.barcode) && areProductBarcodesEquivalent(normalizedInput, it.barcode)) ||
+          (Boolean(it.sku) &&
+            it.sku.replace(/\s+/g, '').toUpperCase() === normUpper &&
+            normUpper.length >= 4)),
     );
     if (barcodeItem) {
       const inCart = cartQtyMaps.byProduct.get(barcodeItem.productId ?? '') ?? 0;

@@ -7,6 +7,7 @@ import type {
   StockRow,
 } from '../../api/types';
 import { PREORDER_PAYMENT_METHOD_LABELS } from '../../api/types';
+import { extractColorFromText, extractStorageFromText } from '../stock/tacDatabase';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import {
   formatPriceTagInputs,
@@ -1840,14 +1841,17 @@ export function receivedLineToPrintData(
 ): PrintDataMap {
   const code = (line.serialOrImei || line.imei || '').trim() || '000000000000000';
   const today = new Date().toLocaleDateString('ru-RU');
+  const resolvedMemory = (line.storage ?? '').trim() || extractStorageFromText(line.modelName);
+  const resolvedColor = (line.color ?? '').trim() || extractColorFromText(line.modelName);
+  const isUsed = line.condition === 'used';
   return {
     ...DEFAULT_SAMPLE_DATA,
     model: line.modelName,
-    memory: '',
-    color: '',
-    condition: line.condition === 'used' ? 'Б/У отличное' : 'Новый',
+    memory: resolvedMemory,
+    color: resolvedColor,
+    condition: isUsed ? 'Б/У отличное' : 'Новый',
     battery:
-      line.condition === 'used' && line.batteryHealth != null
+      isUsed && line.batteryHealth != null
         ? `АКБ ${line.batteryHealth}%`
         : '',
     imei: code,
@@ -1857,7 +1861,7 @@ export function receivedLineToPrintData(
     store_name: storeName,
     date: today,
     doc_number: docNum || 'ПН',
-    warranty_period: '1 год',
+    warranty_period: isUsed ? '30 дней' : '1 год',
     total_sum: formatMoney(line.retailPrice),
   };
 }

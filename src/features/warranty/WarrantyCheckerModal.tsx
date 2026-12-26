@@ -57,6 +57,8 @@ import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { notifications } from '@mantine/notifications';
+import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
 import { formatDateShort, formatDateTime, formatMoney } from '../../utils/format';
 import { printWarrantyCardA4 } from '../printing/printEngine';
 import {
@@ -210,6 +212,16 @@ export function WarrantyCheckerModal({
   }, [opened, initialCode, onConsumeInitialCode]);
 
   const executeLookup = (rawCode: string) => {
+    if (isEsimEidBarcode(rawCode)) {
+      playScannerBeep('error');
+      notifications.show({
+        color: 'orange',
+        title: 'Отсканирован EID (eSIM, 32 цифры)',
+        message: 'Для проверки гарантии отсканируйте штрихкод IMEI (15 цифр) или серийный номер S/N',
+      });
+      setInputCode('');
+      return;
+    }
     const clean = normalizeWarrantyCode(rawCode);
     setInputCode(clean || rawCode.trim());
     if (clean.length >= 4) {

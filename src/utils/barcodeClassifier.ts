@@ -1,6 +1,6 @@
 import { convertRuToEnKeymap } from './scannerNormalizer';
 /**
- * Классификатор отсканированных кодов (EAN-13 / UPC-A, Apple & Samsung MPN, IMEI, S/N)
+ * Классификатор отсканированных кодов (EAN-13 / UPC-A, Apple & Samsung MPN, IMEI, S/N, eSIM EID)
  * и строгий валидатор контрольной цифры 15-значного IMEI по алгоритму Луна (Luhn).
  */
 
@@ -43,15 +43,36 @@ export function isValidImeiLuhn(imei: string): boolean {
   return sum % 10 === 0;
 }
 
+/**
+ * Распознаёт 32-значный идентификатор eSIM EID на коробках Apple / Samsung (`89...`, 32 цифры),
+ * который часто расположен над штрихкодом IMEI и случайно захватывается лучом сканера.
+ */
+export function isEsimEidBarcode(raw: string | null | undefined): boolean {
+  const printable = String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
+    .trim();
+  if (!printable) return false;
+
+  const withoutLabel = printable
+    .replace(/^(?:(?:eid|еид)\s*[:#\-=]?\s*)/i, '')
+    .trim();
+
+  if (!/^[\d\s\-–—]+$/.test(withoutLabel)) return false;
+  const digits = withoutLabel.replace(/\D+/g, '');
+  return digits.length === 32 && digits.startsWith('89');
+}
+
 function normalizeScannerAscii(input: string): string {
   // Убираем невидимые управляющие символы сканеров (GS, RS, EOT, ZWSP, BOM)
-  const printable = String(input ?? '').replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '').trim();
+  const printable = String(input ?? '')
+    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
+    .trim();
   if (!printable) return '';
 
-  // Сначала срезаем текстовые префиксы этикеток (включая русские «С/Н:», «ИМЕЙ:»)
+  // Срезаем текстовые префиксы этикеток (включая «IMEI/MEID», «(S) Serial No.», русские «С/Н:», «ИМЕЙ:»)
   const withoutLabel = printable
     .replace(
-      /^(?:(?:imei\s*[12]?|имей\s*[12]?|s\/n|с\/н|sn|сн|mpn|p\/n|part\s*(?:no\.?|number)?|ean|upc|gtin|ser(?:ial)?(?:\s*no\.?|\s*number)?)\s*[:#\-=]?\s*)/i,
+      /^(?:(?:\(s\)\s*)?(?:imei(?:\s*\/\s*meid)?\s*[12]?|имей\s*[12]?|meid|s\/n|с\/н|sn|сн|mpn|p\/n|part\s*(?:no\.?|number)?|ean|upc|gtin|ser(?:ial)?(?:\s*no\.?|\s*number)?)\s*[:#\-=]?\s*)/i,
       '',
     )
     .trim();
@@ -79,8 +100,11 @@ function tryNormalizeAppleMpn(candidate: string): string | null {
     return compact;
   }
 
-  // Вариант без слэша, если сканер/пользователь опустил "/A", но сохранил 5-символьную базу Apple MPN (буква M/F/N/P + 3 алфавитно-цифровых + цифра поколения + 2 буквы региона + A)
-  if (/^[MFNP][A-Z0-9]{3}\d[A-Z]{1,2}A$/.test(compact) && (compact.length === 7 || compact.length === 8)) {
+  // Вариант без слэша, если сканер/пользователь опустил "/A", но сохранил 5-символьную базу Apple MPN
+  if (
+    /^[MFNP][A-Z0-9]{3}\d[A-Z]{1,2}A$/.test(compact) &&
+    (compact.length === 7 || compact.length === 8)
+  ) {
     return `${compact.slice(0, -1)}/${compact.slice(-1)}`;
   }
 
@@ -99,6 +123,26 @@ function tryNormalizeSamsungMpn(candidate: string): string | null {
 
   const rest = match[1].replace(/^-+|-+$/g, '');
   return `SM-${rest}`;
+}
+
+/**
+ * Приводит 12-значный UPC-A, 13-значный EAN-13 и 14-значный GTIN-14 с ведущим нулём
+ * к единому 13-значному каноническому GTIN-13 (например `194252099469` -> `0194252099469`).
+ */
+export function canonicalizeEanOrUpc(raw: string | null | undefined): string | null {
+  const cleaned = String(raw ?? '').trim();
+  if (!cleaned || !/^[\d\s\-–—]+$/.test(cleaned)) return null;
+  const digits = cleaned.replace(/\D+/g, '');
+  if (digits.length === 12) {
+    return `0${digits}`;
+  }
+  if (digits.length === 13) {
+    return digits;
+  }
+  if (digits.length === 14 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return null;
 }
 
 /**
@@ -200,4 +244,56 @@ export function classifyScannedCode(raw: string): ClassifiedBarcode {
     value: alnum || normalized,
     raw: rawStr,
   };
+}
+
+/**
+ * Проверяет эквивалентность двух серийных кодов (IMEI / IMEI2 / S/N) с учётом:
+ * - русской раскладки сканера (`ЙЦУКЕН → QWERTY`),
+ * - префикса `S` штрихкодов серийных номеров Apple (`SDX3FRDHNN73F` ↔ `DX3FRDHNN73F`),
+ * - текстовых префиксов (`IMEI:`, `(S) Serial No.`) и дефисов.
+ */
+export function areSerialOrImeiCodesEquivalent(
+  scannedRaw: string | null | undefined,
+  storedRaw: string | null | undefined,
+): boolean {
+  const a = classifyScannedCode(String(scannedRaw ?? ''));
+  const b = classifyScannedCode(String(storedRaw ?? ''));
+  if (!a.value || !b.value || a.value.length < 4 || b.value.length < 4) return false;
+  if (a.type === 'imei' || b.type === 'imei') {
+    return a.type === 'imei' && b.type === 'imei' && a.value === b.value;
+  }
+  return a.value === b.value;
+}
+
+/**
+ * Проверяет эквивалентность двух товарных штрихкодов / артикулов (EAN-13 ↔ UPC-A, MPN с `1P`, внутренний SKU)
+ * с учётом русской раскладки сканера (`ЙЦУКЕН → QWERTY`).
+ */
+export function areProductBarcodesEquivalent(
+  scannedRaw: string | null | undefined,
+  storedRaw: string | null | undefined,
+): boolean {
+  const rawA = String(scannedRaw ?? '').trim();
+  const rawB = String(storedRaw ?? '').trim();
+  if (!rawA || !rawB) return false;
+
+  const eanA = canonicalizeEanOrUpc(rawA);
+  const eanB = canonicalizeEanOrUpc(rawB);
+  if (eanA && eanB) {
+    return eanA === eanB;
+  }
+
+  const classA = classifyScannedCode(rawA);
+  const classB = classifyScannedCode(rawB);
+  if (!classA.value || !classB.value || classA.value.length < 3 || classB.value.length < 3) {
+    return false;
+  }
+
+  const classEanA = canonicalizeEanOrUpc(classA.value);
+  const classEanB = canonicalizeEanOrUpc(classB.value);
+  if (classEanA && classEanB) {
+    return classEanA === classEanB;
+  }
+
+  return classA.value === classB.value;
 }

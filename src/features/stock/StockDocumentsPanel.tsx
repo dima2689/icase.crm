@@ -122,7 +122,29 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
       const storeLabel = currentStore?.name ? `iCase · ${currentStore.name}` : 'iCase';
       const payloads = [];
       for (const line of doc.lines) {
-        if (line.codes.length > 0) {
+        if (line.unitSnapshots && line.unitSnapshots.length > 0) {
+          for (const snap of line.unitSnapshots) {
+            payloads.push(
+              receivedLineToPrintData(
+                {
+                  modelName: line.productName,
+                  trackingType: snap.trackingType,
+                  serialOrImei: snap.code,
+                  quantity: 1,
+                  condition: snap.condition,
+                  batteryHealth: snap.batteryHealth,
+                  storage: snap.storage || undefined,
+                  color: snap.color || undefined,
+                  purchasePrice: showCost ? (snap.cost ?? line.cost ?? 0) : 0,
+                  retailPrice: snap.salePrice ?? line.salePrice ?? 0,
+                },
+                storeLabel,
+                doc.num,
+              ),
+            );
+          }
+        } else if (line.codes.length > 0) {
+          const lineLooksUsed = /(?:^|[\s(/\-.,])(?:б\/у|бу|used)/i.test(line.productName);
           for (const code of line.codes) {
             payloads.push(
               receivedLineToPrintData(
@@ -131,7 +153,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
                   trackingType: /^\d{15}$/.test(code) ? 'imei' : 'serial',
                   serialOrImei: code,
                   quantity: 1,
-                  condition: 'new',
+                  condition: lineLooksUsed ? 'used' : 'new',
                   purchasePrice: showCost ? (line.cost ?? 0) : 0,
                   retailPrice: line.salePrice ?? 0,
                 },
@@ -483,18 +505,34 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
                       >
                         <Group gap={6} justify="flex-end" wrap="nowrap">
                           {doc.type === 'in' && doc.lines.length > 0 && (
-                            <Tooltip label="Напечатать ценники по позициям этой накладной" withArrow>
-                              <Button
-                                size="compact-xs"
-                                variant="light"
-                                color="teal"
-                                leftSection={<Printer size={12} />}
-                                loading={printingDocId === doc.id}
-                                onClick={() => void handlePrintDocumentTags(doc, 'price_tag')}
-                              >
-                                Ценники
-                              </Button>
-                            </Tooltip>
+                            <>
+                              <Tooltip label="Напечатать ценники по позициям этой накладной" withArrow>
+                                <Button
+                                  size="compact-xs"
+                                  variant="light"
+                                  color="teal"
+                                  leftSection={<Printer size={12} />}
+                                  loading={printingDocId === doc.id}
+                                  data-testid={`doc-print-pricetags-${doc.num}`}
+                                  onClick={() => void handlePrintDocumentTags(doc, 'price_tag')}
+                                >
+                                  Ценники
+                                </Button>
+                              </Tooltip>
+                              <Tooltip label="Напечатать штрих-этикетки по позициям этой накладной" withArrow>
+                                <Button
+                                  size="compact-xs"
+                                  variant="subtle"
+                                  color="blue"
+                                  leftSection={<Tag size={12} />}
+                                  loading={printingDocId === doc.id}
+                                  data-testid={`doc-print-labels-${doc.num}`}
+                                  onClick={() => void handlePrintDocumentTags(doc, 'label')}
+                                >
+                                  Этикетки
+                                </Button>
+                              </Tooltip>
+                            </>
                           )}
                           <Tooltip label="Открыть состав документа" withArrow>
                             <ActionIcon
