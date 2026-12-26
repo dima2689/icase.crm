@@ -268,7 +268,26 @@ export function RepairsPage({
         : null,
     [allRepairs, urlRepairId],
   );
-  const selectedRepairId = selectedFallbackRepair?.id ?? urlRepairId;
+  const selectedRepairId = selectedFallbackRepair
+    ? selectedFallbackRepair.id
+    : repairsQuery.isLoading
+      ? urlRepairId
+      : null;
+
+  useEffect(() => {
+    if (!urlRepairId) return;
+    if (repairsQuery.isLoading || repairsQuery.isFetching || !repairsQuery.isSuccess) return;
+    if (!selectedFallbackRepair) {
+      closeRepairInUrl();
+    }
+  }, [
+    urlRepairId,
+    repairsQuery.isLoading,
+    repairsQuery.isFetching,
+    repairsQuery.isSuccess,
+    selectedFallbackRepair,
+    closeRepairInUrl,
+  ]);
 
   const activeIntakeStore = useMemo(
     () =>

@@ -210,6 +210,23 @@ export function ClientsPage({
     [allClients, selectedClientId],
   );
 
+  useEffect(() => {
+    if (!selectedClientId) return;
+    if (allClientsQuery.isLoading || allClientsQuery.isFetching || !allClientsQuery.isSuccess) {
+      return;
+    }
+    if (!selectedClient) {
+      closeClientInUrl();
+    }
+  }, [
+    selectedClientId,
+    allClientsQuery.isLoading,
+    allClientsQuery.isFetching,
+    allClientsQuery.isSuccess,
+    selectedClient,
+    closeClientInUrl,
+  ]);
+
   const handleOpenCreate = () => {
     setEditingClient(null);
     setFormOpened(true);

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
@@ -145,11 +145,31 @@ export function PreordersPage({
       (o) => String(o.id) === urlPreorderId || String(o.num) === urlPreorderId,
     );
     if (found) return found;
-    if (cachedEditingOrder && String(cachedEditingOrder.id) === urlPreorderId) {
+    if (
+      !preordersQuery.isSuccess &&
+      cachedEditingOrder &&
+      String(cachedEditingOrder.id) === urlPreorderId
+    ) {
       return cachedEditingOrder;
     }
     return null;
-  }, [urlPreorderId, preordersQuery.data, cachedEditingOrder]);
+  }, [urlPreorderId, preordersQuery.data, preordersQuery.isSuccess, cachedEditingOrder]);
+
+  useEffect(() => {
+    if (!urlPreorderId) return;
+    if (preordersQuery.isLoading || preordersQuery.isFetching || !preordersQuery.isSuccess) return;
+    if (!editingOrder) {
+      setCachedEditingOrder(null);
+      closePreorderInUrl();
+    }
+  }, [
+    urlPreorderId,
+    preordersQuery.isLoading,
+    preordersQuery.isFetching,
+    preordersQuery.isSuccess,
+    editingOrder,
+    closePreorderInUrl,
+  ]);
 
   const tabCounts = useMemo(() => {
     const counts = {

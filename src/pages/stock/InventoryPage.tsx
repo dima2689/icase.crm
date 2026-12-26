@@ -1931,7 +1931,7 @@ export function InventoryPage({
           <Group align="stretch" gap="xs" wrap="wrap">
             <TextInput
               ref={scanInputRef}
-              autoFocus
+              autoFocus={!isMobile}
               value={scanInput}
               onChange={(e) => setScanInput(e.currentTarget.value)}
               onKeyDown={(e) => {

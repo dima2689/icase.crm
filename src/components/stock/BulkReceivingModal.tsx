@@ -723,6 +723,7 @@ export function BulkReceivingModal({
   );
 
   const focusScannerInput = useCallback(() => {
+    if (isMobile) return;
     window.setTimeout(() => {
       if (!batchStreamMode && codeInputRef.current) {
         codeInputRef.current.focus();
@@ -730,7 +731,7 @@ export function BulkReceivingModal({
         smartScannerRef.current.focus();
       }
     }, 35);
-  }, [batchStreamMode]);
+  }, [batchStreamMode, isMobile]);
 
   const applySmartPresetFromModelText = useCallback(
     (rawText: string) => {
@@ -3048,7 +3049,7 @@ export function BulkReceivingModal({
             <Box px={isMobile ? 12 : 20} py={isMobile ? 8 : 10}>
               <TextInput
                 ref={smartScannerRef}
-                data-autofocus
+                {...(!isMobile ? { 'data-autofocus': true } : {})}
                 data-testid="smart-box-scan-input"
                 data-scanner-input={batchStreamMode ? 'true' : undefined}
                 data-scan-flash={batchStreamMode ? (scanErrorFlash ? 'error' : 'idle') : undefined}

@@ -791,6 +791,7 @@ export function StockDevicePhotosBlock({
       </Stack>
 
       <Modal
+        closeOnClickOutside={false}
         opened={Boolean(zoomedPhoto)}
         onClose={() => setZoomedPhoto(null)}
         size="lg"

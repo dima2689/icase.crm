@@ -66,11 +66,27 @@ function stripHeavyBase64Strings<T>(value: T): T {
   return value;
 }
 
-function mergeMissingFactoryPresets(stored: PrintTemplateRecord[]): {
+function scrubLegacyInstallmentText(records: PrintTemplateRecord[]): PrintTemplateRecord[] {
+  return records.map((rec) => {
+    const raw = JSON.stringify(rec.schema);
+    if (!/рассрочк/i.test(raw)) return rec;
+    const cleaned = raw
+      .replace(/\s*·\s*Рассрочка/gi, '')
+      .replace(/Рассрочка\s*·\s*/gi, '');
+    try {
+      return { ...rec, schema: JSON.parse(cleaned) as PrintTemplateRecord['schema'] };
+    } catch {
+      return rec;
+    }
+  });
+}
+
+function mergeMissingFactoryPresets(rawStored: PrintTemplateRecord[]): {
   merged: PrintTemplateRecord[];
   seededIds: string[];
   changed: boolean;
 } {
+  const stored = scrubLegacyInstallmentText(rawStored);
   const defaults = buildDefaultPrintTemplates();
   const defaultIds = defaults.map((d) => d.id);
   const storedIds = new Set(stored.map((t) => t.id));

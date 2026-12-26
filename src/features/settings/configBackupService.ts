@@ -193,6 +193,7 @@ export interface CrmConfigBackupSections {
   priceMonitorSources?: MarketSourcesConfig | null;
   workstation?: WorkstationBackupSection | null;
   activeDrafts?: ActiveDraftsBackupSection | null;
+  uiPreferences?: Record<string, string> | null;
 }
 
 export interface CrmConfigBackupV1 {
@@ -562,6 +563,22 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
           ...(safeRec ? { receiveDraft: safeRec } : {}),
           ...(safeInv ? { inventoryDraft: safeInv } : {}),
         };
+      })(),
+      uiPreferences: (() => {
+        if (typeof window === 'undefined') return null;
+        const prefs: Record<string, string> = {};
+        try {
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const k = window.localStorage.key(i);
+            if (k && k.startsWith('crm_page_')) {
+              const v = window.localStorage.getItem(k);
+              if (v !== null) prefs[k] = v;
+            }
+          }
+        } catch {
+          return null;
+        }
+        return Object.keys(prefs).length > 0 ? prefs : null;
       })(),
     },
   };
@@ -1639,6 +1656,30 @@ export function applyCrmBackup(
       appliedDraft = true;
     }
     if (appliedDraft) {
+      appliedSectionsCount += 1;
+    }
+  }
+
+  // 13. Пользовательские фильтры, сортировки и выбранные вкладки экранов (crm_page_*)
+  if (
+    sections.uiPreferences &&
+    isPlainRecord(sections.uiPreferences) &&
+    typeof window !== 'undefined'
+  ) {
+    let appliedUiPrefs = false;
+    for (const [prefKey, prefVal] of Object.entries(sections.uiPreferences)) {
+      if (!prefKey.startsWith('crm_page_') || typeof prefVal !== 'string') continue;
+      try {
+        const existing = window.localStorage.getItem(prefKey);
+        if (mode === 'replace' || existing === null) {
+          window.localStorage.setItem(prefKey, prefVal);
+        }
+        appliedUiPrefs = true;
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    if (appliedUiPrefs) {
       appliedSectionsCount += 1;
     }
   }

@@ -222,7 +222,7 @@ export function SaleSuccessModal({
                   color="blue"
                   leftSection={<Plus size={16} />}
                   onClick={onNewSale}
-                  data-autofocus
+                  {...(!isMobile ? { 'data-autofocus': true } : {})}
                 >
                   Новый чек
                 </Button>

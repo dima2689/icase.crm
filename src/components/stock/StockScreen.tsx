@@ -332,6 +332,7 @@ export function StockScreen({
     );
     if (found) return found;
     if (
+      !stockQuery.isSuccess &&
       cachedHistoryRow &&
       (cachedHistoryRow.rowId === urlItemId ||
         (cachedHistoryRow.unitId && String(cachedHistoryRow.unitId) === urlItemId))
@@ -339,7 +340,23 @@ export function StockScreen({
       return cachedHistoryRow;
     }
     return null;
-  }, [urlItemId, stockQuery.data?.rows, cachedHistoryRow]);
+  }, [urlItemId, stockQuery.data?.rows, stockQuery.isSuccess, cachedHistoryRow]);
+
+  useEffect(() => {
+    if (!urlItemId) return;
+    if (stockQuery.isLoading || stockQuery.isFetching || !stockQuery.isSuccess) return;
+    if (!historyRow) {
+      setCachedHistoryRow(null);
+      closeItemInUrl();
+    }
+  }, [
+    urlItemId,
+    stockQuery.isLoading,
+    stockQuery.isFetching,
+    stockQuery.isSuccess,
+    historyRow,
+    closeItemInUrl,
+  ]);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
   const [stockTab, setStockTab] = usePersistedState<'products' | 'services' | 'documents'>('crm_page_stock_tab', 'products');
   const stockDocsCountQuery = useStockDocuments(staff, true);

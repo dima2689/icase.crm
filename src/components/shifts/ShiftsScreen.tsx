@@ -256,11 +256,51 @@ export function ShiftsScreen({
     return (
       allShiftsHistory.find((s) => String(s.id) === rawId) ??
       (currentShift && String(currentShift.id) === rawId ? currentShift : null) ??
-      (cachedInspectShift && String(cachedInspectShift.id) === rawId
+      (!shiftsHistoryQuery.isSuccess &&
+      cachedInspectShift &&
+      String(cachedInspectShift.id) === rawId
         ? cachedInspectShift
         : null)
     );
-  }, [urlShiftEntityId, selectedReceipt, allShiftsHistory, currentShift, cachedInspectShift]);
+  }, [
+    urlShiftEntityId,
+    selectedReceipt,
+    allShiftsHistory,
+    currentShift,
+    shiftsHistoryQuery.isSuccess,
+    cachedInspectShift,
+  ]);
+
+  useEffect(() => {
+    if (!urlShiftEntityId) return;
+    if (
+      receiptsQuery.isLoading ||
+      receiptsQuery.isFetching ||
+      !receiptsQuery.isSuccess ||
+      shiftsHistoryQuery.isLoading ||
+      shiftsHistoryQuery.isFetching ||
+      !shiftsHistoryQuery.isSuccess ||
+      currentShiftQuery.isLoading
+    ) {
+      return;
+    }
+    if (!selectedReceipt && !inspectOpsShift) {
+      setCachedInspectShift(null);
+      closeShiftEntityInUrl();
+    }
+  }, [
+    urlShiftEntityId,
+    receiptsQuery.isLoading,
+    receiptsQuery.isFetching,
+    receiptsQuery.isSuccess,
+    shiftsHistoryQuery.isLoading,
+    shiftsHistoryQuery.isFetching,
+    shiftsHistoryQuery.isSuccess,
+    currentShiftQuery.isLoading,
+    selectedReceipt,
+    inspectOpsShift,
+    closeShiftEntityInUrl,
+  ]);
 
   const filteredReceipts = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();

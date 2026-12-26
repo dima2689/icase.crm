@@ -39,6 +39,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { usePreorders } from '../api/preorders';
+import { useResponsive } from '../hooks/useResponsive';
 import { useCurrentShift } from '../api/shifts';
 import {
   type AppSectionKey,
@@ -162,6 +163,7 @@ export function CrmAppShell({
   const [mobileNavOpened, { toggle: toggleMobileNav, close: closeMobileNav }] = useDisclosure(false);
   const [openShiftModal, { open: showOpenShiftModal, close: hideOpenShiftModal }] = useDisclosure(false);
   const { online: isOnline } = useCrmNetworkStatus();
+  const { isMobile } = useResponsive();
   const [signingOut, setSigningOut] = useState(false);
   const [logoutWarningCount, setLogoutWarningCount] = useState<number | null>(null);
 
@@ -536,6 +538,7 @@ export function CrmAppShell({
 
       <Modal
         closeOnClickOutside={false}
+        fullScreen={isMobile}
         opened={logoutWarningCount !== null}
         onClose={() => setLogoutWarningCount(null)}
         centered

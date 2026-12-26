@@ -632,7 +632,7 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
         textSchema('warranty_note', 3.5, 34.4, 63, 3.4, {
           fontSize: 5.5,
           fontColor: '#475569',
-          content: 'Официальная проверка · Trade-In · Рассрочка · Гарантия магазина',
+          content: 'Официальная проверка · Trade-In · Гарантия магазина',
           readOnly: true,
         }),
       ],

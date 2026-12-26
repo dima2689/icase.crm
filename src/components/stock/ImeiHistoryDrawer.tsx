@@ -870,6 +870,7 @@ export function ImeiHistoryDrawer({
       </Drawer>
 
       <Modal
+        closeOnClickOutside={false}
         opened={Boolean(zoomedPhotoUrl)}
         onClose={() => setZoomedPhotoUrl(null)}
         title="Фотография устройства"

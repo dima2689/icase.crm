@@ -925,6 +925,7 @@ export function RepairDetailsDrawer({
 
       {/* Lightbox-модалка увеличения фото состояния до ремонта */}
       <Modal
+        closeOnClickOutside={false}
         opened={Boolean(previewPhotoUrl)}
         onClose={() => setPreviewPhotoUrl(null)}
         fullScreen={isMobile}

@@ -217,5 +217,12 @@ test.describe('Навигация по всем экранам и переклю
     await expect(receiveModal).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(receiveModal).toBeHidden();
+
+    // 6. Если в URL передан ID удалённого/списанного объекта — параметр чисто очищается без зависаний
+    const origin = new URL(page.url()).origin;
+    await page.goto(`${origin}/?item=deleted-ghost-99999#stock`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main')).toContainText('Apple iPhone 16 Pro 256GB');
+    await expect.poll(() => page.url()).not.toContain('item=deleted-ghost-99999');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 });
