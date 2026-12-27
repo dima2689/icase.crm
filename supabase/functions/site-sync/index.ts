@@ -132,8 +132,11 @@ Deno.serve(async (req) => {
   }
 
   const action = typeof body.action === "string" ? body.action : "";
+  const isStaffProxyStatusAllowed =
+    isAuthenticated && staffRole !== null && action === "ext_get_proxy_status";
   const isBackgroundStaffAllowed =
     isAdminAllowed ||
+    isStaffProxyStatusAllowed ||
     (staffRole !== null && ["storekeeper", "seller"].includes(staffRole) && action === "woo_background_trigger");
 
   if (!isBackgroundStaffAllowed) {
@@ -492,6 +495,22 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // ── 2a. Безопасная проверка статуса серверных ключей прокси (только boolean-флаги, без секретов) ──
+    if (action === "ext_get_proxy_status") {
+      const { data: stRow } = await db.from("settings").select("site_fields").eq("id", 1).maybeSingle();
+      const curFields = (
+        stRow?.site_fields && typeof stRow.site_fields === "object" ? stRow.site_fields : {}
+      ) as Record<string, unknown>;
+      const stored = decryptExtProxySecrets(curFields._ext_proxy_encrypted_creds, serviceRoleKey);
+      const envTg = (Deno.env.get("TELEGRAM_BOT_TOKEN") || "").trim();
+      return json({
+        ok: true,
+        hasWpCredentials: Boolean(stored.wpUsername && stored.wpAppPassword),
+        hasTelegramBotToken: Boolean(stored.telegramBotToken || envTg),
+        telegramSource: stored.telegramBotToken ? "encrypted_db" : envTg ? "env" : "none",
+      });
+    }
+
     // ── 2b. Сохранение зашифрованных серверных ключей прокси (/ext/wp-media и /ext/telegram) ──
     if (action === "ext_save_proxy_secrets") {
       if (!isAdminAllowed) return json({ error: "Нет доступа" }, 403);
@@ -500,6 +519,16 @@ Deno.serve(async (req) => {
         stRow?.site_fields && typeof stRow.site_fields === "object" ? stRow.site_fields : {}
       ) as Record<string, unknown>;
       const prev = decryptExtProxySecrets(curFields._ext_proxy_encrypted_creds, serviceRoleKey);
+      const rawTgToken =
+        typeof body.telegramBotToken === "string"
+          ? body.telegramBotToken.trim().replace(/^bot(\d+:)/i, "$1")
+          : "";
+      const nextTelegramToken =
+        body.clearTelegramBotToken === true
+          ? ""
+          : rawTgToken
+            ? rawTgToken
+            : prev.telegramBotToken;
       const merged = {
         siteUrl:
           typeof body.siteUrl === "string" && body.siteUrl.trim() ? body.siteUrl.trim() : prev.siteUrl,
@@ -511,10 +540,7 @@ Deno.serve(async (req) => {
           typeof body.wpAppPassword === "string" && body.wpAppPassword.trim()
             ? body.wpAppPassword.trim()
             : prev.wpAppPassword,
-        telegramBotToken:
-          typeof body.telegramBotToken === "string" && body.telegramBotToken.trim()
-            ? body.telegramBotToken.trim()
-            : prev.telegramBotToken,
+        telegramBotToken: nextTelegramToken,
       };
       const nextFields = {
         ...curFields,
@@ -525,10 +551,12 @@ Deno.serve(async (req) => {
         .update({ site_fields: nextFields })
         .eq("id", 1);
       if (updErr) throw new Error(updErr.message);
+      const envTg = (Deno.env.get("TELEGRAM_BOT_TOKEN") || "").trim();
       return json({
         ok: true,
         hasWpCredentials: Boolean(merged.wpUsername && merged.wpAppPassword),
-        hasTelegramBotToken: Boolean(merged.telegramBotToken),
+        hasTelegramBotToken: Boolean(merged.telegramBotToken || envTg),
+        telegramSource: merged.telegramBotToken ? "encrypted_db" : envTg ? "env" : "none",
       });
     }
 

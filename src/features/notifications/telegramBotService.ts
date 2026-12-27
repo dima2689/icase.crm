@@ -1,4 +1,5 @@
 import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
+import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import {
   bootstrapOwnerExtProxySecretsOnce,
   getExtProxyAuthHeaders,
@@ -8,7 +9,9 @@ import {
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export const TELEGRAM_ALERTS_STORAGE_KEY = 'crm_telegram_alerts_config';
+export const TELEGRAM_ALERTS_UPDATED_EVENT = 'crm-telegram-alerts-config-updated';
 export const EXT_TELEGRAM_PROXY_BASE = '/ext/telegram';
+export const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
 
 function isTelegramProxyDefaultEnabled(): boolean {
   return isServerExtProxyPreferred();
@@ -41,6 +44,7 @@ export interface TelegramAlertsEventsConfig {
   onPreorder: boolean;
   onTradeIn: boolean;
   onWriteOff: boolean;
+  onStockTransfer: boolean;
 }
 
 export interface TelegramAlertsConfig {
@@ -48,6 +52,7 @@ export interface TelegramAlertsConfig {
   botToken: string;
   chatId: string;
   discountThresholdPercent: number;
+  hasServerBotToken?: boolean;
   events: TelegramAlertsEventsConfig;
 }
 
@@ -57,11 +62,27 @@ export interface SendTelegramAlertResult {
   sentCount?: number;
 }
 
+export interface TelegramBotIdentity {
+  id: number;
+  username: string;
+  firstName: string;
+  canJoinGroups?: boolean;
+}
+
+export interface VerifyTelegramBotResult {
+  ok: boolean;
+  bot?: TelegramBotIdentity;
+  viaProxy?: boolean;
+  unconfigured?: boolean;
+  error?: string;
+}
+
 export const DEFAULT_TELEGRAM_ALERTS_CONFIG: TelegramAlertsConfig = {
   enabled: false,
   botToken: '',
   chatId: '',
   discountThresholdPercent: 10,
+  hasServerBotToken: false,
   events: {
     onShiftOpen: true,
     onShiftClose: true,
@@ -71,6 +92,7 @@ export const DEFAULT_TELEGRAM_ALERTS_CONFIG: TelegramAlertsConfig = {
     onPreorder: true,
     onTradeIn: true,
     onWriteOff: true,
+    onStockTransfer: true,
   },
 };
 
@@ -89,12 +111,108 @@ function formatMoneyPlain(amount: number | null | undefined): string {
   return formatMoney(amount ?? 0).replace(/[\u00A0\u202F]/g, ' ');
 }
 
+/**
+ * Преобразует ссылки вида `https://t.me/iCase152` или `t.me/iCase152` в `@iCase152`,
+ * сохраняя числовые ID чатов (`123456789`, `-1001234567890`) и `@username` без изменений.
+ */
+export function normalizeTelegramTargetId(rawTarget: string): string {
+  const trimmed = String(rawTarget ?? '').trim();
+  if (!trimmed) return '';
+  const linkMatch = /^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/([A-Za-z][A-Za-z0-9_]{3,31})\/?(?:[?#].*)?$/i.exec(
+    trimmed,
+  );
+  if (linkMatch && linkMatch[1].toLowerCase() !== 'joinchat') {
+    return `@${linkMatch[1]}`;
+  }
+  return trimmed;
+}
+
+export function normalizeTelegramLinksInText(rawText: string): string {
+  return String(rawText ?? '').replace(
+    /(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/([A-Za-z][A-Za-z0-9_]{3,31})\/?(?:\?[^\s,;]*)?/gi,
+    (full, handle: string) => (handle.toLowerCase() === 'joinchat' ? full : `@${handle}`),
+  );
+}
+
 export function parseTelegramChatIds(rawChatId: string): string[] {
   const parts = String(rawChatId ?? '')
     .split(/[,;\s]+/)
-    .map((s) => s.trim())
+    .map((s) => normalizeTelegramTargetId(s))
     .filter(Boolean);
   return Array.from(new Set(parts));
+}
+
+export function isValidTelegramTargetFormat(target: string): boolean {
+  if (/^-?\d{5,20}$/.test(target)) return true;
+  if (/^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(target)) return true;
+  return false;
+}
+
+export function validateTelegramChatTargets(rawChatId: string): {
+  validIds: string[];
+  invalidIds: string[];
+} {
+  const all = parseTelegramChatIds(rawChatId);
+  const validIds: string[] = [];
+  const invalidIds: string[] = [];
+  for (const item of all) {
+    if (isValidTelegramTargetFormat(item)) {
+      validIds.push(item);
+    } else {
+      invalidIds.push(item);
+    }
+  }
+  return { validIds, invalidIds };
+}
+
+/**
+ * Безопасно ограничивает длину HTML-сообщения Telegram лимитом 4096 символов,
+ * не обрывая открытые HTML-теги (`<b>`, `<code>`, `<i>`, `<pre>`, `<a>`) и HTML-сущности (`&amp;`).
+ */
+export function truncateTelegramHtmlSafely(
+  messageHtml: string,
+  maxLength = TELEGRAM_MAX_MESSAGE_LENGTH,
+): string {
+  const text = String(messageHtml ?? '');
+  if (text.length <= maxLength) return text;
+
+  const suffix = '\n… (сокращено)';
+  const tagCloseReserve = 48;
+  const budget = Math.max(64, maxLength - suffix.length - tagCloseReserve);
+  let sliceEnd = budget;
+
+  const lastNewline = text.lastIndexOf('\n', budget);
+  if (lastNewline > Math.floor(budget * 0.55)) {
+    sliceEnd = lastNewline;
+  }
+
+  let cut = text.slice(0, sliceEnd);
+  // Убираем возможный оборванный тег `<...` или сущность `&...` на границе среза
+  cut = cut.replace(/<[^>]*$/, '').replace(/&[A-Za-z0-9#]*$/, '');
+
+  const openStack: string[] = [];
+  const tagRe = /<(\/?)(b|strong|i|em|u|s|code|pre|a)(?:\s[^>]*)?>/gi;
+  let match: RegExpExecArray | null = tagRe.exec(cut);
+  while (match !== null) {
+    const isClosing = match[1] === '/';
+    const tagName = match[2].toLowerCase();
+    if (!isClosing) {
+      openStack.push(tagName);
+    } else {
+      const lastIdx = openStack.lastIndexOf(tagName);
+      if (lastIdx >= 0) {
+        openStack.splice(lastIdx, 1);
+      }
+    }
+    match = tagRe.exec(cut);
+  }
+
+  const closingTags = openStack
+    .reverse()
+    .map((t) => `</${t}>`)
+    .join('');
+
+  return `${cut}${closingTags}${suffix}`;
 }
 
 function normalizeBotToken(rawToken: string): string {
@@ -130,7 +248,7 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
     const ev = (parsed.events ?? {}) as Partial<TelegramAlertsEventsConfig>;
     const resolvedToken =
       !isClientSecretAccessBlocked() && typeof parsed.botToken === 'string'
-        ? parsed.botToken.trim()
+        ? normalizeBotToken(parsed.botToken)
         : '';
     if (resolvedToken) {
       bootstrapOwnerExtProxySecretsOnce({ telegramBotToken: resolvedToken });
@@ -138,8 +256,9 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
     return {
       enabled: Boolean(parsed.enabled),
       botToken: resolvedToken,
-      chatId: typeof parsed.chatId === 'string' ? parsed.chatId.trim() : '',
+      chatId: typeof parsed.chatId === 'string' ? normalizeTelegramLinksInText(parsed.chatId).trim() : '',
       discountThresholdPercent: clampDiscountThreshold(parsed.discountThresholdPercent),
+      hasServerBotToken: Boolean(parsed.hasServerBotToken || resolvedToken),
       events: {
         onShiftOpen: ev.onShiftOpen !== undefined ? Boolean(ev.onShiftOpen) : true,
         onShiftClose: ev.onShiftClose !== undefined ? Boolean(ev.onShiftClose) : true,
@@ -149,6 +268,7 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
         onPreorder: ev.onPreorder !== undefined ? Boolean(ev.onPreorder) : true,
         onTradeIn: ev.onTradeIn !== undefined ? Boolean(ev.onTradeIn) : true,
         onWriteOff: ev.onWriteOff !== undefined ? Boolean(ev.onWriteOff) : true,
+        onStockTransfer: ev.onStockTransfer !== undefined ? Boolean(ev.onStockTransfer) : true,
       },
     };
   } catch {
@@ -159,12 +279,27 @@ export function loadTelegramAlertsConfig(): TelegramAlertsConfig {
   }
 }
 
-export function saveTelegramAlertsConfig(config: TelegramAlertsConfig): TelegramAlertsConfig {
+export interface SaveTelegramAlertsOptions {
+  skipCloudSync?: boolean;
+  clearServerToken?: boolean;
+}
+
+export function saveTelegramAlertsConfig(
+  config: TelegramAlertsConfig,
+  options?: SaveTelegramAlertsOptions,
+): TelegramAlertsConfig {
+  const prevStored = loadTelegramAlertsConfig();
+  const cleanToken = options?.clearServerToken ? '' : normalizeBotToken(config.botToken);
+  const nextHasServerToken = options?.clearServerToken
+    ? false
+    : Boolean(cleanToken || config.hasServerBotToken || prevStored.hasServerBotToken);
+
   const normalized: TelegramAlertsConfig = {
     enabled: Boolean(config.enabled),
-    botToken: String(config.botToken ?? '').trim(),
-    chatId: String(config.chatId ?? '').trim(),
+    botToken: isClientSecretAccessBlocked() ? '' : cleanToken,
+    chatId: normalizeTelegramLinksInText(String(config.chatId ?? '')).trim(),
     discountThresholdPercent: clampDiscountThreshold(config.discountThresholdPercent),
+    hasServerBotToken: nextHasServerToken,
     events: {
       onShiftOpen: Boolean(config.events.onShiftOpen),
       onShiftClose: Boolean(config.events.onShiftClose),
@@ -174,15 +309,29 @@ export function saveTelegramAlertsConfig(config: TelegramAlertsConfig): Telegram
       onPreorder: Boolean(config.events.onPreorder),
       onTradeIn: Boolean(config.events.onTradeIn),
       onWriteOff: Boolean(config.events.onWriteOff),
+      onStockTransfer:
+        config.events.onStockTransfer !== undefined ? Boolean(config.events.onStockTransfer) : true,
     },
   };
-  try {
-    localStorage.setItem(TELEGRAM_ALERTS_STORAGE_KEY, JSON.stringify(normalized));
-    if (normalized.botToken) {
-      syncExtProxySecretsToServer({ telegramBotToken: normalized.botToken });
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TELEGRAM_ALERTS_STORAGE_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent(TELEGRAM_ALERTS_UPDATED_EVENT));
+      if (!options?.skipCloudSync) {
+        pushCloudUiSetting('telegram_alerts', {
+          ...normalized,
+          botToken: '',
+        });
+      }
+      if (options?.clearServerToken) {
+        syncExtProxySecretsToServer({ clearTelegramBotToken: true });
+      } else if (cleanToken) {
+        syncExtProxySecretsToServer({ telegramBotToken: cleanToken });
+      }
+    } catch {
+      // Игнорируем переполнение localStorage, чтобы не блокировать интерфейс
     }
-  } catch {
-    // Игнорируем переполнение localStorage, чтобы не блокировать интерфейс
   }
   return normalized;
 }
@@ -194,6 +343,9 @@ function humanizeTelegramApiError(
 ): string {
   const desc = (description ?? '').trim();
   const lower = desc.toLowerCase();
+  if (status === 503 && lower.includes('токен')) {
+    return desc;
+  }
   if (status === 401 || lower.includes('unauthorized')) {
     return 'Неверный Bot Token (401 Unauthorized). Проверьте токен от @BotFather.';
   }
@@ -201,7 +353,7 @@ function humanizeTelegramApiError(
     return 'Bot Token не найден в Telegram API (404). Проверьте правильность токена.';
   }
   if (lower.includes('chat not found')) {
-    return `Чат «${chatId}» не найден. Откройте бота в Telegram и нажмите /start (или добавьте бота в группу).`;
+    return `Чат «${chatId}» не найден. Откройте бота в Telegram и нажмите /start (или добавьте бота администратором в группу/канал).`;
   }
   if (lower.includes('bot was blocked')) {
     return `Бот заблокирован пользователем с Chat ID «${chatId}».`;
@@ -210,6 +362,142 @@ function humanizeTelegramApiError(
     return `Ошибка HTML-разметки сообщения: ${desc}`;
   }
   return desc ? `Chat ID ${chatId}: ${desc} (HTTP ${status})` : `Ошибка Telegram API (HTTP ${status})`;
+}
+
+/**
+ * Проверяет живое подключение к Telegram Bot API через серверный Zero-CORS прокси `/ext/telegram/getMe`
+ * (с прозрачным fallback на `api.telegram.org/bot<TOKEN>/getMe`, если передан токен на локальном стенде).
+ */
+export async function verifyTelegramBotConnection(options?: {
+  botToken?: string;
+  useServerProxy?: boolean;
+  fetcher?: typeof fetch;
+}): Promise<VerifyTelegramBotResult> {
+  const fetcher: typeof fetch =
+    options?.fetcher ?? ((input, init) => globalThis.fetch(input, init));
+  const stored = loadTelegramAlertsConfig();
+  const explicitToken =
+    options?.botToken !== undefined ? normalizeBotToken(options.botToken) : '';
+  const token = explicitToken || normalizeBotToken(stored.botToken);
+  const preferProxy = Boolean(options?.useServerProxy ?? isTelegramProxyDefaultEnabled());
+
+  const proxyEndpoint = `${EXT_TELEGRAM_PROXY_BASE}/getMe`;
+  const directEndpoint = token ? `https://api.telegram.org/bot${token}/getMe` : '';
+
+  const candidateEndpoints =
+    preferProxy || !directEndpoint
+      ? [proxyEndpoint, ...(directEndpoint ? [directEndpoint] : [])]
+      : [directEndpoint, proxyEndpoint];
+
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 7000);
+
+  try {
+    let sawUnconfiguredProxy = false;
+
+    for (let idx = 0; idx < candidateEndpoints.length; idx += 1) {
+      const endpoint = candidateEndpoints[idx];
+      const isProxyUrl = endpoint.startsWith('/');
+
+      try {
+        const proxyAuth = isProxyUrl ? await getExtProxyAuthHeaders() : {};
+        const res = await fetcher(endpoint, {
+          method: 'GET',
+          headers: {
+            ...proxyAuth,
+          },
+          signal: controller.signal,
+        });
+        const rawBody = await res.text();
+
+        if (res.status === 503 && isProxyUrl) {
+          sawUnconfiguredProxy = true;
+        }
+
+        if (
+          isProxyUrl &&
+          (isTelegramProxyRouteMissing(res, res.headers.get('content-type') || '', rawBody) ||
+            ((res.status === 401 || res.status === 403) && Boolean(explicitToken)))
+        ) {
+          if (idx + 1 < candidateEndpoints.length) {
+            continue;
+          }
+          if (!token) {
+            return {
+              ok: false,
+              unconfigured: true,
+              error:
+                'Токен Telegram-бота ещё не сохранён на сервере. Вставьте Bot Token от @BotFather и сохраните настройки.',
+            };
+          }
+        }
+
+        let payload: {
+          ok?: boolean;
+          description?: string;
+          error?: string;
+          result?: {
+            id?: number;
+            username?: string;
+            first_name?: string;
+            can_join_groups?: boolean;
+          };
+        } | null = null;
+        try {
+          payload = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+          payload = null;
+        }
+
+        if (!res.ok || !payload?.ok || !payload.result) {
+          const errDesc = payload?.description || payload?.error;
+          return {
+            ok: false,
+            unconfigured: sawUnconfiguredProxy && !token,
+            error: humanizeTelegramApiError('getMe', res.status, errDesc),
+          };
+        }
+
+        return {
+          ok: true,
+          viaProxy: isProxyUrl,
+          bot: {
+            id: Number(payload.result.id ?? 0),
+            username: String(payload.result.username ?? ''),
+            firstName: String(payload.result.first_name ?? 'Telegram Bot'),
+            canJoinGroups: payload.result.can_join_groups,
+          },
+        };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return {
+            ok: false,
+            error: 'Превышено время ожидания ответа от Telegram API (getMe).',
+          };
+        }
+        if (err instanceof TypeError && idx + 1 < candidateEndpoints.length) {
+          continue;
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof TypeError
+              ? 'Не удалось подключиться к Telegram API (проверьте интернет или серверный прокси /ext/telegram).'
+              : err instanceof Error
+                ? err.message
+                : String(err),
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      unconfigured: true,
+      error: 'Укажите Bot Token от @BotFather для подключения бота.',
+    };
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
 }
 
 /**
@@ -242,6 +530,9 @@ export async function sendTelegramAlert(
     }
 
     const token = normalizeBotToken(effective.botToken);
+    const hasExplicitOverrideToken = Boolean(
+      overrideConfig?.botToken && normalizeBotToken(overrideConfig.botToken),
+    );
     const preferProxy = Boolean(
       overrideConfig?.useServerProxy ?? isTelegramProxyDefaultEnabled(),
     );
@@ -250,6 +541,8 @@ export async function sendTelegramAlert(
     if (chatIds.length === 0) {
       return { ok: false, error: 'Не указан Chat ID получателя (узнайте свой ID через @userinfobot)' };
     }
+
+    const safeHtml = truncateTelegramHtmlSafely(messageHtml, TELEGRAM_MAX_MESSAGE_LENGTH);
 
     const proxyEndpoint = `${EXT_TELEGRAM_PROXY_BASE}/sendMessage`;
     const directEndpoint = token ? `https://api.telegram.org/bot${token}/sendMessage` : '';
@@ -264,7 +557,7 @@ export async function sendTelegramAlert(
         const timeoutId = globalThis.setTimeout(() => controller.abort(), 8000);
         const bodyJson = JSON.stringify({
           chat_id: targetChatId,
-          text: messageHtml,
+          text: safeHtml,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
         });
@@ -288,27 +581,37 @@ export async function sendTelegramAlert(
               });
 
               const rawBody = await res.text();
-              if (isProxyUrl && isTelegramProxyRouteMissing(res, res.headers.get('content-type') || '', rawBody)) {
+              if (
+                isProxyUrl &&
+                (isTelegramProxyRouteMissing(res, res.headers.get('content-type') || '', rawBody) ||
+                  ((res.status === 401 || res.status === 403) && hasExplicitOverrideToken))
+              ) {
                 if (idx + 1 < candidateEndpoints.length) {
                   continue;
                 }
                 if (!token) {
                   throw new Error(
-                    'Не указан Bot Token (получите токен у @BotFather или активируйте серверный прокси /ext/telegram в Nginx)',
+                    'Не указан Bot Token (сохраните токен от @BotFather в Настройках → Telegram)',
                   );
                 }
               }
 
-              let payload: { ok?: boolean; description?: string } | null = null;
+              let payload: { ok?: boolean; description?: string; error?: string } | null = null;
               try {
-                payload = rawBody ? (JSON.parse(rawBody) as { ok?: boolean; description?: string }) : null;
+                payload = rawBody
+                  ? (JSON.parse(rawBody) as { ok?: boolean; description?: string; error?: string })
+                  : null;
               } catch {
                 payload = null;
               }
 
               if (!res.ok || !payload?.ok) {
                 throw new Error(
-                  humanizeTelegramApiError(targetChatId, res.status, payload?.description),
+                  humanizeTelegramApiError(
+                    targetChatId,
+                    res.status,
+                    payload?.description || payload?.error,
+                  ),
                 );
               }
               return targetChatId;
@@ -638,13 +941,23 @@ export function formatTestTelegramHtml(storeName = 'iCase CRM', actorName = 'В�
 
 /* ── Безопасные асинхронные триггеры (fire-and-forget, 0 сетевых запросов при выкл.) ── */
 
+export function canDispatchTelegramWithConfig(
+  cfg: Pick<TelegramAlertsConfig, 'botToken' | 'hasServerBotToken'>,
+): boolean {
+  return Boolean(
+    cfg.botToken.trim() ||
+      cfg.hasServerBotToken ||
+      isTelegramProxyDefaultEnabled(),
+  );
+}
+
 function shouldDispatchEvent(
   cfg: TelegramAlertsConfig,
   eventKey: keyof TelegramAlertsEventsConfig,
 ): boolean {
   if (!cfg.enabled) return false;
   if (!cfg.events[eventKey]) return false;
-  if (!cfg.botToken.trim()) return false;
+  if (!canDispatchTelegramWithConfig(cfg)) return false;
   if (parseTelegramChatIds(cfg.chatId).length === 0) return false;
   return true;
 }
@@ -749,7 +1062,7 @@ export async function notifyTelegramWriteOff(
   payload: TelegramWriteOffAlertPayload,
 ): Promise<SendTelegramAlertResult> {
   const cfg = loadTelegramAlertsConfig();
-  if (!cfg.enabled || !cfg.events.onWriteOff) {
+  if (!shouldDispatchEvent(cfg, 'onWriteOff')) {
     return { ok: false, error: 'disabled' };
   }
   const lines = payload.items.slice(0, 12).map((item) => {
@@ -820,9 +1133,7 @@ export function notifyTelegramStockTransfer(
 ): void {
   try {
     const cfg = loadTelegramAlertsConfig();
-    if (!cfg.enabled) return;
-    if (!cfg.botToken.trim()) return;
-    if (parseTelegramChatIds(cfg.chatId).length === 0) return;
+    if (!shouldDispatchEvent(cfg, 'onStockTransfer')) return;
     void sendTelegramAlert(formatStockTransferTelegramHtml(payload), cfg);
   } catch {
     // fire-and-forget

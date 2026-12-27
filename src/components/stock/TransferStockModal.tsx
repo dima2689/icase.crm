@@ -22,7 +22,8 @@ import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
 import { filterOperationalWarehouses, formatOperationalWarehouseLabel, useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
-import type { StockRow, WarehouseRecord } from '../../api/types';
+import type { StaffProfile, StockRow, WarehouseRecord } from '../../api/types';
+import { notifyTelegramStockTransfer } from '../../features/notifications/telegramBotService';
 import { normalizeTransferScanCode } from '../../features/stock/QuickTransferModal';
 import {
   areProductBarcodesEquivalent,
@@ -36,6 +37,7 @@ import { TransferStockSchema, type TransferFormValues } from '../../validators/t
 interface TransferStockModalProps {
   opened: boolean;
   onClose: () => void;
+  staff?: StaffProfile | null;
   initialRows: StockRow[];
   allInStockRows: StockRow[];
   warehouses: WarehouseRecord[];
@@ -46,6 +48,7 @@ interface TransferStockModalProps {
 export function TransferStockModal({
   opened,
   onClose,
+  staff = null,
   initialRows,
   allInStockRows,
   warehouses: rawWarehousesProp,
@@ -243,10 +246,27 @@ export function TransferStockModal({
         items: values.items,
       });
 
+      const totalUnitsMoved = values.items.reduce((a, b) => a + b.qty, 0);
+      const fromWh = warehouses.find((w) => String(w.id) === String(values.fromWarehouseId));
+      const toWh = warehouses.find((w) => String(w.id) === String(values.toWarehouseId));
+
       notifications.show({
         color: 'teal',
         title: `Перемещение №${res.docNum} проведено`,
-        message: `Перемещено позиций: ${values.items.reduce((a, b) => a + b.qty, 0)} шт.`,
+        message: `Перемещено позиций: ${totalUnitsMoved} шт.`,
+      });
+
+      notifyTelegramStockTransfer({
+        fromLocation: fromWh?.pointName || fromWh?.name || 'Склад отправления',
+        toLocation: toWh?.pointName || toWh?.name || 'Склад назначения',
+        staffName: staff?.fullName || 'Сотрудник склада',
+        docNum: res.docNum,
+        items: values.items.map((it) => ({
+          model: it.model,
+          code: it.imei || undefined,
+          qty: it.qty,
+        })),
+        totalUnits: totalUnitsMoved,
       });
 
       onTransferred?.();

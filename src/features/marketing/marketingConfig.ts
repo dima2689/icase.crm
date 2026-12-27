@@ -3,7 +3,10 @@ import { pushCloudUiSetting } from '../settings/cloudConfigSync';
 import type { StockRow } from '../../api/types';
 import { syncExtProxySecretsToServer } from '../../utils/extProxyAuth';
 import { getLocationOverrideById } from '../locations/useVisibleLocations';
-import { loadTelegramAlertsConfig } from '../notifications/telegramBotService';
+import {
+  loadTelegramAlertsConfig,
+  normalizeTelegramTargetId,
+} from '../notifications/telegramBotService';
 
 export const MARKETING_CONFIG_STORAGE_KEY = 'crm_marketing_export_config_v1';
 export const MARKETING_UPDATED_EVENT = 'crm-marketing-config-updated';
@@ -13,8 +16,9 @@ export type AvitoListingFeeMode = 'Package' | 'PackageSingle' | 'Single';
 export interface MarketingExportConfig {
   // 1. Telegram-канал
   channelId: string;
-  /** Опциональный отдельный токен бота для канала; если пуст — берётся botToken из crm_telegram_alerts_config */
+  /** Опциональный отдельный токен бота для канала; если пуст — берётся botToken из crm_telegram_alerts_config или серверного прокси */
   customBotToken: string;
+  hasServerBotToken?: boolean;
   storeName: string;
   storeAddress: string;
   managerContact: string;
@@ -82,9 +86,10 @@ export function createDefaultMarketingConfig(): MarketingExportConfig {
   return {
     channelId: '',
     customBotToken: '',
+    hasServerBotToken: false,
     storeName: 'iCase',
     storeAddress: 'Дзержинск, ТЦ Союз, Циолковского 76А, 1 этаж',
-    managerContact: '@icase_manager',
+    managerContact: '@iCase152',
     newPostTemplate: DEFAULT_NEW_POST_TEMPLATE,
     usedPostTemplate: DEFAULT_USED_POST_TEMPLATE,
     avitoAddress: 'Нижегородская область, Дзержинск, проспект Циолковского, 76А',
@@ -113,6 +118,18 @@ function sanitizePublishedMap(raw: unknown): Record<string, string> {
   return out;
 }
 
+export function normalizeTelegramChannelId(rawChannel: string): string {
+  return normalizeTelegramTargetId(rawChannel);
+}
+
+export function normalizeTelegramBotToken(rawToken: string): string {
+  const trimmed = String(rawToken ?? '').trim();
+  if (/^bot\d+:/i.test(trimmed)) {
+    return trimmed.slice(3);
+  }
+  return trimmed;
+}
+
 export function loadMarketingConfig(): MarketingExportConfig {
   const defaults = createDefaultMarketingConfig();
   if (typeof window === 'undefined') return defaults;
@@ -123,12 +140,18 @@ export function loadMarketingConfig(): MarketingExportConfig {
     const parsed = JSON.parse(raw) as Partial<MarketingExportConfig>;
     if (!parsed || typeof parsed !== 'object') return defaults;
 
+    const resolvedCustomToken =
+      !isClientSecretAccessBlocked() && typeof parsed.customBotToken === 'string'
+        ? normalizeTelegramBotToken(parsed.customBotToken)
+        : '';
+
     return {
-      channelId: typeof parsed.channelId === 'string' ? parsed.channelId.trim() : defaults.channelId,
-      customBotToken:
-        !isClientSecretAccessBlocked() && typeof parsed.customBotToken === 'string'
-          ? parsed.customBotToken.trim()
-          : '',
+      channelId:
+        typeof parsed.channelId === 'string'
+          ? normalizeTelegramChannelId(parsed.channelId)
+          : defaults.channelId,
+      customBotToken: resolvedCustomToken,
+      hasServerBotToken: Boolean(parsed.hasServerBotToken || resolvedCustomToken),
       storeName:
         typeof parsed.storeName === 'string' && parsed.storeName.trim()
           ? parsed.storeName.trim()
@@ -181,9 +204,16 @@ export function loadMarketingConfig(): MarketingExportConfig {
 
 export function saveMarketingConfig(next: MarketingExportConfig): MarketingExportConfig {
   const defaults = createDefaultMarketingConfig();
+  const prevStored = loadMarketingConfig();
+  const cleanCustomToken = normalizeTelegramBotToken(next.customBotToken);
+  const nextHasServerToken = Boolean(
+    cleanCustomToken || next.hasServerBotToken || prevStored.hasServerBotToken,
+  );
+
   const clean: MarketingExportConfig = {
-    channelId: String(next.channelId ?? '').trim(),
-    customBotToken: String(next.customBotToken ?? '').trim(),
+    channelId: normalizeTelegramChannelId(next.channelId),
+    customBotToken: isClientSecretAccessBlocked() ? '' : cleanCustomToken,
+    hasServerBotToken: nextHasServerToken,
     storeName: String(next.storeName ?? '').trim() || defaults.storeName,
     storeAddress: String(next.storeAddress ?? '').trim() || defaults.storeAddress,
     managerContact: String(next.managerContact ?? '').trim() || defaults.managerContact,
@@ -204,9 +234,13 @@ export function saveMarketingConfig(next: MarketingExportConfig): MarketingExpor
     try {
       window.localStorage.setItem(MARKETING_CONFIG_STORAGE_KEY, JSON.stringify(clean));
       window.dispatchEvent(new CustomEvent(MARKETING_UPDATED_EVENT));
-      pushCloudUiSetting('marketing_config', clean);
-      if (clean.customBotToken) {
-        syncExtProxySecretsToServer({ telegramBotToken: clean.customBotToken });
+      // Строго очищаем customBotToken перед записью в общий settings.fin_config.crm_ui
+      pushCloudUiSetting('marketing_config', {
+        ...clean,
+        customBotToken: '',
+      });
+      if (cleanCustomToken) {
+        syncExtProxySecretsToServer({ telegramBotToken: cleanCustomToken });
       }
     } catch {
       // ignore storage quota error
@@ -216,31 +250,29 @@ export function saveMarketingConfig(next: MarketingExportConfig): MarketingExpor
   return clean;
 }
 
-export function normalizeTelegramBotToken(rawToken: string): string {
-  const trimmed = String(rawToken ?? '').trim();
-  if (/^bot\d+:/i.test(trimmed)) {
-    return trimmed.slice(3);
-  }
-  return trimmed;
-}
-
 /**
- * Возвращает эффективный токен Telegram-бота: отдельный токен канала, либо общий botToken из Telegram-уведомлений.
+ * Возвращает эффективный токен Telegram-бота: отдельный токен канала, общий botToken из Telegram-уведомлений,
+ * либо признак настроенного серверного токена (`/ext/telegram`).
  */
 export function resolveMarketingBotToken(config?: MarketingExportConfig): {
   token: string;
-  source: 'custom' | 'shared_alerts' | 'none';
+  source: 'custom' | 'shared_alerts' | 'server_proxy' | 'none';
+  hasServerToken: boolean;
 } {
   const cfg = config ?? loadMarketingConfig();
   const custom = normalizeTelegramBotToken(cfg.customBotToken);
   if (custom) {
-    return { token: custom, source: 'custom' };
+    return { token: custom, source: 'custom', hasServerToken: true };
   }
-  const shared = normalizeTelegramBotToken(loadTelegramAlertsConfig().botToken);
+  const alertsCfg = loadTelegramAlertsConfig();
+  const shared = normalizeTelegramBotToken(alertsCfg.botToken);
   if (shared) {
-    return { token: shared, source: 'shared_alerts' };
+    return { token: shared, source: 'shared_alerts', hasServerToken: true };
   }
-  return { token: '', source: 'none' };
+  if (cfg.hasServerBotToken || alertsCfg.hasServerBotToken) {
+    return { token: '', source: 'server_proxy', hasServerToken: true };
+  }
+  return { token: '', source: 'none', hasServerToken: false };
 }
 
 export function getStockRowPublishKey(row: Pick<StockRow, 'rowId' | 'unitId' | 'imei' | 'productId'>): string {
@@ -310,7 +342,6 @@ export function extractDeviceSpecs(row: Pick<StockRow, 'model' | 'memory' | 'col
   let storageDisplay = rawMemory;
   let avitoMemorySize = '';
 
-  // Ищем объём накопителя (например 64GB, 128 ГБ, 256GB, 512 ГБ, 1TB, 1 ТБ, 2TB, либо 8/256)
   const slashMemMatch = /(?<![a-zа-яё0-9])\d{1,2}\s*\/\s*(64|128|256|512|1024)(?:\s*(?:gb|гб))?(?![a-zа-яё0-9])/iu.exec(sourceText);
   const stdMemMatch = /(?<![a-zа-яё0-9])(32|64|128|256|512|1024)\s*(gb|гб)(?![a-zа-яё0-9])/iu.exec(sourceText);
   const tbMatch = /(?<![a-zа-яё0-9])(1|2)\s*(tb|тб)(?![a-zа-яё0-9])/iu.exec(sourceText);
@@ -429,7 +460,6 @@ export function renderTelegramPostTemplate(
       return vars[key] ?? '';
     });
 
-    // Если все переменные в этой строке пустые — удаляем строку целиком, чтобы не оставалось пустых ярлыков
     if (resolvedValues.every((v) => v === '')) {
       continue;
     }

@@ -131,3 +131,30 @@ check(
   rTgOk.status === 200 && tgTarget === "https://api.telegram.org/bot123456:ABCDEF/sendMessage",
   "Кассовый алерт продавца проксируется в Telegram с серверным токеном",
 );
+
+// 6. Allowed Telegram getMe -> 200 without leaking bot token to browser
+let tgGetMeTarget = "";
+const rTgGetMe = await handleExtProxyHttpRequest({
+  req: new Request("https://crm.icase-dzr.ru/ext/telegram/getMe", {
+    method: "GET",
+  }),
+  corsHeaders: {},
+  caller: { isAuthenticated: true, staffRole: "owner", isAdmin: true },
+  siteFields,
+  dbSiteConfig: null,
+  masterKey,
+  fetcher: async (input) => {
+    tgGetMeTarget = String(input);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        result: { id: 42, is_bot: true, username: "icase_crm_bot", first_name: "iCase CRM" },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  },
+});
+check(
+  rTgGetMe.status === 200 && tgGetMeTarget === "https://api.telegram.org/bot123456:ABCDEF/getMe",
+  "Проверка подключения бота /ext/telegram/getMe проксируется с серверным AES-256-GCM токеном",
+);

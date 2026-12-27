@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -18,10 +18,12 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
+  Bot,
   Check,
   CheckCircle2,
   FileCode2,
   Info,
+  RefreshCw,
   RotateCcw,
   Send,
 } from 'lucide-react';
@@ -32,12 +34,28 @@ import {
   DEFAULT_NEW_POST_TEMPLATE,
   DEFAULT_USED_POST_TEMPLATE,
   loadMarketingConfig,
+  MARKETING_CONFIG_STORAGE_KEY,
+  MARKETING_UPDATED_EVENT,
+  normalizeTelegramBotToken,
+  normalizeTelegramChannelId,
   resolveMarketingBotToken,
   saveMarketingConfig,
   TELEGRAM_TEMPLATE_VARIABLES,
   type AvitoListingFeeMode,
   type MarketingExportConfig,
 } from '../../features/marketing/marketingConfig';
+import {
+  TELEGRAM_ALERTS_UPDATED_EVENT,
+  validateTelegramChatTargets,
+  verifyTelegramBotConnection,
+  type TelegramBotIdentity,
+} from '../../features/notifications/telegramBotService';
+import { CRM_CONFIG_BACKUP_APPLIED_EVENT } from '../../features/settings/configBackupService';
+import {
+  fetchExtProxyStatusAsync,
+  isServerExtProxyPreferred,
+  saveExtProxySecretsAsync,
+} from '../../utils/extProxyAuth';
 
 export interface MarketingExportSettingsTabProps {
   staff: StaffProfile;
@@ -52,21 +70,145 @@ const LISTING_FEE_OPTIONS: Array<{ value: AvitoListingFeeMode; label: string }> 
 export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTabProps) {
   const perms = usePermissions(staff);
   const [form, setForm] = useState<MarketingExportConfig>(() => loadMarketingConfig());
+  const [alertsTick, setAlertsTick] = useState(0);
+  const [serverProxyReady, setServerProxyReady] = useState<boolean>(
+    () => Boolean(loadMarketingConfig().hasServerBotToken),
+  );
+  const [verifiedBot, setVerifiedBot] = useState<TelegramBotIdentity | null>(null);
+  const [verifyingBot, setVerifyingBot] = useState<boolean>(false);
 
-  const tokenInfo = useMemo(() => resolveMarketingBotToken(form), [form]);
+  const selfSavingRef = useRef(false);
+
+  const reloadMarketingFromStorage = useCallback(() => {
+    if (selfSavingRef.current) return;
+    const fresh = loadMarketingConfig();
+    setForm(fresh);
+    if (fresh.hasServerBotToken) {
+      setServerProxyReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onAlertsUpdated = () => {
+      setAlertsTick((t) => t + 1);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === MARKETING_CONFIG_STORAGE_KEY) {
+        reloadMarketingFromStorage();
+      }
+      setAlertsTick((t) => t + 1);
+    };
+
+    window.addEventListener(MARKETING_UPDATED_EVENT, reloadMarketingFromStorage);
+    window.addEventListener(CRM_CONFIG_BACKUP_APPLIED_EVENT, reloadMarketingFromStorage);
+    window.addEventListener(TELEGRAM_ALERTS_UPDATED_EVENT, onAlertsUpdated);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(MARKETING_UPDATED_EVENT, reloadMarketingFromStorage);
+      window.removeEventListener(CRM_CONFIG_BACKUP_APPLIED_EVENT, reloadMarketingFromStorage);
+      window.removeEventListener(TELEGRAM_ALERTS_UPDATED_EVENT, onAlertsUpdated);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [reloadMarketingFromStorage]);
+
+  useEffect(() => {
+    if (!isServerExtProxyPreferred()) return;
+    let active = true;
+    void fetchExtProxyStatusAsync().then((st) => {
+      if (active && st?.hasTelegramBotToken) {
+        setServerProxyReady(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const tokenInfo = useMemo(() => {
+    void alertsTick;
+    return resolveMarketingBotToken(form);
+  }, [form, alertsTick]);
+
+  const channelValidation = useMemo(
+    () => validateTelegramChatTargets(form.channelId),
+    [form.channelId],
+  );
+
+  const hasBotReady = Boolean(tokenInfo.hasServerToken || tokenInfo.token || serverProxyReady);
+  const isChannelReady = Boolean(
+    hasBotReady &&
+      normalizeTelegramChannelId(form.channelId) &&
+      channelValidation.invalidIds.length === 0,
+  );
 
   if (!perms.canManageSettings) {
     return null;
   }
 
-  const handleSave = () => {
-    const saved = saveMarketingConfig(form);
-    setForm(saved);
+  const handleSave = async () => {
+    const cleanCustom = normalizeTelegramBotToken(form.customBotToken);
+    if (cleanCustom) {
+      const proxyRes = await saveExtProxySecretsAsync({ telegramBotToken: cleanCustom });
+      if (proxyRes?.hasTelegramBotToken) {
+        setServerProxyReady(true);
+      }
+    }
+
+    selfSavingRef.current = true;
+    try {
+      const saved = saveMarketingConfig({
+        ...form,
+        channelId: normalizeTelegramChannelId(form.channelId),
+        hasServerBotToken: Boolean(
+          cleanCustom || form.hasServerBotToken || tokenInfo.hasServerToken || serverProxyReady,
+        ),
+      });
+      setForm(saved);
+    } finally {
+      selfSavingRef.current = false;
+    }
+
     notifications.show({
       color: 'teal',
       title: 'Настройки публикации сохранены',
-      message: 'Шаблоны Telegram-канала и реквизиты Авито XML обновлены',
+      message: 'Шаблоны Telegram-канала и реквизиты Авито XML синхронизированы для всех рабочих мест',
     });
+  };
+
+  const handleVerifyChannelBot = async () => {
+    setVerifyingBot(true);
+    try {
+      const cleanCustom = normalizeTelegramBotToken(form.customBotToken);
+      if (cleanCustom) {
+        const proxyRes = await saveExtProxySecretsAsync({ telegramBotToken: cleanCustom });
+        if (proxyRes?.hasTelegramBotToken) {
+          setServerProxyReady(true);
+        }
+      }
+      const res = await verifyTelegramBotConnection({
+        botToken: cleanCustom || tokenInfo.token || undefined,
+      });
+      if (res.ok && res.bot) {
+        setVerifiedBot(res.bot);
+        if (res.viaProxy) {
+          setServerProxyReady(true);
+        }
+        notifications.show({
+          color: 'teal',
+          title: `Бот @${res.bot.username || res.bot.firstName} готов к публикации`,
+          message: 'Убедитесь, что этот бот добавлен в администраторы канала с правом публикации постов',
+        });
+      } else {
+        setVerifiedBot(null);
+        notifications.show({
+          color: 'red',
+          title: 'Не удалось проверить бота',
+          message: res.error || 'Укажите Bot Token во вкладке «Telegram-уведомления» или ниже',
+        });
+      }
+    } finally {
+      setVerifyingBot(false);
+    }
   };
 
   const handleResetTemplates = () => {
@@ -86,10 +228,16 @@ export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTab
     const defaults = createDefaultMarketingConfig();
     const next: MarketingExportConfig = {
       ...defaults,
+      hasServerBotToken: Boolean(form.hasServerBotToken || serverProxyReady),
       publishedTelegramMap: form.publishedTelegramMap,
     };
-    const saved = saveMarketingConfig(next);
-    setForm(saved);
+    selfSavingRef.current = true;
+    try {
+      const saved = saveMarketingConfig(next);
+      setForm(saved);
+    } finally {
+      selfSavingRef.current = false;
+    }
     notifications.show({
       color: 'blue',
       title: 'Настройки сброшены к стандарту',
@@ -125,54 +273,100 @@ export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTab
 
               <Badge
                 variant="light"
-                color={tokenInfo.token && form.channelId.trim() ? 'teal' : 'orange'}
+                color={isChannelReady ? 'teal' : 'orange'}
               >
-                {tokenInfo.token && form.channelId.trim()
-                  ? 'Канал готов к публикации'
-                  : 'Укажите @канал и токен бота'}
+                {isChannelReady
+                  ? `Канал готов · ${normalizeTelegramChannelId(form.channelId)}`
+                  : !hasBotReady
+                    ? 'Укажите @канал и токен бота'
+                    : channelValidation.invalidIds.length > 0
+                      ? 'Проверьте формат @канала'
+                      : 'Укажите @канал (например @iCase152)'}
               </Badge>
             </Group>
 
             <Alert
-              color={tokenInfo.source !== 'none' ? 'teal' : 'blue'}
+              color={hasBotReady ? 'teal' : 'blue'}
               variant="light"
-              icon={tokenInfo.source !== 'none' ? <CheckCircle2 size={16} /> : <Info size={16} />}
+              icon={hasBotReady ? <CheckCircle2 size={16} /> : <Info size={16} />}
             >
-              {tokenInfo.source === 'shared_alerts' ? (
-                <Text size="xs">
-                  Автоматически используется <b>Bot Token</b> из вкладки «Telegram-уведомления».
-                  Убедитесь, что этот бот добавлен в администраторы вашего Telegram-канала с правом
-                  публикации сообщений.
-                </Text>
-              ) : tokenInfo.source === 'custom' ? (
-                <Text size="xs">
-                  Используется отдельный <b>Bot Token</b> для Telegram-канала. Бот должен быть
-                  администратором канала.
-                </Text>
-              ) : (
-                <Text size="xs">
-                  Задайте Bot Token во вкладке «Telegram-уведомления» или укажите отдельный токен
-                  бота ниже, затем добавьте бота администратором в ваш Telegram-канал.
-                </Text>
-              )}
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Box style={{ flex: '1 1 260px', minWidth: 0 }}>
+                  {tokenInfo.source === 'custom' ? (
+                    <Text size="xs">
+                      Используется отдельный <b>Bot Token</b> для Telegram-канала (синхронизирован с
+                      серверным прокси <code>/ext/telegram</code>). Бот должен быть администратором канала.
+                    </Text>
+                  ) : tokenInfo.source === 'shared_alerts' ||
+                    tokenInfo.source === 'server_proxy' ||
+                    serverProxyReady ? (
+                    <Text size="xs">
+                      Автоматически используется зашифрованный серверный <b>Bot Token</b> CRM (
+                      <code>/ext/telegram</code>) — кладовщики и менеджеры могут публиковать товары со
+                      Склада без доступа к токену бота. Добавьте бота в администраторы канала с правом
+                      публикации постов.
+                    </Text>
+                  ) : (
+                    <Text size="xs">
+                      Задайте Bot Token во вкладке «Telegram-уведомления» или укажите токен бота ниже,
+                      затем добавьте бота администратором в ваш Telegram-канал (например,{' '}
+                      <b>@iCase152</b>).
+                    </Text>
+                  )}
+                  {verifiedBot && (
+                    <Group gap={6} mt={4} align="center">
+                      <Bot size={14} color="#0D9488" />
+                      <Text size="xs" fw={700} c="teal.8">
+                        Проверен бот: @{verifiedBot.username || verifiedBot.firstName}
+                      </Text>
+                    </Group>
+                  )}
+                </Box>
+
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="teal"
+                  leftSection={<RefreshCw size={12} />}
+                  loading={verifyingBot}
+                  onClick={() => void handleVerifyChannelBot()}
+                >
+                  Проверить бота
+                </Button>
+              </Group>
             </Alert>
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
               <TextInput
                 label="ID или @username Telegram-канала"
-                description="Публичный @username_канала или приватный ID вида -1001234567890"
-                placeholder="@icase152"
+                description="Публичный @username (или ссылка t.me/...) либо приватный ID вида -1001234567890"
+                placeholder="@iCase152"
                 value={form.channelId}
+                error={
+                  form.channelId.trim() && channelValidation.invalidIds.length > 0
+                    ? 'Укажите @username канала (начинается с @) или числовой ID -100...'
+                    : undefined
+                }
                 onChange={(e) => {
                   const val = e.currentTarget.value;
                   setForm((prev) => ({ ...prev, channelId: val }));
+                }}
+                onBlur={() => {
+                  setForm((prev) => ({
+                    ...prev,
+                    channelId: normalizeTelegramChannelId(prev.channelId),
+                  }));
                 }}
               />
 
               <PasswordInput
                 label="Отдельный Bot Token для канала (необязательно)"
-                description="Оставьте пустым, чтобы использовать общий токен из Telegram-уведомлений"
-                placeholder="Используется общий токен бота CRM"
+                description="Оставьте пустым, чтобы использовать единый серверный токен бота CRM"
+                placeholder={
+                  hasBotReady
+                    ? 'Используется зашифрованный серверный токен CRM'
+                    : '1234567890:AAH...'
+                }
                 value={form.customBotToken}
                 onChange={(e) => {
                   const val = e.currentTarget.value;
@@ -204,7 +398,7 @@ export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTab
 
               <TextInput
                 label="Контакт менеджера для брони"
-                placeholder="@icase_manager или +7 (986) 152-52-52"
+                placeholder="@iCase152 или +7 (986) 152-52-52"
                 value={form.managerContact}
                 onChange={(e) => {
                   const val = e.currentTarget.value;
@@ -398,7 +592,7 @@ export function MarketingExportSettingsTab({ staff }: MarketingExportSettingsTab
                 size="sm"
                 color="teal"
                 leftSection={<Check size={16} />}
-                onClick={handleSave}
+                onClick={() => void handleSave()}
               >
                 Сохранить настройки публикации
               </Button>

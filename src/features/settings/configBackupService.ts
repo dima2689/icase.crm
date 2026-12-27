@@ -40,12 +40,17 @@ import {
   type MarketSourcesConfig,
 } from '../market/marketPricesService';
 import {
+  loadMarketingConfig,
   MARKETING_CONFIG_STORAGE_KEY,
   MARKETING_UPDATED_EVENT,
+  saveMarketingConfig,
   type MarketingExportConfig,
 } from '../marketing/marketingConfig';
 import {
+  loadTelegramAlertsConfig,
+  saveTelegramAlertsConfig,
   TELEGRAM_ALERTS_STORAGE_KEY,
+  TELEGRAM_ALERTS_UPDATED_EVENT,
   type TelegramAlertsConfig,
 } from '../notifications/telegramBotService';
 import type { PrintTemplateRecord, QzRoutingSettings } from '../printing/types';
@@ -1205,6 +1210,7 @@ export function applyCrmBackup(
         botToken: incToken || String(curTg.botToken ?? '').trim(),
       });
     }
+    saveTelegramAlertsConfig(loadTelegramAlertsConfig());
     appliedSectionsCount += 1;
   }
 
@@ -1230,6 +1236,7 @@ export function applyCrmBackup(
         publishedTelegramMap: mergedPublished,
       });
     }
+    saveMarketingConfig(loadMarketingConfig());
     appliedSectionsCount += 1;
   }
 
@@ -1691,6 +1698,7 @@ export function applyCrmBackup(
   if (typeof window !== 'undefined') {
     try {
       window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new Event(TELEGRAM_ALERTS_UPDATED_EVENT));
       window.dispatchEvent(new Event(MARKETING_UPDATED_EVENT));
       window.dispatchEvent(
         new CustomEvent(CRM_CONFIG_BACKUP_APPLIED_EVENT, { detail: { mode } }),

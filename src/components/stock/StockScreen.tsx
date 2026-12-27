@@ -2563,6 +2563,7 @@ export function StockScreen({
         <TransferStockModal
           opened={transferModalState.opened}
           onClose={() => setTransferModalState({ opened: false, seedRows: [] })}
+          staff={staff}
           initialRows={transferModalState.seedRows}
           allInStockRows={allInStockRows}
           warehouses={warehouses}

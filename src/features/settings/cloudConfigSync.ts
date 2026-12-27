@@ -12,6 +12,7 @@ export type CloudUiConfigSlot =
   | 'daily_plan'
   | 'locations_config'
   | 'marketing_config'
+  | 'telegram_alerts'
   | 'warranty_defaults'
   | 'payroll_rules';
 
@@ -44,6 +45,10 @@ const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
     storageKey: 'crm_marketing_export_config_v1',
     eventName: 'crm-marketing-config-updated',
   },
+  telegram_alerts: {
+    storageKey: 'crm_telegram_alerts_config',
+    eventName: 'crm-telegram-alerts-config-updated',
+  },
   warranty_defaults: {
     storageKey: 'crm_warranty_defaults',
     eventName: 'crm-warranty-defaults-updated',
@@ -54,6 +59,10 @@ const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
   },
 };
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -62,6 +71,89 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/**
+ * Гарантирует, что сырые токены Telegram-ботов (`botToken`, `customBotToken`) никогда не попадут
+ * в открытый JSON `public.settings.fin_config.crm_ui` (доступный на чтение всем кассирам).
+ * Секреты хранятся исключительно в AES-256-GCM поле `settings.site_fields._ext_proxy_encrypted_creds`.
+ */
+export function sanitizeCloudSlotPayload(slot: CloudUiConfigSlot, payload: unknown): unknown {
+  if (!isPlainRecord(payload)) return payload;
+
+  if (slot === 'telegram_alerts') {
+    const rawToken = typeof payload.botToken === 'string' ? payload.botToken.trim() : '';
+    return {
+      ...payload,
+      botToken: '',
+      hasServerBotToken: Boolean(payload.hasServerBotToken || rawToken),
+    };
+  }
+
+  if (slot === 'marketing_config') {
+    const rawCustomToken =
+      typeof payload.customBotToken === 'string' ? payload.customBotToken.trim() : '';
+    return {
+      ...payload,
+      customBotToken: '',
+      hasServerBotToken: Boolean(payload.hasServerBotToken || rawCustomToken),
+    };
+  }
+
+  return payload;
+}
+
+function mergeHydratedSlotWithLocalSecrets(
+  slotKey: string,
+  remoteVal: unknown,
+  rawLocal: string | null,
+): unknown {
+  if (!isPlainRecord(remoteVal)) return remoteVal;
+
+  const secretBlocked = isClientSecretAccessBlocked();
+  const localObj = safeJsonParse<Record<string, unknown> | null>(rawLocal, null);
+
+  if (slotKey === 'telegram_alerts') {
+    const preservedBotToken =
+      !secretBlocked && localObj && typeof localObj.botToken === 'string'
+        ? localObj.botToken.trim()
+        : '';
+    const mergedEvents = {
+      ...(isPlainRecord(localObj?.events) ? localObj.events : {}),
+      ...(isPlainRecord(remoteVal.events) ? remoteVal.events : {}),
+    };
+    return {
+      ...(localObj ?? {}),
+      ...remoteVal,
+      events: mergedEvents,
+      botToken: preservedBotToken,
+      hasServerBotToken: Boolean(
+        remoteVal.hasServerBotToken || localObj?.hasServerBotToken || preservedBotToken,
+      ),
+    };
+  }
+
+  if (slotKey === 'marketing_config') {
+    const preservedCustomToken =
+      !secretBlocked && localObj && typeof localObj.customBotToken === 'string'
+        ? localObj.customBotToken.trim()
+        : '';
+    const mergedPublishedMap = {
+      ...(isPlainRecord(localObj?.publishedTelegramMap) ? localObj.publishedTelegramMap : {}),
+      ...(isPlainRecord(remoteVal.publishedTelegramMap) ? remoteVal.publishedTelegramMap : {}),
+    };
+    return {
+      ...(localObj ?? {}),
+      ...remoteVal,
+      publishedTelegramMap: mergedPublishedMap,
+      customBotToken: preservedCustomToken,
+      hasServerBotToken: Boolean(
+        remoteVal.hasServerBotToken || localObj?.hasServerBotToken || preservedCustomToken,
+      ),
+    };
+  }
+
+  return remoteVal;
 }
 
 let pendingSlotUpdates: Partial<Record<CloudUiConfigSlot, unknown>> = {};
@@ -128,19 +220,28 @@ async function flushPendingSlotUpdates(): Promise<void> {
   }
 }
 
+export async function flushPendingCloudUiSettings(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  await flushPendingSlotUpdates();
+}
+
 /**
  * Асинхронно сохраняет общий раздел настроек магазина в `public.settings.fin_config.crm_ui`
  * без срабатывания триггера полной перевыгрузки сайта `trg_site_fields`.
  */
 export function pushCloudUiSetting(slot: CloudUiConfigSlot, payload: unknown): void {
   if (typeof window === 'undefined') return;
-  if (slot === 'services_meta' && payload && typeof payload === 'object') {
+  const sanitizedPayload = sanitizeCloudSlotPayload(slot, payload);
+  if (slot === 'services_meta' && sanitizedPayload && typeof sanitizedPayload === 'object') {
     cachedServicesMeta = {
       ...cachedServicesMeta,
-      ...(payload as CloudServicesMetaMap),
+      ...(sanitizedPayload as CloudServicesMetaMap),
     };
   }
-  pendingSlotUpdates[slot] = payload;
+  pendingSlotUpdates[slot] = sanitizedPayload;
   if (flushTimer) {
     clearTimeout(flushTimer);
   }
@@ -219,7 +320,7 @@ export async function pushPosSaleSerialRecordToCloud(
 
 /**
  * Загружает из Supabase и гидрирует локальный L1-кэш:
- * 1) общие настройки `settings.fin_config.crm_ui` (включая метаданные услуг),
+ * 1) общие настройки `settings.fin_config.crm_ui` (включая метаданные услуг, Telegram-алерты и шаблоны канала),
  * 2) активные резервы количественных товаров (`tasks.ref_type = 'stock_reservation'`),
  * 3) серийные номера аксессуаров по чекам (`tasks.ref_type = 'sale_serial'`).
  */
@@ -277,8 +378,9 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         const remoteVal = crmUi[slotKey];
         if (remoteVal === undefined || remoteVal === null) continue;
         try {
-          const serialized = JSON.stringify(remoteVal);
           const prev = window.localStorage.getItem(meta.storageKey);
+          const mergedVal = mergeHydratedSlotWithLocalSecrets(slotKey, remoteVal, prev);
+          const serialized = JSON.stringify(mergedVal);
           if (prev !== serialized) {
             window.localStorage.setItem(meta.storageKey, serialized);
             if (isClientSecretAccessBlocked()) {

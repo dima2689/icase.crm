@@ -32,9 +32,12 @@ import {
   X,
 } from 'lucide-react';
 import type { StockRow } from '../../api/types';
+import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import {
+  fetchExtProxyStatusAsync,
   getExtProxyAuthHeaders,
   isServerExtProxyPreferred,
+  saveExtProxySecretsAsync,
 } from '../../utils/extProxyAuth';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
@@ -47,6 +50,7 @@ import {
   loadMarketingConfig,
   markStockRowPublishedToTelegram,
   normalizeTelegramBotToken,
+  normalizeTelegramChannelId,
   renderTelegramPostTemplate,
   resolveMarketingBotToken,
   saveMarketingConfig,
@@ -136,7 +140,7 @@ export async function publishPostToTelegramChannel(params: {
   const preferProxy = Boolean(
     params.useServerProxy ?? isTelegramChannelProxyDefaultEnabled(),
   );
-  const chatId = params.channelId.trim();
+  const chatId = normalizeTelegramChannelId(params.channelId);
   const cleanText = params.text.trim();
   const rawItems: TelegramMediaUploadItem[] =
     params.mediaItems && params.mediaItems.length > 0
@@ -189,7 +193,11 @@ export async function publishPostToTelegramChannel(params: {
           signal: controller.signal,
         });
         const rawText = await res.text();
-        if (isProxy && isTelegramChannelProxyUnavailable(res, rawText)) {
+        if (
+          isProxy &&
+          (isTelegramChannelProxyUnavailable(res, rawText) ||
+            ((res.status === 401 || res.status === 403) && Boolean(token)))
+        ) {
           if (idx + 1 < baseCandidates.length) {
             continue;
           }
@@ -344,6 +352,7 @@ export function PublishTelegramModal({
 
   const [quickChannelId, setQuickChannelId] = useState('');
   const [quickBotToken, setQuickBotToken] = useState('');
+  const [serverProxyHasToken, setServerProxyHasToken] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
@@ -477,7 +486,21 @@ export function PublishTelegramModal({
 
   const tokenInfo = useMemo(() => resolveMarketingBotToken(config), [config]);
   const effectiveBotToken = normalizeTelegramBotToken(quickBotToken) || tokenInfo.token;
-  const effectiveChannelId = quickChannelId.trim() || config.channelId.trim();
+  const effectiveChannelId =
+    normalizeTelegramChannelId(quickChannelId) || normalizeTelegramChannelId(config.channelId);
+
+  useEffect(() => {
+    if (!opened || tokenInfo.hasServerToken || !isServerExtProxyPreferred()) return;
+    let active = true;
+    void fetchExtProxyStatusAsync().then((st) => {
+      if (active && st?.hasTelegramBotToken) {
+        setServerProxyHasToken(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [opened, tokenInfo.hasServerToken]);
 
   const alreadyPublished = useMemo(
     () => (row ? isStockRowPublishedToTelegram(row, config.publishedTelegramMap) : false),
@@ -592,15 +615,23 @@ export function PublishTelegramModal({
     setSending(true);
 
     try {
+      const normalizedQuickToken = normalizeTelegramBotToken(quickBotToken);
+      const normalizedQuickChannel = normalizeTelegramChannelId(quickChannelId);
+      if (normalizedQuickToken) {
+        await saveExtProxySecretsAsync({ telegramBotToken: normalizedQuickToken });
+      }
       // Сохраняем введённый @канал / токен, если пользователь заполнил их прямо в модалке
       if (
-        quickChannelId.trim() !== config.channelId ||
-        quickBotToken.trim() !== config.customBotToken
+        normalizedQuickChannel !== config.channelId ||
+        normalizedQuickToken !== config.customBotToken
       ) {
         const updated = saveMarketingConfig({
           ...config,
-          channelId: quickChannelId.trim(),
-          customBotToken: quickBotToken.trim(),
+          channelId: normalizedQuickChannel,
+          customBotToken: normalizedQuickToken,
+          hasServerBotToken: Boolean(
+            normalizedQuickToken || config.hasServerBotToken || serverProxyHasToken,
+          ),
         });
         setConfig(updated);
       }
@@ -650,7 +681,12 @@ export function PublishTelegramModal({
     return { original, compressed, savedPercent, fromStockCount };
   }, [photos]);
 
-  const needsInlineChannelSetup = !effectiveChannelId || !effectiveBotToken;
+  const hasServerOrLocalBotAuth = Boolean(
+    effectiveBotToken || tokenInfo.hasServerToken || serverProxyHasToken,
+  );
+  const canEditSecrets = !isClientSecretAccessBlocked();
+  const needsInlineChannelSetup =
+    !effectiveChannelId || (!hasServerOrLocalBotAuth && canEditSecrets);
 
   return (
     <Modal
@@ -697,15 +733,18 @@ export function PublishTelegramModal({
                 <Text size="xs" fw={700} c="orange.9">
                   Быстрое подключение Telegram-канала (сохранится для следующих публикаций)
                 </Text>
-                <SimpleGrid cols={{ base: 1, sm: !tokenInfo.token ? 2 : 1 }} spacing="xs">
+                <SimpleGrid
+                  cols={{ base: 1, sm: !hasServerOrLocalBotAuth && canEditSecrets ? 2 : 1 }}
+                  spacing="xs"
+                >
                   <TextInput
                     size="xs"
                     label="@username или ID канала"
-                    placeholder="@icase152 или -1001234567890"
+                    placeholder="@iCase152 или -1001234567890"
                     value={quickChannelId}
                     onChange={(e) => setQuickChannelId(e.currentTarget.value)}
                   />
-                  {!tokenInfo.token && (
+                  {!hasServerOrLocalBotAuth && canEditSecrets && (
                     <PasswordInput
                       size="xs"
                       label="Bot Token (от @BotFather)"
