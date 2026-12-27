@@ -1811,22 +1811,40 @@ export function PosScreen({
         requireShift,
         customerPhone: values.customerPhone,
         customerName: values.customerName,
-        items: values.items.map((it) => ({
-          kind: it.kind,
-          isCustom: Boolean(it.isCustom),
-          customKind: it.customKind,
-          productId: it.isCustom ? null : it.productId,
-          unitId: it.isCustom ? null : it.unitId,
-          name: it.name,
-          imei: it.imei || it.serialNo,
-          qty: it.qty,
-          basePrice: it.basePrice != null ? fromKopeks(toKopeks(it.basePrice)) : fromKopeks(toKopeks(it.price)),
-          price: fromKopeks(toKopeks(it.price)),
-          discount: fromKopeks(toKopeks(it.discount)),
-          discountMode: it.discountMode,
-          discountInput: it.discountInput,
-          comment: (it.comment ?? '').trim(),
-        })),
+        items: values.items.map((it) => {
+          const catItem = !it.isCustom && it.productId
+            ? (stockQuery.data ?? []).find((c) => c.productId === it.productId)
+            : undefined;
+          const catUnit = it.unitId
+            ? catItem?.units.find((u) => u.id === it.unitId)
+            : undefined;
+          return {
+            kind: it.kind,
+            isCustom: Boolean(it.isCustom),
+            customKind: it.customKind,
+            productId: it.isCustom ? null : it.productId,
+            unitId: it.isCustom ? null : it.unitId,
+            name: it.name,
+            imei: it.imei || it.serialNo,
+            qty: it.qty,
+            basePrice:
+              it.basePrice != null
+                ? fromKopeks(toKopeks(it.basePrice))
+                : fromKopeks(toKopeks(it.price)),
+            price: fromKopeks(toKopeks(it.price)),
+            discount: fromKopeks(toKopeks(it.discount)),
+            discountMode: it.discountMode,
+            discountInput: it.discountInput,
+            comment: (it.comment ?? '').trim(),
+            condition:
+              catUnit?.condition ||
+              catItem?.rawCondition ||
+              (catItem?.conditionLabel && catItem.conditionLabel !== 'Услуга'
+                ? catItem.conditionLabel
+                : undefined),
+            batteryHealth: catUnit?.batteryHealth ?? catItem?.batteryHealth ?? null,
+          };
+        }),
         payments,
         tradeIn: {
           enabled: values.tradeIn.enabled,

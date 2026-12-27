@@ -128,10 +128,14 @@ export function normalizeTransferScanCode(rawInput: string): string {
 }
 
 export function stockRowToQuickTransferItem(row: StockRow): QuickTransferQueueItem {
+  const imei1Digits = cleanImeiDigits(row.imei);
+  const imei2Digits = cleanImeiDigits(row.imei2);
   const code =
-    cleanImeiDigits(row.imei).length === 15
-      ? cleanImeiDigits(row.imei)
-      : (row.serialNo || row.imei || row.barcode || row.codeDisplay || '').trim();
+    imei1Digits.length === 15
+      ? imei1Digits
+      : imei2Digits.length === 15
+        ? imei2Digits
+        : (row.serialNo || row.imei || row.imei2 || row.barcode || row.codeDisplay || '').trim();
 
   return {
     rowId: row.rowId,
@@ -159,19 +163,25 @@ function matchesRowByNormalizedCode(row: StockRow, normalizedCode: string): bool
   }
 
   const rowImeiNorm = normalizeTransferScanCode(row.imei || '');
+  const rowImei2Norm = normalizeTransferScanCode(row.imei2 || '');
   const rowSerialNorm = normalizeTransferScanCode(row.serialNo || '');
   const rowBarcodeNorm = normalizeTransferScanCode(row.barcode || '');
+  const rowSkuNorm = normalizeTransferScanCode(row.sku || '');
   const rowDisplayNorm = normalizeTransferScanCode(row.codeDisplay || '');
 
   return (
     (rowImeiNorm.length >= 4 &&
       (rowImeiNorm === normalizedCode || areSerialOrImeiCodesEquivalent(normalizedCode, row.imei))) ||
+    (rowImei2Norm.length >= 4 &&
+      (rowImei2Norm === normalizedCode ||
+        areSerialOrImeiCodesEquivalent(normalizedCode, row.imei2))) ||
     (rowSerialNorm.length >= 4 &&
       (rowSerialNorm === normalizedCode ||
         areSerialOrImeiCodesEquivalent(normalizedCode, row.serialNo))) ||
     (rowBarcodeNorm.length >= 4 &&
       (rowBarcodeNorm === normalizedCode ||
         areProductBarcodesEquivalent(normalizedCode, row.barcode))) ||
+    (rowSkuNorm.length >= 4 && rowSkuNorm === normalizedCode) ||
     (rowDisplayNorm.length >= 4 &&
       rowDisplayNorm !== 'БЕЗIMEI' &&
       rowDisplayNorm === normalizedCode)

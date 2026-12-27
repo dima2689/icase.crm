@@ -375,6 +375,9 @@ export interface CreateSaleInput {
     discountMode?: 'rub' | 'percent';
     discountInput?: number;
     comment?: string;
+    condition?: string;
+    batteryHealth?: number | null;
+    warrantyMonths?: number;
   }>;
   payments: SalePaymentPayload[];
   tradeIn: {

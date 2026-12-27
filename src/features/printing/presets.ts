@@ -1912,9 +1912,34 @@ export function receivedLineToPrintData(
   };
 }
 
+function formatWarrantyMonthsLabel(months: number): string {
+  const m = Math.round(months);
+  if (m <= 0) return 'Без гарантии';
+  if (m === 12) return '1 год';
+  if (m === 24) return '2 года';
+  if (m === 36) return '3 года';
+  return `${m} мес.`;
+}
+
+function isUsedReceiptItem(item?: CreatedSaleReceipt['items'][number]): boolean {
+  if (!item) return false;
+  const cond = String(item.condition ?? '').trim();
+  const name = String(item.name ?? '').trim();
+  const usedRe =
+    /(?<![a-zа-яё0-9])(?:б\/у|б\.у|бу|used|трейд[\s\-]*ин|trade[\s\-]*in|отличн|хорош|идеал|витрин)/iu;
+  if (cond) {
+    const low = cond.toLowerCase();
+    if (low === 'new' || low === 'новый' || low === 'новое' || low === 'новая') {
+      return usedRe.test(name);
+    }
+    if (usedRe.test(cond)) return true;
+  }
+  return usedRe.test(name);
+}
+
 export function receiptToWarrantyPrintData(
   receipt: CreatedSaleReceipt,
-  warrantyPeriod = '1 год',
+  warrantyPeriod?: string,
 ): PrintDataMap {
   const serialItem = receipt.items.find((it) => Boolean(it.imei)) ?? receipt.items[0];
   const modelsSummary =
@@ -1923,45 +1948,104 @@ export function receiptToWarrantyPrintData(
       : receipt.items
           .map((it) => (it.qty > 1 ? `${it.name} ×${it.qty}` : it.name))
           .join(', ');
-  const imeiText = serialItem?.imei || '—';
-  const barcodeVal = serialItem?.imei || receipt.saleNum || '000000000000000';
+  const rawSerial = (serialItem?.imei ?? '').trim();
+  const imeiText = rawSerial || '—';
+  const barcodeRaw = (rawSerial || receipt.saleNum || '').replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, '');
+  const barcodeVal = barcodeRaw || '000000000000000';
   const itemNet = serialItem
     ? (toKopeks(serialItem.price) * serialItem.qty - toKopeks(serialItem.discount)) / 100
     : receipt.total;
 
+  const isUsed = isUsedReceiptItem(serialItem);
+  const primaryTitle = serialItem?.name || modelsSummary || '';
+  const isAccessory = isAccessoryOrSparePartName(primaryTitle);
+  const extractedMemory = !isAccessory ? extractStorageFromText(primaryTitle) : '';
+  const extractedColor = !isAccessory ? extractColorFromText(primaryTitle) : '';
+
   const itemComments = receipt.items
     .map((it) => (it.comment ?? '').trim())
     .filter(Boolean);
-  const warrantyComment = itemComments.find((c) => /гарант|мес|год|лет|дн/i.test(c));
-  const resolvedWarranty = warrantyComment || warrantyPeriod;
+  const warrantyComment = itemComments.find((c) =>
+    /(?:гарант|без\s+гарант|мес|год|лет|дн)/iu.test(c),
+  );
+
+  const warrantyCfg = readConfiguredWarrantyDays();
+  const defaultConfiguredWarranty = formatWarrantyDaysLabel(
+    isUsed ? warrantyCfg.usedDeviceDays : warrantyCfg.newDeviceDays,
+    false,
+  );
+  const recordedMonths = Number(serialItem?.warrantyMonths ?? 0);
+  const explicitOverride = (warrantyPeriod ?? '').trim();
+
+  const resolvedWarranty =
+    warrantyComment ||
+    (Number.isFinite(recordedMonths) && recordedMonths > 0
+      ? formatWarrantyMonthsLabel(recordedMonths)
+      : '') ||
+    explicitOverride ||
+    defaultConfiguredWarranty;
+
+  const warrantyWithPrefix = /гарант/iu.test(resolvedWarranty)
+    ? resolvedWarranty
+    : `Гарантия ${resolvedWarranty}`;
+
   const completenessNotes =
     itemComments.length > 0
       ? `Стандартная комплектация · ${itemComments.join(' · ')}`
       : 'Стандартная комплектация';
 
+  const conditionDisplay = isUsed
+    ? serialItem?.condition &&
+      serialItem.condition.trim().toLowerCase() !== 'used' &&
+      serialItem.condition.trim().toLowerCase() !== 'б/у'
+      ? `${serialItem.condition.trim()} • Проверено при продаже`
+      : 'Б/У • Проверено при продаже'
+    : 'Новый • Проверено при продаже';
+
+  const batteryDisplay =
+    isUsed && serialItem?.batteryHealth != null && serialItem.batteryHealth > 0
+      ? `АКБ ${Math.round(serialItem.batteryHealth)}%`
+      : '';
+
+  const imeiShort =
+    rawSerial.length > 6
+      ? `IMEI •••• ${rawSerial.slice(-4)}`
+      : rawSerial
+        ? `S/N: ${rawSerial}`
+        : '';
+
   return {
     ...DEFAULT_SAMPLE_DATA,
     model: modelsSummary || 'Устройство',
-    memory: '',
-    color: '',
-    condition: 'Проверено при продаже',
-    battery: '',
+    storage: extractedMemory,
+    memory: extractedMemory,
+    color: extractedColor,
+    condition: conditionDisplay,
+    battery: batteryDisplay,
     imei: imeiText,
-    barcode_imei: barcodeVal.replace(/\s+/g, '') || '000000000000000',
+    imei_short: imeiShort,
+    imei_line: rawSerial ? `IMEI/SN: ${rawSerial}` : '',
+    code_caption: rawSerial || receipt.saleNum,
+    barcode_imei: barcodeVal,
+    qr_code: rawSerial || receipt.saleNum || 'iCase',
     price: formatMoney(receipt.total || itemNet),
     old_price: '',
-    store_name: dedupeStoreBrandPrefix(
-      receipt.storeName.toLowerCase().includes('icase')
-        ? receipt.storeName
-        : `iCase · ${receipt.storeName}`,
-    ) || 'iCase',
+    discount: '',
+    store_name:
+      dedupeStoreBrandPrefix(
+        receipt.storeName.toLowerCase().includes('icase')
+          ? receipt.storeName
+          : `iCase · ${receipt.storeName}`,
+      ) || 'iCase',
     date: formatDateTime(receipt.createdAt),
     doc_number: `Чек №${receipt.saleNum}`,
     client_name: receipt.customerName || 'Частный покупатель',
     client_phone: receipt.customerPhone || '—',
+    warranty: warrantyWithPrefix,
     warranty_period: resolvedWarranty,
     defect: '—',
     completeness: completenessNotes,
+    preorder_specs: [extractedMemory, extractedColor].filter(Boolean).join(' · '),
     total_sum: formatMoney(receipt.total),
   };
 }

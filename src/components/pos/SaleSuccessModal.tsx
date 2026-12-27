@@ -52,7 +52,7 @@ export function SaleSuccessModal({
     if (!receipt) return;
     setPrintingWarranty(true);
     try {
-      await printByTemplateType('document', [receiptToWarrantyPrintData(receipt, '1 год')]);
+      await printByTemplateType('document', [receiptToWarrantyPrintData(receipt)]);
     } catch {
       // уведомление уже показано printDocuments
     } finally {
@@ -236,7 +236,7 @@ export function SaleSuccessModal({
         <div className="printable-receipt" aria-hidden="true">
           <div style={{ maxWidth: 320, margin: '0 auto' }}>
             <div style={{ fontWeight: 700, fontSize: 15, textAlign: 'center' }}>
-              iCase · {receipt.storeName}
+              {receipt.storeName.toLowerCase().includes('icase') ? receipt.storeName : `iCase · ${receipt.storeName}`}
             </div>
             {receipt.storeAddress && (
               <div style={{ textAlign: 'center', fontSize: 11, marginBottom: 6 }}>

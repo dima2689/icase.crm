@@ -15,6 +15,7 @@ import {
   SimpleGrid,
   Stack,
   Text,
+  TextInput,
   Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
@@ -25,6 +26,7 @@ import {
   LayoutGrid,
   Printer,
   RotateCcw,
+  ScanBarcode,
   Scissors,
   Sparkles,
   Tag,
@@ -33,7 +35,14 @@ import {
 import { usePrintTemplates } from '../../api/printTemplates';
 import type { StockRow, StorePoint } from '../../api/types';
 import { useResponsive } from '../../hooks/useResponsive';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
 import { formatMoney } from '../../utils/format';
+import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
+import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import {
   A4_HEIGHT_MM,
   A4_WIDTH_MM,
@@ -62,10 +71,113 @@ export interface BatchQueueEntry {
 export interface BatchPriceTagModalProps {
   opened: boolean;
   initialRows: StockRow[];
+  allAvailableRows?: StockRow[];
   currentStore?: StorePoint | null;
   zIndex?: number;
   onClose: () => void;
   onClearSelection?: () => void;
+}
+
+export type BatchPrintScanOutcome =
+  | {
+      ok: true;
+      action: 'added' | 'incremented';
+      entry: BatchQueueEntry;
+      nextQueue: BatchQueueEntry[];
+    }
+  | {
+      ok: false;
+      reason: 'empty' | 'eid' | 'already_queued_serial' | 'not_found';
+      message: string;
+    };
+
+function matchesBatchPrintRow(row: StockRow, normalizedScan: string): boolean {
+  if (!normalizedScan) return false;
+  if (row.imei && areSerialOrImeiCodesEquivalent(normalizedScan, row.imei)) return true;
+  if (row.imei2 && areSerialOrImeiCodesEquivalent(normalizedScan, row.imei2)) return true;
+  if (row.serialNo && areSerialOrImeiCodesEquivalent(normalizedScan, row.serialNo)) return true;
+  if (row.barcode && areProductBarcodesEquivalent(normalizedScan, row.barcode)) return true;
+  if (row.sku && row.sku.trim().replace(/\s+/g, '').toUpperCase() === normalizedScan.toUpperCase()) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Чистая функция сканирования штрихкода в очереди массовой печати ценников:
+ * - блокирует 32-значный eSIM EID;
+ * - конвертирует раскладку ЙЦУКЕН и сопоставляет IMEI, IMEI 2, S+Serial, UPC-A <-> EAN-13 и SKU;
+ * - для несерийного товара в очереди увеличивает количество копий (+1 до 50), а для серийного защищает от случайного дубля;
+ * - если позиции ещё нет в очереди, находит её в `availableRows` склада и добавляет в начало очереди.
+ */
+export function applyScanToBatchPrintQueue(params: {
+  rawInput: string;
+  currentQueue: readonly BatchQueueEntry[];
+  availableRows?: readonly StockRow[];
+}): BatchPrintScanOutcome {
+  const rawTrimmed = String(params.rawInput ?? '').trim();
+  if (!rawTrimmed) {
+    return {
+      ok: false,
+      reason: 'empty',
+      message: 'Отсканируйте IMEI, S/N или штрихкод товара',
+    };
+  }
+  const normalized = normalizeScannerCode(rawTrimmed);
+  if (isEsimEidBarcode(rawTrimmed) || isEsimEidBarcode(normalized)) {
+    return {
+      ok: false,
+      reason: 'eid',
+      message: 'Отсканирован 32-значный EID чипа eSIM — наведите сканер на штрихкод IMEI, S/N или EAN/UPC',
+    };
+  }
+
+  const existingIdx = params.currentQueue.findIndex((entry) =>
+    matchesBatchPrintRow(entry.row, normalized),
+  );
+  if (existingIdx >= 0) {
+    const existing = params.currentQueue[existingIdx];
+    if (existing.row.isSerialized) {
+      return {
+        ok: false,
+        reason: 'already_queued_serial',
+        message: `«${existing.row.model}» (${existing.row.imei || existing.row.serialNo}) уже есть в очереди печати`,
+      };
+    }
+    const updated: BatchQueueEntry = {
+      ...existing,
+      copies: Math.min(50, existing.copies + 1),
+    };
+    const nextQueue = [...params.currentQueue];
+    nextQueue[existingIdx] = updated;
+    return {
+      ok: true,
+      action: 'incremented',
+      entry: updated,
+      nextQueue,
+    };
+  }
+
+  const pool = params.availableRows ?? [];
+  const matchedRow = pool.find((r) => matchesBatchPrintRow(r, normalized));
+  if (!matchedRow) {
+    return {
+      ok: false,
+      reason: 'not_found',
+      message: `Позиция с кодом «${normalized}» не найдена среди доступных остатков`,
+    };
+  }
+
+  const addedEntry: BatchQueueEntry = {
+    row: matchedRow,
+    copies: 1,
+  };
+  return {
+    ok: true,
+    action: 'added',
+    entry: addedEntry,
+    nextQueue: [addedEntry, ...params.currentQueue],
+  };
 }
 
 const AUTO_TEMPLATE_VALUE = 'auto';
@@ -73,6 +185,7 @@ const AUTO_TEMPLATE_VALUE = 'auto';
 export function BatchPriceTagModal({
   opened,
   initialRows,
+  allAvailableRows = [],
   currentStore = null,
   zIndex,
   onClose,
@@ -91,6 +204,7 @@ export function BatchPriceTagModal({
   const [drawCutLines, setDrawCutLines] = useState<boolean>(true);
   const [clearSelectionOnPrint, setClearSelectionOnPrint] = useState<boolean>(false);
   const [queue, setQueue] = useState<BatchQueueEntry[]>([]);
+  const [scanInput, setScanInput] = useState<string>('');
   const [busyAction, setBusyAction] = useState<'print' | 'preview' | null>(null);
   const [inlinePreviewUrl, setInlinePreviewUrl] = useState<string | null>(null);
 
@@ -107,6 +221,7 @@ export function BatchPriceTagModal({
     const preferred = resolvePreferredPriceTagFormat(loadQzSettings());
     setOutputMode(preferred === 'thermal' ? 'thermal' : 'a4_grid');
     setSelectedTemplateId(AUTO_TEMPLATE_VALUE);
+    setScanInput('');
     setQueue(
       initialRows.map((r) => ({
         row: r,
@@ -276,6 +391,43 @@ export function BatchPriceTagModal({
 
   const handleRemoveFromQueue = (rowId: string) => {
     setQueue((prev) => prev.filter((entry) => entry.row.rowId !== rowId));
+  };
+
+  const handleScanAddOrBump = (rawCode: string) => {
+    const outcome = applyScanToBatchPrintQueue({
+      rawInput: rawCode,
+      currentQueue: queue,
+      availableRows: allAvailableRows,
+    });
+    if (!outcome.ok) {
+      if (outcome.reason !== 'empty') {
+        playScanError();
+        notifications.show({
+          color: 'orange',
+          title:
+            outcome.reason === 'eid'
+              ? 'Отсканирован EID чипа eSIM'
+              : outcome.reason === 'already_queued_serial'
+                ? 'Уже в очереди печати'
+                : 'Код не найден',
+          message: outcome.message,
+        });
+      }
+      setScanInput('');
+      return;
+    }
+
+    playScanSuccess();
+    setQueue(outcome.nextQueue);
+    setScanInput('');
+    notifications.show({
+      color: 'teal',
+      title:
+        outcome.action === 'added'
+          ? 'Добавлено в очередь ценников'
+          : `Копий: ${outcome.entry.copies} шт.`,
+      message: outcome.entry.row.model,
+    });
   };
 
   /**
@@ -583,6 +735,32 @@ export function BatchPriceTagModal({
               )}
             </Group>
 
+            <Group gap="xs" mb={8} wrap="nowrap">
+              <TextInput
+                size="xs"
+                style={{ flex: 1 }}
+                leftSection={<ScanBarcode size={14} color="#0D9488" />}
+                placeholder="Сканируйте IMEI / S/N / EAN для добавления ценника или +1 копии…"
+                value={scanInput}
+                onChange={(e) => setScanInput(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleScanAddOrBump(scanInput);
+                  }
+                }}
+              />
+              <Button
+                size="xs"
+                variant="light"
+                color="teal"
+                disabled={!scanInput.trim()}
+                onClick={() => handleScanAddOrBump(scanInput)}
+              >
+                Добавить
+              </Button>
+            </Group>
+
             {queue.length === 0 ? (
               <Alert
                 color="yellow"
@@ -606,7 +784,7 @@ export function BatchPriceTagModal({
                 <Stack gap={0}>
                   {queue.map((entry, idx) => {
                     const { row, copies } = entry;
-                    const codeText = row.imei || row.serialNo || row.sku || '';
+                    const codeText = row.imei || row.imei2 || row.serialNo || row.barcode || row.sku || '';
                     return (
                       <Box
                         key={row.rowId}

@@ -23,7 +23,14 @@ import { useTransferStock } from '../../api/stock';
 import { filterOperationalWarehouses, formatOperationalWarehouseLabel, useVisibleLocations } from '../../features/locations/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import type { StockRow, WarehouseRecord } from '../../api/types';
+import { normalizeTransferScanCode } from '../../features/stock/QuickTransferModal';
+import {
+  areProductBarcodesEquivalent,
+  areSerialOrImeiCodesEquivalent,
+  isEsimEidBarcode,
+} from '../../utils/barcodeClassifier';
 import { generateUuid } from '../../utils/format';
+import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
 import { TransferStockSchema, type TransferFormValues } from '../../validators/transfer.schema';
 
 interface TransferStockModalProps {
@@ -84,7 +91,7 @@ export function TransferStockModal({
     mode: 'onChange',
   });
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, update } = useFieldArray({
     control,
     name: 'items',
   });
@@ -123,42 +130,95 @@ export function TransferStockModal({
     [allInStockRows, fromWarehouseId],
   );
 
+  const matchesStockCandidate = (r: StockRow, rawScan: string, cleanUpper: string): boolean => {
+    if (r.imei && areSerialOrImeiCodesEquivalent(rawScan, r.imei)) return true;
+    if (r.imei2 && areSerialOrImeiCodesEquivalent(rawScan, r.imei2)) return true;
+    if (r.serialNo && areSerialOrImeiCodesEquivalent(rawScan, r.serialNo)) return true;
+    if (r.barcode && areProductBarcodesEquivalent(rawScan, r.barcode)) return true;
+    if (r.sku && normalizeTransferScanCode(r.sku) === cleanUpper) return true;
+    return false;
+  };
+
   const handleScanAdd = () => {
-    const code = scanInput.trim().toLowerCase();
-    if (!code) return;
+    const rawTrimmed = scanInput.trim();
+    if (!rawTrimmed) return;
 
-    const found = sourceCandidates.find(
-      (r) =>
-        (r.imei && r.imei.toLowerCase() === code) ||
-        (r.serialNo && r.serialNo.toLowerCase() === code) ||
-        (r.barcode && r.barcode.toLowerCase() === code),
-    );
-
-    if (!found) {
+    if (isEsimEidBarcode(rawTrimmed)) {
+      playScanError();
       notifications.show({
         color: 'orange',
-        title: 'Позиция не найдена на складе-отправителе',
-        message: `Код «${scanInput.trim()}» отсутствует в наличии на выбранном складе`,
-      });
-      return;
-    }
-
-    if (watchedItems.some((it) => it.rowId === found.rowId)) {
-      notifications.show({
-        color: 'orange',
-        title: 'Уже в списке',
-        message: `${found.model} (${found.codeDisplay}) уже добавлен в перемещение`,
+        title: 'Отсканирован EID (eSIM, 32 цифры)',
+        message: 'Отсканируйте 15-значный штрихкод IMEI, серийный номер S/N или EAN/UPC товара.',
       });
       setScanInput('');
       return;
     }
 
+    const cleanUpper = normalizeTransferScanCode(rawTrimmed);
+    if (!cleanUpper) return;
+
+    const found = sourceCandidates.find((r) => matchesStockCandidate(r, cleanUpper, cleanUpper));
+
+    if (!found) {
+      playScanError();
+      const elsewhere = allInStockRows.find(
+        (r) =>
+          r.status === 'in_stock' &&
+          r.qty > 0 &&
+          r.warehouseId !== fromWarehouseId &&
+          matchesStockCandidate(r, cleanUpper, cleanUpper),
+      );
+      if (elsewhere) {
+        const otherLoc = elsewhere.pointName || elsewhere.warehouseName || 'другом складе';
+        notifications.show({
+          color: 'orange',
+          title: 'Товар числится на другом складе',
+          message: `«${elsewhere.model}» (${cleanUpper}) находится на складе «${otherLoc}», а не на складе-отправителе`,
+        });
+      } else {
+        notifications.show({
+          color: 'orange',
+          title: 'Позиция не найдена на складе-отправителе',
+          message: `Код «${cleanUpper}» отсутствует в наличии на выбранном складе`,
+        });
+      }
+      return;
+    }
+
+    const existingIdx = watchedItems.findIndex((it) => it.rowId === found.rowId);
+    if (existingIdx >= 0) {
+      const existing = watchedItems[existingIdx];
+      const maxAllowed = found.isSerialized ? 1 : Math.max(1, found.qty);
+      if (found.isSerialized || existing.qty >= maxAllowed) {
+        playScanError();
+        notifications.show({
+          color: 'orange',
+          title: found.isSerialized ? 'Уже в списке' : 'Достигнут остаток склада',
+          message: found.isSerialized
+            ? `${found.model} (${found.codeDisplay}) уже добавлен в перемещение`
+            : `${found.model}: доступно на складе максимум ${maxAllowed} шт.`,
+        });
+        setScanInput('');
+        return;
+      }
+
+      playScanSuccess();
+      update(existingIdx, {
+        ...existing,
+        maxQty: maxAllowed,
+        qty: existing.qty + 1,
+      });
+      setScanInput('');
+      return;
+    }
+
+    playScanSuccess();
     append({
       rowId: found.rowId,
       productId: found.productId,
       unitId: found.unitId,
       model: found.model,
-      imei: found.imei || found.serialNo,
+      imei: found.imei || found.imei2 || found.serialNo,
       maxQty: found.isSerialized ? 1 : Math.max(1, found.qty),
       qty: 1,
     });

@@ -1,3 +1,4 @@
+import { buildLayoutVariants } from '../../utils/keyboardLayout';
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useCallback, useMemo, useState } from 'react';
 import { notifications } from '@mantine/notifications';
@@ -50,22 +51,26 @@ export function ImeiPickerModal({
     if (!item) return [];
     const rawTrimmed = filterQuery.trim();
     if (!rawTrimmed) return item.units;
-    const q = rawTrimmed.toLowerCase();
-    const classified = classifyScannedCode(rawTrimmed);
-    const canonLow = classified.value.toLowerCase();
-    return item.units.filter(
-      (u) =>
-        u.imei.toLowerCase().includes(q) ||
-        u.imei2.toLowerCase().includes(q) ||
-        u.serialNo.toLowerCase().includes(q) ||
-        u.condition.toLowerCase().includes(q) ||
-        (canonLow.length >= 4 &&
-          (u.imei.toLowerCase().includes(canonLow) ||
-            u.imei2.toLowerCase().includes(canonLow) ||
-            u.serialNo.toLowerCase().includes(canonLow))) ||
-        areSerialOrImeiCodesEquivalent(rawTrimmed, u.imei) ||
-        areSerialOrImeiCodesEquivalent(rawTrimmed, u.imei2) ||
-        areSerialOrImeiCodesEquivalent(rawTrimmed, u.serialNo),
+    const variants = buildLayoutVariants(rawTrimmed);
+    return item.units.filter((u) =>
+      variants.some((variant) => {
+        const q = variant.toLowerCase();
+        const classified = classifyScannedCode(variant);
+        const canonLow = classified.value.toLowerCase();
+        return (
+          u.imei.toLowerCase().includes(q) ||
+          u.imei2.toLowerCase().includes(q) ||
+          u.serialNo.toLowerCase().includes(q) ||
+          u.condition.toLowerCase().includes(q) ||
+          (canonLow.length >= 4 &&
+            (u.imei.toLowerCase().includes(canonLow) ||
+              u.imei2.toLowerCase().includes(canonLow) ||
+              u.serialNo.toLowerCase().includes(canonLow))) ||
+          areSerialOrImeiCodesEquivalent(variant, u.imei) ||
+          areSerialOrImeiCodesEquivalent(variant, u.imei2) ||
+          areSerialOrImeiCodesEquivalent(variant, u.serialNo)
+        );
+      }),
     );
   }, [item, filterQuery]);
 
@@ -215,6 +220,11 @@ export function ImeiPickerModal({
                             <Text fw={600} size="sm" className="mono-imei">
                               {unitCode}
                             </Text>
+                            {unit.imei2 && unit.imei2 !== unitCode && (
+                              <Text size="xs" c="dimmed" className="mono-imei">
+                                IMEI 2: {unit.imei2}
+                              </Text>
+                            )}
                             <Badge
                               size="xs"
                               color={isUsedUnit ? 'orange' : 'blue'}

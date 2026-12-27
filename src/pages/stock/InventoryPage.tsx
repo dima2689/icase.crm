@@ -59,6 +59,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStockList, useSubmitInventoryAudit } from '../../api/stock';
+import { lookupTacModel } from '../../features/stock/tacDatabase';
 import {
   STOCK_STATUS_LABELS,
   type CategoryRecord,
@@ -785,17 +786,41 @@ export function InventoryPage({
         };
       }
 
-      // 3. Позиции нет на проверяемом складе — ищем по всей базе CRM (другие точки, ремонты, проданные)
+      // 3. Позиции нет на проверяемом складе — ищем по всей базе CRM (другие точки, ремонты, проданные, в т.ч. S+Serial / IMEI2 / UPC-A)
       const foreignMatch = allStockRows.find((r) => {
         const im1 = r.imei.trim().toUpperCase();
         const im2 = (r.imei2 ?? '').trim().toUpperCase();
         const sn = r.serialNo.trim().replace(/\s+/g, '').toUpperCase();
         const bc = r.barcode.trim().replace(/\s+/g, '').toUpperCase();
         const sku = r.sku.trim().replace(/\s+/g, '').toUpperCase();
-        if (im1 && (im1 === compactUpper || (is15DigitImei && im1 === digitsOnly))) return true;
-        if (im2 && (im2 === compactUpper || (is15DigitImei && im2 === digitsOnly))) return true;
-        if (r.isSerialized && sn && sn === compactUpper) return true;
-        if (!r.isSerialized && ((bc && bc === compactUpper) || (sku && sku === compactUpper))) {
+        if (
+          im1 &&
+          (im1 === compactUpper ||
+            (is15DigitImei && im1 === digitsOnly) ||
+            areSerialOrImeiCodesEquivalent(cleanedRaw, im1))
+        ) {
+          return true;
+        }
+        if (
+          im2 &&
+          (im2 === compactUpper ||
+            (is15DigitImei && im2 === digitsOnly) ||
+            areSerialOrImeiCodesEquivalent(cleanedRaw, im2))
+        ) {
+          return true;
+        }
+        if (
+          r.isSerialized &&
+          sn &&
+          (sn === compactUpper || areSerialOrImeiCodesEquivalent(cleanedRaw, sn))
+        ) {
+          return true;
+        }
+        if (
+          !r.isSerialized &&
+          ((bc && (bc === compactUpper || areProductBarcodesEquivalent(cleanedRaw, bc))) ||
+            (sku && sku === compactUpper))
+        ) {
           return true;
         }
         return false;
@@ -823,13 +848,32 @@ export function InventoryPage({
           originKind = 'non_stock_status';
           registeredLocation = `${foreignMatch.pointName} · Статус в базе: ${stInfo}`;
         }
+      } else if (is15DigitImei && digitsOnly.length === 15) {
+        // Честная подсказка семейства модели по базе GSMA TAC без выдумывания памяти, цвета или цены
+        const tacHit = lookupTacModel(digitsOnly);
+        if (tacHit) {
+          const brandPrefix = tacHit.brand ? `${tacHit.brand} ` : '';
+          const cleanTacTitle = tacHit.model.toLowerCase().startsWith(brandPrefix.trim().toLowerCase())
+            ? tacHit.model.trim()
+            : `${brandPrefix}${tacHit.model}`.trim();
+          if (cleanTacTitle) {
+            modelLabel = cleanTacTitle;
+            categoryName = 'Распознано по IMEI TAC';
+            registeredLocation = 'Не оприходовано в базе CRM (найдено по TAC)';
+          }
+        }
       }
 
-      const existingSurplus = draft.surplusItems.find(
-        (s) => s.scannedCode.toUpperCase() === compactUpper,
+      const isSerializedSurplus = Boolean(
+        foreignMatch?.isSerialized || is15DigitImei || classified.type === 'serial',
       );
+      const matchesSurplusEntry = (s: InventorySurplusItem): boolean =>
+        s.scannedCode.toUpperCase() === compactUpper ||
+        (isSerializedSurplus && areSerialOrImeiCodesEquivalent(cleanedRaw, s.scannedCode));
 
-      if (existingSurplus && foreignMatch?.isSerialized) {
+      const existingSurplus = draft.surplusItems.find(matchesSurplusEntry);
+
+      if (existingSurplus && isSerializedSurplus) {
         triggerScanFeedback('duplicate', soundEnabled);
         notifications.show({
           color: 'yellow',
@@ -844,9 +888,7 @@ export function InventoryPage({
       }
 
       updateDraft((prev) => {
-        const idx = prev.surplusItems.findIndex(
-          (s) => s.scannedCode.toUpperCase() === compactUpper,
-        );
+        const idx = prev.surplusItems.findIndex(matchesSurplusEntry);
         if (idx >= 0) {
           return {
             ...prev,

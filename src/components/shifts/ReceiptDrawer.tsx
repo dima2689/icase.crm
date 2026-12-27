@@ -100,6 +100,9 @@ function mapReceiptToCreatedSaleReceipt(receipt: ReceiptRecord): CreatedSaleRece
       qty: it.qty,
       price: it.price,
       discount: it.lineDiscount,
+      condition: it.condition,
+      batteryHealth: it.batteryHealth,
+      warrantyMonths: it.warrantyMonths,
     })),
     payments: receipt.payments.map((p) => ({
       method: (p.method === 'card' || p.method === 'sbp' || p.method === 'transfer'
@@ -156,7 +159,7 @@ export function ReceiptDrawer({
     setPrintingDoc(true);
     try {
       const mapped = mapReceiptToCreatedSaleReceipt(receipt);
-      await printByTemplateType('document', [receiptToWarrantyPrintData(mapped, '1 год')]);
+      await printByTemplateType('document', [receiptToWarrantyPrintData(mapped)]);
     } catch {
       // уведомление уже показано printDocuments
     } finally {

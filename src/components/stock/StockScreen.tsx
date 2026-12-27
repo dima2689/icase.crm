@@ -2653,6 +2653,7 @@ export function StockScreen({
             <LazyBatchPriceTagModal
               opened={batchPriceModalOpened}
               initialRows={selectedRows}
+              allAvailableRows={allInStockRows}
               currentStore={currentStore}
               onClose={() => setBatchPriceModalOpened(false)}
               onClearSelection={() => setRowSelection({})}
