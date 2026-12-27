@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { SafeSelect } from '../../core/ui';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   ActionIcon,
   Badge,
   Box,
   Button,
   Group,
-  Modal,
   NumberInput,
   Paper,
   ScrollArea,
@@ -286,7 +285,7 @@ export function TransferStockModal({
   }));
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -454,6 +453,6 @@ export function TransferStockModal({
           </Stack>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }

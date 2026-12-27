@@ -111,8 +111,12 @@ export async function withHardTimeout<T>(
   }
 }
 
-function isStartupAuthEndpoint(url: string): boolean {
-  return /\/auth\/v1\/(?:user|session)\b/i.test(url) || /\/rpc\/pos_startup_context\b/i.test(url);
+export function isStartupAuthEndpoint(url: string): boolean {
+  return (
+    /\/auth\/me\b/i.test(url) ||
+    /\/auth\/v1\/(?:user|session)\b/i.test(url) ||
+    /\/rpc\/pos_startup_context\b/i.test(url)
+  );
 }
 
 /**

@@ -1,10 +1,14 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import React, { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { z } from 'zod';
 import {
   AUTH_BOOT_TIMEOUT_MS,
+  BOOT_EMERGENCY_BUTTON_DELAY_MS,
+  BOOT_HYDRATION_WATCHDOG_MS,
   createStorageSlot,
   createTimedFetch,
   DEFAULT_API_TIMEOUT_MS,
@@ -14,6 +18,7 @@ import {
   formatMoney,
   formatPercent,
   getServerTimeOffsetMs,
+  isStartupAuthEndpoint,
   MoneyInput,
   normalizeApiPreorder,
   normalizeApiRepair,
@@ -23,6 +28,8 @@ import {
   normalizeSafeComboboxData,
   normalizeUserRole,
   resetServerTimeOffsetForTests,
+  resetTemporaryCachesPreservingOutbox,
+  SafeDrawer,
   SafeModal,
   SafeMultiSelect,
   SafeNumberInput,
@@ -30,6 +37,8 @@ import {
   updateServerTimeFromDateHeader,
   withScopedIdempotencyKey,
 } from '../../src/core';
+import { usePersistedState } from '../../src/hooks/usePersistedState';
+import { useUrlEntityId } from '../../src/hooks/useUrlEntityId';
 import { auditSourceFileContent, runArchGuard } from '../../scripts/arch-guard.mjs';
 
 function renderWithMantine(node: React.ReactNode) {
@@ -43,7 +52,7 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
     resetServerTimeOffsetForTests();
   });
 
-  describe('Слой 1: createStorageSlot — версионирование, Zod-валидация и самоисцеление', () => {
+  describe('Слой 1: createStorageSlot и usePersistedState — версионирование, Zod-валидация и самоисцеление', () => {
     const FilterSchema = z.object({
       warehouse: z.string(),
       onlyInStock: z.boolean(),
@@ -138,7 +147,7 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
       expect(slot.get()).toEqual({ warehouse: 'point-2', onlyInStock: false });
     });
 
-    it('обновляет подписчиков при внешнем событии storage с флагом isExternalUpdate=true без обратной записи', () => {
+    it('обновляет подписчиков при внешнем событии storage с флагом isExternalUpdate=true без обратной записи и исключает ререндер-циклы при inline [] / {} в usePersistedState', () => {
       const slot = createStorageSlot({
         key: 'crm_test_slot_ext',
         version: 1,
@@ -174,10 +183,22 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
 
       setSpy.mockRestore();
       unsub();
+
+      let renders = 0;
+      const { rerender } = renderHook(() => {
+        renders += 1;
+        return usePersistedState<string[]>('crm_inline_arr_test', [], {
+          storage: 'local',
+          version: 1,
+        });
+      });
+      rerender();
+      rerender();
+      expect(renders).toBe(3);
     });
   });
 
-  describe('Слой 2: SafeSelect, SafeMultiSelect, SafeNumberInput, MoneyInput, SafeModal и форматтеры', () => {
+  describe('Слой 2: SafeSelect, SafeMultiSelect, SafeNumberInput, MoneyInput, SafeModal/SafeDrawer и форматтеры', () => {
     it('SafeSelect и SafeMultiSelect приводят числовые ID к строкам, удаляют пустые элементы и дубликаты value без краша Combobox', () => {
       const dirtyOptions = [
         { value: 101, label: 'Склад А' },
@@ -247,13 +268,13 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
       }
     });
 
-    it('SafeModal изолирует ошибку рендера дочернего контента внутри встроенного ErrorBoundary', () => {
+    it('SafeModal и SafeDrawer изолируют ошибку рендера дочернего контента внутри встроенного ErrorBoundary', () => {
       const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       function BrokenChild(): React.ReactElement {
         throw new Error('Краш внутри тела формы');
       }
 
-      renderWithMantine(
+      const { unmount } = renderWithMantine(
         createElement(
           SafeModal,
           { opened: true, onClose: () => undefined, title: 'Тестовая модалка' },
@@ -263,6 +284,16 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
 
       expect(screen.getByTestId('crm-error-boundary')).toBeInTheDocument();
       expect(screen.getAllByText(/Краш внутри тела формы/i).length).toBeGreaterThanOrEqual(1);
+      unmount();
+
+      renderWithMantine(
+        createElement(
+          SafeDrawer,
+          { opened: true, onClose: () => undefined, title: 'Тестовая шторка' },
+          createElement(BrokenChild),
+        ),
+      );
+      expect(screen.getByTestId('crm-error-boundary')).toBeInTheDocument();
       errSpy.mockRestore();
     });
 
@@ -291,7 +322,7 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
     });
   });
 
-  describe('Слой 3: Anti-Corruption API нормализаторы, serverTimeOffset и единый RBAC', () => {
+  describe('Слой 3: Anti-Corruption API нормализаторы, serverTimeOffset, таймауты и единый RBAC', () => {
     it('нормализует строковые цены в конечные числа и null-массивы в [] для user, stock, repairs, preorders и shifts', () => {
       const user = normalizeApiUser({
         id: 'u-1',
@@ -352,9 +383,12 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
       expect(shift.metrics).toEqual({ revenueTotal: 40200, receiptsCount: 12 });
     });
 
-    it('синхронизирует serverTimeOffset из HTTP-заголовка Date и проставляет X-Idempotency-Key в createTimedFetch', async () => {
+    it('применяет таймаут 5000 мс для /auth/me и 12000 мс для обычных запросов, синхронизирует serverTimeOffset и проставляет X-Idempotency-Key', async () => {
       expect(DEFAULT_API_TIMEOUT_MS).toBe(12_000);
       expect(AUTH_BOOT_TIMEOUT_MS).toBe(5_000);
+      expect(isStartupAuthEndpoint('https://api.icase-dzr.ru/auth/me')).toBe(true);
+      expect(isStartupAuthEndpoint('https://api.icase-dzr.ru/auth/v1/user')).toBe(true);
+      expect(isStartupAuthEndpoint('https://api.icase-dzr.ru/rest/v1/products')).toBe(false);
 
       const fakeServerDate = new Date(Date.now() + 60_000).toUTCString();
       const offset = updateServerTimeFromDateHeader(fakeServerDate);
@@ -402,7 +436,41 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
     });
   });
 
-  describe('Слой 5: Автоматический архитектурный линтер scripts/arch-guard.mjs', () => {
+  describe('Слой 4: useUrlEntityId и защита старта Boot Watchdog', () => {
+    it('useUrlEntityId не вызывает повторный history.pushState при открытии уже открытой карточки и сохраняет crm_offline_outbox_v1 при сбросе кэша', async () => {
+      expect(BOOT_HYDRATION_WATCHDOG_MS).toBe(1_500);
+      expect(BOOT_EMERGENCY_BUTTON_DELAY_MS).toBe(4_000);
+
+      const pushSpy = vi.spyOn(window.history, 'pushState');
+      const { result } = renderHook(() => useUrlEntityId('item'));
+      act(() => {
+        result.current[1]('unit-42');
+      });
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+
+      // Повторное открытие того же ID строго игнорируется до setSearchParams
+      act(() => {
+        result.current[1]('unit-42');
+      });
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+      pushSpy.mockRestore();
+
+      window.localStorage.setItem('crm_rq_cache_v1', '{"queries":[]}');
+      window.localStorage.setItem('crm_scroll_/pos', '120');
+      window.localStorage.setItem(
+        'crm_offline_outbox_v1',
+        JSON.stringify([{ id: 'sale-99', kind: 'pos_sale' }]),
+      );
+
+      const resetRes = await resetTemporaryCachesPreservingOutbox();
+      expect(resetRes.preservedOutboxPresent).toBe(true);
+      expect(window.localStorage.getItem('crm_rq_cache_v1')).toBeNull();
+      expect(window.localStorage.getItem('crm_scroll_/pos')).toBeNull();
+      expect(window.localStorage.getItem('crm_offline_outbox_v1')).toContain('sale-99');
+    });
+  });
+
+  describe('Слой 5: Автоматический архитектурный линтер scripts/arch-guard.mjs и контракт AGENTS.md / CLAUDE.md', () => {
     it('проверяет весь реальный код src/ без единого нарушения и ловит все запрещённые антипаттерны', () => {
       const liveReport = runArchGuard();
       expect(liveReport.checkedFilesCount).toBeGreaterThan(150);
@@ -428,6 +496,27 @@ describe('Архитектурный каркас src/core/ (Layers 1–5)', () 
       expect(triggeredRules).toContain('no-location-href-navigation');
       expect(triggeredRules).toContain('single-audio-context');
       expect(triggeredRules).toContain('indexeddb-onversionchange-required');
+    });
+
+    it('поддерживает синхронные AGENTS.md и CLAUDE.md со всеми правилами каркаса и бизнес-инвариантами', () => {
+      const rootDir = process.cwd();
+      const agentsMd = fs.readFileSync(path.join(rootDir, 'AGENTS.md'), 'utf-8');
+      const claudeMd = fs.readFileSync(path.join(rootDir, 'CLAUDE.md'), 'utf-8');
+
+      expect(agentsMd).toBe(claudeMd);
+      for (const token of [
+        'SafeSelect',
+        'SafeModal',
+        'MoneyInput',
+        'createStorageSlot',
+        'usePermissions',
+        'useUrlEntityId',
+        'directPdfPrint',
+        'npm run verify',
+        '/pos',
+      ]) {
+        expect(agentsMd).toContain(token);
+      }
     });
   });
 });

@@ -1,5 +1,5 @@
 import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
-import { SafeMultiSelect, SafeNumberInput, SafeSelect } from '../../core/ui';
+import { SafeDrawer, SafeModal, SafeMultiSelect, SafeNumberInput, SafeSelect } from '../../core/ui';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -10,16 +10,13 @@ import {
   Box,
   Button,
   CopyButton,
-  Drawer,
   Group,
   Image,
   Loader,
-  Modal,
   NumberInput,
   Paper,
   ScrollArea,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -358,7 +355,7 @@ export function RepairDetailsDrawer({
 
   return (
     <>
-      <Drawer
+      <SafeDrawer
         opened={Boolean(repairId)}
         onClose={onClose}
         position="right"
@@ -469,7 +466,7 @@ export function RepairDetailsDrawer({
                       </Box>
 
                       {!isClosed ? (
-                        <Select
+                        <SafeSelect
                           size="xs"
                           w={175}
                           label="Статус заказа"
@@ -936,10 +933,10 @@ export function RepairDetailsDrawer({
             </Box>
           </>
         )}
-      </Drawer>
+      </SafeDrawer>
 
       {/* Lightbox-модалка увеличения фото состояния до ремонта */}
-      <Modal
+      <SafeModal
         closeOnClickOutside={false}
         opened={Boolean(previewPhotoUrl)}
         onClose={() => setPreviewPhotoUrl(null)}
@@ -952,7 +949,7 @@ export function RepairDetailsDrawer({
         {previewPhotoUrl && (
           <Image src={previewPhotoUrl} alt="Увеличенное фото" radius="md" fit="contain" mah="75vh" />
         )}
-      </Modal>
+      </SafeModal>
 
       {repair && (
         <CompleteRepairModal
@@ -1138,7 +1135,7 @@ function CompleteRepairModal({
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -1421,6 +1418,6 @@ function CompleteRepairModal({
           </Box>
         </form>
       )}
-    </Modal>
+    </SafeModal>
   );
 }

@@ -2,56 +2,53 @@
 
 Данный документ определяет обязательные инженерные правила разработки фронтенда iCase CRM (`React 18 + TypeScript + Mantine v7 + TanStack Query v5 + Supabase`). Все правила проверяются автоматически при каждом запуске `npm run check:arch`, `npm run build` и `npm run verify`.
 
-## 1. Архитектурное ядро (`src/core/`)
+## 1. Архитектурный каркас (`src/core/`)
 
-Весь инфраструктурный код централизован в `src/core/` и разделён на 5 изолированных подсистем:
+Весь инфраструктурный код централизован в `src/core/` и разделён на изолированные слои:
 
-- **`src/core/storage/createStorageSlot.ts` и `src/hooks/usePersistedState.ts`** — версионированное и безопасное хранение в `localStorage`:
-  - чтение всегда проходит через `try/catch`, проверку `version` и валидацию схемы `zod` (`schema.safeParse`); при устаревшей версии или повреждённом JSON слот вызывает `migrate(oldData, oldVersion)` либо самоисцеляется через `fallback`;
-  - запись выполняется только при реальном изменении сериализованной строки (`lastSerialized`), защищена от `QuotaExceededError` (автоочистка временных ключей `crm_scroll_*` без удаления критичных данных);
-  - межвкладочная синхронизация использует уникальный `TAB_ID` и флаг `isExternalUpdate`, полностью исключая пинг-понг циклы ререндеров;
-  - в `usePersistedState` значение `defaultValue` изолировано в `useRef`, поэтому передача литералов `[]` или `{}` никогда не вызывает бесконечный цикл `useEffect`.
+- **Версионированное хранилище (`src/core/storage/createStorageSlot.ts` и `src/hooks/usePersistedState.ts`):**
+  - для любого персистентного состояния в `localStorage` / `sessionStorage` используйте `createStorageSlot` (или `usePersistedState` поверх него) с номером версии `version` и валидацией через `zod` (`schema.safeParse()`);
+  - при чтении повреждённого JSON или устаревшей схемы слот вызывает `migrate(oldData, oldVersion)` либо безопасно возвращает `fallback` и перезаписывает чистый стейт без падения интерфейса;
+  - запись выполняется только при изменении сериализованной строки (`lastSerialized`) и защищена от `QuotaExceededError` (автоочистка временных ключей `crm_scroll_*` и UI-кэшей с полной сохранностью `crm_offline_outbox_v1`);
+  - синхронизация между вкладками использует уникальный `TAB_ID` и флаг `isExternalUpdate`, исключая пинг-понг циклы ререндеров; `defaultValue` в `usePersistedState` хранится строго в `useRef` вне зависимостей `useEffect`.
 
-- **`src/core/ui/`** — защищённые базовые UI-примитивы над Mantine v7:
-  - `SafeSelect` и `SafeMultiSelect` принимают любые ID (`string | number | null | undefined`), приводят `value` и `data[].value` к `String(...)`, отфильтровывают пустые опции и автоматически удаляют дубликаты `value` (защита от падения Mantine Combobox);
-  - `SafeNumberInput` и `MoneyInput` всегда возвращают конечное число (`number`, никогда не `NaN` и не отрицательное при `min >= 0`) и корректно переживают очистку поля во время ввода;
-  - `SafeModal` и `SafeDrawer` по умолчанию устанавливают `closeOnClickOutside={false}`, включают `fullScreen` на мобильных экранах, поддерживают закреплённый `footer` и изолируют сбои дочернего дерева внутри `CrmErrorBoundary`.
+- **Безопасные базовые UI-примитивы (`src/core/ui/` и `src/core/format/`):**
+  - **`SafeSelect` и `SafeMultiSelect`:** используйте вместо сырых Mantine `Select` / `MultiSelect` для любых справочников с динамическими данными — они принимают `number | string | null | undefined`, приводят `value` и `data[].value` к `String(...)`, отфильтровывают пустые значения и удаляют дубликаты `value`;
+  - **`SafeNumberInput` и `MoneyInput`:** используйте для цен, скидок, сумм оплаты и количеств — они гарантированно возвращают конечное число (`number`, без `NaN` и без отрицательных значений при `min >= 0`) и корректно обрабатывают очистку поля при вводе;
+  - **`SafeModal` и `SafeDrawer`:** используйте для модальных форм и боковых карточек — они по умолчанию фиксируют `closeOnClickOutside={false}`, включают `fullScreen={isMobile}`, поддерживают прокручиваемое тело с закреплённым футером и изолируют рендер внутри `CrmErrorBoundary`;
+  - **`formatMoney`, `formatDate`, `formatDateTime`, `formatPercent` (`src/core/format/`):** на любых пустых или некорректных данных (`undefined`, `null`, `NaN`, `""`, битая дата) возвращают `'—'` вместо `NaN ₽`, `undefined` или `Invalid Date`.
 
-- **`src/core/format/`** — безопасные форматтеры `formatMoney`, `formatDate`, `formatDateTime`, `formatPercent`:
-  - на любых невалидных входных данных (`undefined`, `null`, `NaN`, `""`, битая строка даты) возвращают `'—'`, исключая `NaN ₽`, `undefined` и `Invalid Date` в интерфейсе.
+- **Anti-Corruption Layer API и Единый RBAC (`src/core/api/` и `src/core/rbac/permissions.ts`):**
+  - ответы API для профиля сотрудника, склада, ремонтов, предзаказов и смен проходят через `normalizeApiUser`, `normalizeApiStockRow`, `normalizeApiRepair`, `normalizeApiPreorder`, `normalizeApiShift` (строковые цены приводятся к `number`, `null`-списки — к `[]`);
+  - базовый HTTP-клиент (`createTimedFetch`) синхронизирует `serverTimeOffset` по заголовку `Date` сервера и применяет жёсткие таймауты (`12000 мс` на обычные запросы, `5000 мс` на стартовую проверку сессии `/auth/me`, `/auth/v1/user`, `/rpc/pos_startup_context`);
+  - все варианты ролей владельца и администратора (`owner`, `владелец`, `admin`, `administrator`, `superadmin`, `director`, `is_owner`, `is_admin`, `is_superuser`) централизованно маппятся в полный доступ; в UI-компонентах используйте строго `usePermissions()` и `<RequirePermission>`, никогда не сравнивайте `user.role` напрямую.
 
-- **`src/core/api/`** — Anti-Corruption Layer и сетевая защита:
-  - `normalizers.ts` (`normalizeApiUser`, `normalizeApiStockRow`, `normalizeApiRepair`, `normalizeApiPreorder`, `normalizeApiShift`) приводит строковые цены к конечным `number`, `null`-списки — к `[]`;
-  - `serverClock.ts` вычисляет `serverTimeOffset` по HTTP-заголовку `Date` (защита от сбитых часов на кассовом ПК), проставляет `X-Idempotency-Key` для мутаций из офлайн-очереди и ограничивает сетевые запросы жёсткими таймаутами (`12000 мс` для обычных запросов, `5000 мс` для стартовой проверки сессии).
+- **Иерархия состояния, Печать, Изоляция зон и Защита старта (`src/core/boot/`, `useUrlEntityId`, `directPdfPrint`):**
+  - открытые карточки сущностей (`?item=`, `?repair=`, `?preorder=`, `?client=`, `?shift=`) управляются через `useUrlEntityId` со строгой проверкой равенства параметра перед `setSearchParams`;
+  - печать ценников, этикеток IMEI, чеков и актов A4 выполняется через единый контур `pdfme` / `directPdfPrint` (`src/features/printing/printEngine.ts` и `QuickPrintPreviewModal`) без открытия лишних пустых вкладок и с очисткой `URL.revokeObjectURL`;
+  - мутации `offlineOutbox` передают `X-Idempotency-Key` (UUID), ставятся на паузу `paused_auth` при `401/403` до повторного входа и никогда не удаляются при сбросе временного кэша;
+  - все подключения `IndexedDB` устанавливают `db.onversionchange = () => db.close()`; стартовая гидратация ограничена сторожевым таймером `1500 мс`, фоновая запись снимка выполняется через `requestIdleCallback` (с fallback на `setTimeout`) не чаще 1 раза в `10 секунд`, при ожидании старта дольше `4 секунд` отображается кнопка «Восстановить запуск», а каждый раздел обёрнут в `ZoneErrorBoundary`.
 
-- **`src/core/rbac/permissions.ts`** — единый источник правды по ролям и правам доступа:
-  - любые варианты роли владельца/администратора (`owner`, `владелец`, `admin`, `administrator`, `superadmin`, `director`, а также флаги `is_owner`, `is_admin`, `is_superuser`) нормализуются в полный доступ без индивидуальных ограничений;
-  - в `src/pages/`, `src/features/` и `src/components/` запрещены прямые проверки `.role ===` / `.role !==` — используйте только `usePermissions()`, `<RequirePermission>` или `normalizeUserRole()`.
+## 2. Неприкосновенные бизнес- и проектные ограничения
 
-- **`src/core/boot/`** — отказоустойчивый старт и модульная изоляция:
-  - все соединения `IndexedDB` обязаны назначать `db.onversionchange = () => db.close()`;
-  - стартовая гидратация кэша защищена сторожевым таймером `1500 мс`, а фоновая запись снимка выполняется через `requestIdleCallback` не чаще 1 раза в `10 секунд` с лимитом `2.5 МБ`;
-  - при задержке старта дольше `4 секунд` пользователю доступна кнопка `«Восстановить запуск (сбросить временный кэш)»`;
-  - неотправленная офлайн-очередь `crm_offline_outbox_v1` неприкосновенна при любых автосбросах кэша;
-  - каждый раздел обёрнут в `ZoneErrorBoundary` с кнопкой `«Перезапустить раздел»`, сбрасывающей фильтры только упавшего модуля.
+1. **Бэкенд и схема БД неприкосновенны:** запрещено менять PostgreSQL-миграции, таблицы, триггеры, RLS и серверные RPC-контракты.
+2. **Синхронизация фото с WordPress / WooCommerce — строго только для Б/У:** загрузка и привязка живых фотографий на сайт выполняется исключительно для Б/У устройств (`condition === 'used'`), никогда не перезаписывая студийные каталожные фото новых товаров.
+3. **Запрет на упоминание рассрочки:** в ценниках, карточках Авито, чеках, шаблонах печати `pdfme` и текстах интерфейса запрещено выводить слово «рассрочка».
+4. **Стартовый экран по умолчанию — `/pos`:** основным рабочим экраном при входе в CRM является раздел `Касса (POS)` (`/pos`).
 
-## 2. Запрещённые антипаттерны (блокируются `npm run check:arch`)
+## 3. Автоматические проверки (`npm run check:arch` и `npm run verify`)
 
-1. Прямые проверки `.role ===` или `.role !==` в UI-слое (`src/pages/`, `src/features/`, `src/components/`).
-2. Переходы внутри SPA через `window.location.href = ...`.
-3. Создание `new AudioContext` / `webkitAudioContext` вне `src/utils/scannerAudio.ts`.
-4. Директивы `@ts-ignore` и `@ts-expect-error` в `src/`.
-5. Оставленные `console.log(...)` в `src/`.
-6. Вызовы `indexedDB.open(...)` без обработчика `onversionchange`.
-7. Вызовы `setValue(...)` внутри `useEffect` без предварительной проверки `currentValue !== nextValue` и вызовы `setSearchParams` / `history.pushState` без проверки равенства текущего URL-параметра.
-8. Использование ASCII `\b` или `\w` рядом с кириллицей в регулярных выражениях.
+Архитектурный линтер `scripts/arch-guard.mjs` (`npm run check:arch`) блокирует сборку при обнаружении в `src/`:
+- прямых проверок `.role ===` / `.role !==` в `src/pages/`, `src/features/`, `src/components/` в обход `usePermissions()`;
+- переходов внутри SPA через `window.location.href = ...`;
+- создания `new AudioContext` / `webkitAudioContext` вне единого синглтона `src/utils/scannerAudio.ts`;
+- директив `@ts-ignore` / `@ts-expect-error` и отладочных `console.log(...)`;
+- вызовов `indexedDB.open(...)` без обработчика `onversionchange`.
 
-## 3. Обязательный чек перед каждым коммитом
-
-Перед коммитом любой задачи выполните единую команду верификации:
+Перед каждым коммитом обязателен успешный прогон полного конвейера верификации (код завершения `0`):
 
 ```bash
 npm run verify
 ```
 
-Команда последовательно запускает `npm run check:arch`, `tsc --noEmit`, `vitest run` и `vite build`. Коммит разрешён только при коде возврата `0`.
+Команда последовательно выполняет `npm run check:arch && tsc --noEmit && vitest run && vite build`.

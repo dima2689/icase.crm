@@ -4,7 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { SafeSelect } from '../../core/ui';
+import { MoneyInput, SafeDrawer, SafeModal, SafeSelect } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -22,10 +22,8 @@ import {
   Box,
   Button,
   Collapse,
-  Drawer,
   Group,
   Kbd,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -2996,16 +2994,12 @@ export function PosScreen({
                           control={control}
                           name="splitCash"
                           render={({ field }) => (
-                            <NumberInput
+                            <MoneyInput
                               size="xs"
                               label="Наличные"
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
                               hideControls
                               value={field.value}
-                              onChange={(v) => field.onChange(Number(v) || 0)}
+                              onChange={(num) => field.onChange(num)}
                             />
                           )}
                         />
@@ -3013,16 +3007,12 @@ export function PosScreen({
                           control={control}
                           name="splitCard"
                           render={({ field }) => (
-                            <NumberInput
+                            <MoneyInput
                               size="xs"
                               label="Карта"
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
                               hideControls
                               value={field.value}
-                              onChange={(v) => field.onChange(Number(v) || 0)}
+                              onChange={(num) => field.onChange(num)}
                             />
                           )}
                         />
@@ -3030,16 +3020,12 @@ export function PosScreen({
                           control={control}
                           name="splitSbp"
                           render={({ field }) => (
-                            <NumberInput
+                            <MoneyInput
                               size="xs"
                               label="СБП"
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
                               hideControls
                               value={field.value}
-                              onChange={(v) => field.onChange(Number(v) || 0)}
+                              onChange={(num) => field.onChange(num)}
                             />
                           )}
                         />
@@ -3833,7 +3819,7 @@ export function PosScreen({
       </Box>
 
       {/* ── ВЫДВИЖНАЯ ШТОРКА ЧЕКА (< md, size="92dvh", единый state) ── */}
-      <Drawer
+      <SafeDrawer
         opened={mobileCartOpen}
         onClose={() => setMobileCartOpen(false)}
         position="bottom"
@@ -3860,10 +3846,10 @@ export function PosScreen({
         }}
       >
         {renderReceiptContent(true)}
-      </Drawer>
+      </SafeDrawer>
 
-      <Modal
-      closeOnClickOutside={false}
+      <SafeModal
+        closeOnClickOutside={false}
         opened={Boolean(reservedWarningState)}
         onClose={() => setReservedWarningState(null)}
         fullScreen={Boolean(isBelowDesktop)}
@@ -4001,7 +3987,7 @@ export function PosScreen({
             </Box>
           </Stack>
         )}
-      </Modal>
+      </SafeModal>
 
       {canManageServices && (
         <ServicesManagerModal

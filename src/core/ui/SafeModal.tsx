@@ -58,8 +58,9 @@ export interface SafeDrawerProps extends DrawerProps {
 }
 
 /**
- * Защищённая боковая шторка CRM (`Drawer`):
- * - на мобильных устройствах занимает `100%` ширины,
+ * Защищённая боковая или нижняя шторка CRM (`Drawer`):
+ * - боковые шторки (`left` / `right`) на мобильных устройствах автоматически занимают `100%` ширины,
+ * - нижние шторки (`bottom`) сохраняют переданный `size` (например `92dvh`),
  * - изолирует ошибки рендера внутри `CrmErrorBoundary`,
  * - поддерживает прокручиваемое тело и закреплённый `footer`.
  */
@@ -73,13 +74,16 @@ export function SafeDrawer({
   ...rest
 }: SafeDrawerProps) {
   const { isMobile } = useResponsive();
+  const isSideDrawer = position === 'left' || position === 'right';
+  const resolvedSize =
+    isSideDrawer && isMobile ? '100%' : (size ?? (isMobile ? '100%' : 'lg'));
   const resolvedSectionTitle =
     boundaryTitle || (typeof title === 'string' && title.trim() ? title.trim() : 'Карточка');
 
   return (
     <Drawer
       position={position}
-      size={isMobile ? '100%' : (size ?? 'lg')}
+      size={resolvedSize}
       title={title}
       {...rest}
     >

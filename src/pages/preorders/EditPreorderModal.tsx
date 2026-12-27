@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { MoneyInput, SafeSelect } from '../../core/ui';
+import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -7,7 +7,6 @@ import {
   Button,
   Divider,
   Group,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -319,7 +318,7 @@ export function EditPreorderModal({
     : String(order.status);
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -764,6 +763,6 @@ export function EditPreorderModal({
           </Group>
         </Group>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }

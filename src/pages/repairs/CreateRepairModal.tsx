@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SafeMultiSelect } from '../../core/ui';
+import { SafeModal, SafeMultiSelect } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -11,7 +11,6 @@ import {
   Divider,
   Group,
   Image,
-  Modal,
   NumberInput,
   Paper,
   SimpleGrid,
@@ -576,7 +575,7 @@ export function CreateRepairModal({
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={handleCloseAll}
@@ -1051,6 +1050,6 @@ export function CreateRepairModal({
           }}
         />
       )}
-    </Modal>
+    </SafeModal>
   );
 }

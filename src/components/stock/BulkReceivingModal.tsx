@@ -1,5 +1,5 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
-import { SafeSelect } from '../../core/ui';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import {
   classifyWarehouseZone,
@@ -23,7 +23,6 @@ import {
   Group,
   Image,
   Kbd,
-  Modal,
   NumberInput,
   Paper,
   Progress,
@@ -3695,7 +3694,7 @@ export function BulkReceivingModal({
 
   return (
     <>
-      <Modal
+      <SafeModal
       closeOnClickOutside={false}
         opened={opened}
         onClose={handleCloseModal}
@@ -6152,7 +6151,7 @@ export function BulkReceivingModal({
             )}
           </Box>
         </form>
-      </Modal>
+      </SafeModal>
 
       {/* Вложенная мини-модалка создания новой модели в каталог в 1 клик */}
       <QuickCreateModelModal

@@ -5,8 +5,6 @@ import {
   Box,
   Button,
   Group,
-  Modal,
-  NumberInput,
   Paper,
   SegmentedControl,
   Stack,
@@ -25,6 +23,7 @@ import {
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
 import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
+import { MoneyInput, SafeModal } from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 import { notifyTelegramCashOut } from '../notifications/telegramBotService';
@@ -229,7 +228,7 @@ export function CashOutModal({
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -333,19 +332,16 @@ export function CashOutModal({
               control={control}
               name="amount"
               render={({ field }) => (
-                <NumberInput
+                <MoneyInput
                   ref={amountInputRef}
                   label="Сумма (₽)"
                   placeholder="0"
                   withAsterisk
-                  thousandSeparator=" "
                   suffix=" ₽"
-                  decimalScale={2}
                   hideControls
                   data-autofocus
-                  classNames={{ input: 'tabular-nums' }}
                   value={field.value === 0 ? '' : field.value}
-                  onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                  onChange={(num) => field.onChange(num)}
                   error={errors.amount?.message}
                 />
               )}
@@ -466,6 +462,6 @@ export function CashOutModal({
           </Group>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }

@@ -1,4 +1,5 @@
 import { usePermissions } from '../../auth/permissions';
+import { MoneyInput, SafeModal } from '../../core/ui';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
@@ -8,7 +9,6 @@ import {
   Chip,
   Divider,
   Group,
-  Modal,
   NumberInput,
   Paper,
   ScrollArea,
@@ -119,7 +119,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -146,16 +146,12 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
             control={control}
             name="openCash"
             render={({ field }) => (
-              <NumberInput
+              <MoneyInput
                 label="Наличные в кассе на начало смены (₽)"
                 placeholder="0"
-                thousandSeparator=" "
-                min={0}
-                allowNegative={false}
-                decimalScale={2}
                 data-autofocus
                 value={field.value}
-                onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                onChange={(num) => field.onChange(num)}
                 error={errors.openCash?.message}
               />
             )}
@@ -186,7 +182,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
           </Group>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -300,7 +296,7 @@ export function CashOperationModal({
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -437,7 +433,7 @@ export function CashOperationModal({
           </Group>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -546,7 +542,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
   };
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -759,7 +755,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
           </Group>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -780,7 +776,7 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
   const totalCount = cashInOps.length + summary.operations.length;
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={Boolean(shift)}
       onClose={onClose}
@@ -895,6 +891,6 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
           </Group>
         </Stack>
       )}
-    </Modal>
+    </SafeModal>
   );
 }

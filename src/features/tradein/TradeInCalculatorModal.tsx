@@ -4,7 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { SafeSelect } from '../../core/ui';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -14,7 +14,6 @@ import {
   Collapse,
   Divider,
   Group,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -1037,7 +1036,7 @@ export function TradeInCalculatorModal({
     /^[\d\s-]+$/.test(trimmedCode) && codeDigits.length === 15 && isValidImeiLuhn(codeDigits);
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -1660,6 +1659,6 @@ export function TradeInCalculatorModal({
           </Stack>
         </Box>
       </Stack>
-    </Modal>
+    </SafeModal>
   );
 }
