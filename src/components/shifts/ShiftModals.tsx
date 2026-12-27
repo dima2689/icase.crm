@@ -1,4 +1,10 @@
 import { usePermissions } from '../../auth/permissions';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
+import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { useEffect, useMemo, useRef } from 'react';
 import {
@@ -9,7 +15,6 @@ import {
   Chip,
   Divider,
   Group,
-  NumberInput,
   Paper,
   ScrollArea,
   SegmentedControl,
@@ -41,7 +46,7 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
-import { formatDateTime, formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { formatDateTime, formatMoney } from '../../utils/format';
 import {
   CashOperationSchema,
   createCloseShiftSchema,
@@ -66,7 +71,7 @@ interface OpenShiftModalProps {
 
 export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShiftModalProps) {
   const { isMobile } = useResponsive();
-  const requestIdRef = useRef<string>(generateUuid());
+  const requestIdRef = useRef<string>(createOperationId());
   const openShiftMutation = useOpenShift();
 
   const {
@@ -82,20 +87,27 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
 
   useEffect(() => {
     if (opened) {
-      requestIdRef.current = generateUuid();
+      requestIdRef.current = createOperationId();
       reset({ openCash: 0, note: '' });
     }
   }, [opened, reset]);
 
   const onValid = async (values: OpenShiftFormValues) => {
     if (!store || openShiftMutation.isPending) return;
+    const opId = requestIdRef.current;
     try {
-      const shiftNum = await openShiftMutation.mutateAsync({
-        pointId: store.id,
-        openCash: values.openCash,
-        note: values.note,
-        requestId: requestIdRef.current,
-      });
+      const shiftNum = await executeIdempotentOperation(
+        opId,
+        () =>
+          openShiftMutation.mutateAsync({
+            pointId: store.id,
+            openCash: values.openCash,
+            note: values.note,
+            requestId: opId,
+          }),
+        { kind: 'shift_open' },
+      );
+      requestIdRef.current = createOperationId();
       notifications.show({
         color: 'teal',
         title: 'Смена открыта',
@@ -110,6 +122,10 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
       });
       onClose();
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        onClose();
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Не удалось открыть смену',
@@ -206,7 +222,7 @@ export function CashOperationModal({
   initialKind = 'in',
 }: CashOperationModalProps) {
   const { isMobile } = useResponsive();
-  const requestIdRef = useRef<string>(generateUuid());
+  const requestIdRef = useRef<string>(createOperationId());
   const cashOpMutation = useCashOperation();
   const perms = usePermissions(staff);
   const allowCashOut = perms.canPerformCashOut;
@@ -233,7 +249,7 @@ export function CashOperationModal({
 
   useEffect(() => {
     if (opened) {
-      requestIdRef.current = generateUuid();
+      requestIdRef.current = createOperationId();
       reset({
         kind: allowCashOut ? initialKind : 'in',
         amount: 0,
@@ -247,7 +263,8 @@ export function CashOperationModal({
   const watchedNote = watch('note');
 
   const exceedsDrawerBalance =
-    watchedKind === 'out' && toKopeks(Number(watchedAmount) || 0) > toKopeks(expectedCash);
+    watchedKind === 'out' &&
+    moneyToKopeksExact(Number(watchedAmount) || 0) > moneyToKopeksExact(expectedCash);
 
   const presets = watchedKind === 'out' ? CASH_OUT_PRESETS : CASH_IN_PRESETS;
 
@@ -261,7 +278,10 @@ export function CashOperationModal({
       });
       return;
     }
-    if (values.kind === 'out' && toKopeks(values.amount) > toKopeks(expectedCash)) {
+    if (
+      values.kind === 'out' &&
+      moneyToKopeksExact(values.amount) > moneyToKopeksExact(expectedCash)
+    ) {
       notifications.show({
         color: 'red',
         title: 'Сумма превышает остаток в кассе',
@@ -270,15 +290,22 @@ export function CashOperationModal({
       return;
     }
 
+    const opId = requestIdRef.current;
     try {
-      await cashOpMutation.mutateAsync({
-        pointId: store.id,
-        shiftId: shift.id,
-        kind: values.kind,
-        amount: values.amount,
-        note: values.note,
-        requestId: requestIdRef.current,
-      });
+      await executeIdempotentOperation(
+        opId,
+        () =>
+          cashOpMutation.mutateAsync({
+            pointId: store.id,
+            shiftId: shift.id,
+            kind: values.kind,
+            amount: values.amount,
+            note: values.note,
+            requestId: opId,
+          }),
+        { kind: `shift_cash_${values.kind}` },
+      );
+      requestIdRef.current = createOperationId();
 
       notifications.show({
         color: 'teal',
@@ -287,6 +314,10 @@ export function CashOperationModal({
       });
       onClose();
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        onClose();
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Ошибка кассовой операции',
@@ -369,18 +400,14 @@ export function CashOperationModal({
             control={control}
             name="amount"
             render={({ field }) => (
-              <NumberInput
+              <MoneyInput
                 label="Сумма операции (₽)"
                 placeholder="0"
                 withAsterisk
-                thousandSeparator=" "
-                allowNegative={false}
-                min={0}
-                decimalScale={2}
                 hideControls
                 data-autofocus
                 value={field.value === 0 ? '' : field.value}
-                onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                onChange={(num) => field.onChange(num)}
                 error={errors.amount?.message}
               />
             )}
@@ -449,7 +476,7 @@ interface CloseShiftModalProps {
 
 export function CloseShiftModal({ opened, onClose, store, shift, staff = null }: CloseShiftModalProps) {
   const { isMobile } = useResponsive();
-  const requestIdRef = useRef<string>(generateUuid());
+  const requestIdRef = useRef<string>(createOperationId());
   const closeShiftMutation = useCloseShift();
 
   const metrics = shift?.metrics ?? EMPTY_SHIFT_METRICS;
@@ -476,7 +503,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
 
   useEffect(() => {
     if (opened) {
-      requestIdRef.current = generateUuid();
+      requestIdRef.current = createOperationId();
       reset({
         countedCash: expectedCash,
         note: '',
@@ -485,11 +512,13 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
   }, [opened, expectedCash, reset]);
 
   const watchedCounted = watch('countedCash');
-  const diffKopeks = toKopeks(Number(watchedCounted) || 0) - toKopeks(expectedCash);
-  const diffRub = fromKopeks(diffKopeks);
+  const diffKopeks =
+    moneyToKopeksExact(Number(watchedCounted) || 0) - moneyToKopeksExact(expectedCash);
+  const diffRub = kopeksToMoneyExact(diffKopeks);
 
   const onValid = async (values: CloseShiftFormValues) => {
     if (!store || !shift || closeShiftMutation.isPending) return;
+    const opId = requestIdRef.current;
     try {
       const hasLocalOnlyOps = drawerSummary.operations.some((op) => !op.syncedToServer);
       const userNote = (values.note ?? '').trim();
@@ -498,14 +527,20 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
           ? `Инкассация: ${formatMoney(drawerSummary.encashmentTotal)}, Хозрасходы: ${formatMoney(drawerSummary.expensesTotal)}`
           : userNote;
 
-      const closedNum = await closeShiftMutation.mutateAsync({
-        pointId: store.id,
-        shiftId: shift.id,
-        countedCash: values.countedCash,
-        expectedCash,
-        note: autoReconcileNote,
-        requestId: requestIdRef.current,
-      });
+      const closedNum = await executeIdempotentOperation(
+        opId,
+        () =>
+          closeShiftMutation.mutateAsync({
+            pointId: store.id,
+            shiftId: shift.id,
+            countedCash: values.countedCash,
+            expectedCash,
+            note: autoReconcileNote,
+            requestId: opId,
+          }),
+        { kind: 'shift_close' },
+      );
+      requestIdRef.current = createOperationId();
 
       notifications.show({
         color: 'teal',
@@ -533,6 +568,10 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
       });
       onClose();
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        onClose();
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Не удалось закрыть смену',
@@ -668,17 +707,11 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
               control={control}
               name="countedCash"
               render={({ field }) => (
-                <NumberInput
+                <MoneyInput
                   placeholder="0"
-                  thousandSeparator=" "
-                  allowNegative={false}
-                  min={0}
-                  decimalScale={2}
-                  hideControls
                   data-autofocus
-                  classNames={{ input: 'tabular-nums' }}
                   value={field.value}
-                  onChange={(val) => field.onChange(val === '' ? 0 : Number(val))}
+                  onChange={(num) => field.onChange(num)}
                   error={errors.countedCash?.message}
                 />
               )}

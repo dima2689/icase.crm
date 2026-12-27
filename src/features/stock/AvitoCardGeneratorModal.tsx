@@ -6,7 +6,6 @@ import {
   FileButton,
   Group,
   Image,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -27,6 +26,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { StockRow } from '../../api/types';
+import { MoneyInput, SafeModal } from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   AVITO_CARD_FORMATS,
@@ -439,7 +439,7 @@ export function AvitoCardGeneratorModal({
   const currentDims = AVITO_CARD_FORMATS[format];
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened && Boolean(row)}
       onClose={onClose}
@@ -645,20 +645,15 @@ export function AvitoCardGeneratorModal({
               />
 
               <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
-                <NumberInput
+                <MoneyInput
                   size="xs"
                   label="Цена (₽)"
                   placeholder="74 990"
-                  thousandSeparator=" "
                   suffix=" ₽"
-                  min={0}
                   decimalScale={0}
-                  allowNegative={false}
-                  hideControls
-                  className="tabular-nums"
                   data-testid="avito-price-input"
                   value={priceRub}
-                  onChange={(val) => setPriceRub(Math.max(0, Number(val) || 0))}
+                  onChange={(num) => setPriceRub(num)}
                 />
 
                 <NumberInput
@@ -794,6 +789,6 @@ export function AvitoCardGeneratorModal({
           </Box>
         </Stack>
       )}
-    </Modal>
+    </SafeModal>
   );
 }

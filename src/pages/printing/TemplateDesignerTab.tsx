@@ -1643,7 +1643,7 @@ export function TemplateDesignerTab({
       <input
         ref={logoFileRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/jpeg,image/png,image/webp"
         style={{ display: 'none' }}
         onChange={(e) => handleUploadLogoFile(e.currentTarget.files?.[0])}
       />

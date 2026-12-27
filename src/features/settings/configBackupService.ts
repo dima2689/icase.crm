@@ -1,4 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { createStorageSlot } from '../../core/storage/createStorageSlot';
 import {
   listPrintTemplatesSync,
   replaceAllPrintTemplatesInStorage,
@@ -1753,15 +1755,38 @@ export function countTotalLearnedScannerRecords(): number {
   return eanCount + tacCount + customCount + quickCount;
 }
 
-export function loadBackupReminderState(): CrmBackupReminderStateV1 {
-  const raw = readJsonFromLocalStorage<Partial<CrmBackupReminderStateV1>>(
-    CRM_BACKUP_REMINDER_STORAGE_KEY,
-  );
+const CrmBackupReminderStateSchema = z.object({
+  lastBackupAt: z.string().nullable(),
+  lastBackedUpLearnedCount: z.number().int().min(0),
+  lastReminderAt: z.string().nullable(),
+});
+
+const DEFAULT_BACKUP_REMINDER_STATE: CrmBackupReminderStateV1 = {
+  lastBackupAt: null,
+  lastBackedUpLearnedCount: 0,
+  lastReminderAt: null,
+};
+
+function normalizeBackupReminderPayload(raw: unknown): CrmBackupReminderStateV1 {
+  if (!raw || typeof raw !== 'object') return DEFAULT_BACKUP_REMINDER_STATE;
+  const obj = raw as Partial<CrmBackupReminderStateV1>;
   return {
-    lastBackupAt: typeof raw?.lastBackupAt === 'string' ? raw.lastBackupAt : null,
-    lastBackedUpLearnedCount: Math.max(0, Number(raw?.lastBackedUpLearnedCount) || 0),
-    lastReminderAt: typeof raw?.lastReminderAt === 'string' ? raw.lastReminderAt : null,
+    lastBackupAt: typeof obj.lastBackupAt === 'string' ? obj.lastBackupAt : null,
+    lastBackedUpLearnedCount: Math.max(0, Math.trunc(Number(obj.lastBackedUpLearnedCount) || 0)),
+    lastReminderAt: typeof obj.lastReminderAt === 'string' ? obj.lastReminderAt : null,
   };
+}
+
+const backupReminderSlot = createStorageSlot<CrmBackupReminderStateV1>({
+  key: CRM_BACKUP_REMINDER_STORAGE_KEY,
+  version: 1,
+  schema: CrmBackupReminderStateSchema,
+  fallback: DEFAULT_BACKUP_REMINDER_STATE,
+  migrate: (oldData) => normalizeBackupReminderPayload(oldData),
+});
+
+export function loadBackupReminderState(): CrmBackupReminderStateV1 {
+  return backupReminderSlot.read();
 }
 
 export function recordCrmBackupCompleted(nowMs: number = Date.now()): void {
@@ -1772,11 +1797,7 @@ export function recordCrmBackupCompleted(nowMs: number = Date.now()): void {
     lastBackedUpLearnedCount: countTotalLearnedScannerRecords(),
     lastReminderAt: nowIso,
   };
-  try {
-    window.localStorage.setItem(CRM_BACKUP_REMINDER_STORAGE_KEY, JSON.stringify(nextState));
-  } catch {
-    // ignore storage quota errors
-  }
+  backupReminderSlot.write(nextState);
 }
 
 export interface WeeklyBackupReminderEvaluation {
@@ -1833,11 +1854,7 @@ export function markWeeklyBackupReminderShown(nowMs: number = Date.now()): void 
     ...prev,
     lastReminderAt: new Date(nowMs).toISOString(),
   };
-  try {
-    window.localStorage.setItem(CRM_BACKUP_REMINDER_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
-  }
+  backupReminderSlot.write(next);
 }
 
 export function isOwnerTelegramBackupConfigured(): boolean {

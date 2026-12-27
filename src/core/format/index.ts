@@ -1,3 +1,5 @@
+import { kopeksToMoneyExact, moneyToKopeksExact } from '../money/cashMath';
+
 const rubFormatterInt = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 0,
 });
@@ -25,12 +27,11 @@ function parseStrictFiniteNumber(value: unknown): number | null {
 
 export function toKopeks(value: number | string | null | undefined): number {
   const num = parseStrictFiniteNumber(value);
-  return num !== null ? Math.round(num * 100) : 0;
+  return num !== null ? moneyToKopeksExact(num) : 0;
 }
 
 export function fromKopeks(kopeks: number): number {
-  if (!Number.isFinite(kopeks)) return 0;
-  return Math.round(kopeks) / 100;
+  return kopeksToMoneyExact(kopeks);
 }
 
 /**
@@ -41,12 +42,13 @@ export function fromKopeks(kopeks: number): number {
 export function formatMoney(value: unknown): string {
   const num = parseStrictFiniteNumber(value);
   if (num === null) return '—';
-  const kopeks = Math.round(num * 100);
+  const kopeks = moneyToKopeksExact(num);
   const normalizedKopeks = Object.is(kopeks, -0) ? 0 : kopeks;
+  const exactRub = kopeksToMoneyExact(normalizedKopeks);
   const formatted =
     normalizedKopeks % 100 === 0
-      ? rubFormatterInt.format(normalizedKopeks / 100)
-      : rubFormatterFrac.format(normalizedKopeks / 100);
+      ? rubFormatterInt.format(exactRub)
+      : rubFormatterFrac.format(exactRub);
   return `${formatted}\u00A0₽`;
 }
 

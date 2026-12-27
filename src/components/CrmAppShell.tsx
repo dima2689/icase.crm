@@ -6,7 +6,7 @@ import {
   evaluateWeeklyBackupReminder,
   markWeeklyBackupReminderShown,
 } from '../features/settings/configBackupService';
-import { SafeSelect } from '../core/ui';
+import { SafeModal, SafeSelect } from '../core/ui';
 import {
   ActionIcon,
   AppShell,
@@ -19,7 +19,6 @@ import {
   Alert,
   Group,
   Kbd,
-  Modal,
   NavLink,
   Stack,
   Text,
@@ -185,7 +184,7 @@ export function CrmAppShell({
   const perms = usePermissions(staff);
 
   useEffect(() => {
-    if (!perms.isOwnerOrAdmin) return undefined;
+    if (!perms.canManageSettings) return undefined;
     const timerId = window.setTimeout(() => {
       const check = evaluateWeeklyBackupReminder();
       if (!check.shouldRemind) return;
@@ -199,7 +198,7 @@ export function CrmAppShell({
       });
     }, 3000);
     return () => window.clearTimeout(timerId);
-  }, [perms.isOwnerOrAdmin]);
+  }, [perms.canManageSettings]);
   const canSeePreorders = perms.canAccessSection('preorders');
   const preordersNavQuery = usePreorders(
     canSeePreorders ? (currentStore?.id ?? null) : null,
@@ -592,7 +591,7 @@ export function CrmAppShell({
         staff={staff}
       />
 
-      <Modal
+      <SafeModal
         closeOnClickOutside={false}
         fullScreen={isMobile}
         opened={logoutWarningCount !== null}
@@ -635,7 +634,7 @@ export function CrmAppShell({
             </Button>
           </Group>
         </Stack>
-      </Modal>
+      </SafeModal>
     </>
   );
 }

@@ -8,7 +8,6 @@ import {
   Divider,
   FileButton,
   Group,
-  Modal,
   Paper,
   Radio,
   SimpleGrid,
@@ -37,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { SafeModal } from '../../core/ui';
 import {
   applyCrmBackup,
   countTotalLearnedScannerRecords,
@@ -132,7 +132,7 @@ export function BackupAndOfflineCacheTab({
   }
 
   const handleSendBackupToTelegram = async () => {
-    if (!perms.isOwnerOrAdmin || sendingTelegramBackup) return;
+    if (!perms.canManageSettings || sendingTelegramBackup) return;
     if (!online) {
       notifications.show({
         color: 'orange',
@@ -404,7 +404,7 @@ export function BackupAndOfflineCacheTab({
                 Скачать резервную копию (.json)
               </Button>
 
-              {perms.isOwnerOrAdmin && (
+              {perms.canManageSettings && (
                 <Tooltip
                   disabled={tgBackupConfigured && online}
                   label={
@@ -592,8 +592,8 @@ export function BackupAndOfflineCacheTab({
         </Paper>
 
         {/* Модалка предпросмотра и подтверждения восстановления из JSON */}
-        <Modal
-      closeOnClickOutside={false}
+        <SafeModal
+          closeOnClickOutside={false}
           opened={Boolean(pendingImport)}
           onClose={() => {
             if (!applyingRestore) setPendingImport(null);
@@ -740,7 +740,7 @@ export function BackupAndOfflineCacheTab({
               </Group>
             </Stack>
           )}
-        </Modal>
+        </SafeModal>
       </Stack>
     </RequirePermission>
   );

@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
 import { dedupeSelectOptions } from '../../core/format';
-import { SafeSelect } from '../../core/ui';
+import { SafeModal, SafeNumberInput, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -10,8 +15,6 @@ import {
   Chip,
   FileInput,
   Group,
-  Modal,
-  NumberInput,
   Paper,
   Progress,
   ScrollArea,
@@ -96,6 +99,7 @@ export function ImportPriceListModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmDangerousPriceDrop, setConfirmDangerousPriceDrop] = useState<boolean>(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const importOperationIdRef = useRef<string>(createOperationId());
 
   // Сброс состояния при закрытии модалки
   useEffect(() => {
@@ -111,6 +115,7 @@ export function ImportPriceListModal({
       setSelectedIds(new Set());
       setConfirmDangerousPriceDrop(false);
       setProgress(null);
+      importOperationIdRef.current = createOperationId();
     }
   }, [opened]);
 
@@ -268,10 +273,16 @@ export function ImportPriceListModal({
             : undefined,
       }));
 
-      const res = await importMutation.mutateAsync({
-        entries: updates,
-        onProgress: (done, total) => setProgress({ done, total }),
-      });
+      const res = await executeIdempotentOperation(
+        importOperationIdRef.current,
+        () =>
+          importMutation.mutateAsync({
+            entries: updates,
+            onProgress: (done, total) => setProgress({ done, total }),
+          }),
+        { kind: 'price_list_import' },
+      );
+      importOperationIdRef.current = createOperationId();
 
       notifications.show({
         color: 'teal',
@@ -280,6 +291,10 @@ export function ImportPriceListModal({
       });
       onClose();
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        onClose();
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Ошибка обновления цен',
@@ -299,7 +314,7 @@ export function ImportPriceListModal({
   }
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={importMutation.isPending ? () => {} : onClose}
@@ -570,14 +585,14 @@ export function ImportPriceListModal({
                           ]}
                         />
                       </Box>
-                      <NumberInput
+                      <SafeNumberInput
                         label={markupType === 'percent' ? 'Наценка (%)' : 'Наценка (₽)'}
                         size={isMobile ? 'md' : 'sm'}
                         min={0}
                         step={markupType === 'percent' ? 1 : 500}
                         suffix={markupType === 'percent' ? ' %' : ' ₽'}
                         value={markupValue}
-                        onChange={(v) => setMarkupValue(typeof v === 'number' ? v : 0)}
+                        onChange={(num) => setMarkupValue(num)}
                       />
                     </SimpleGrid>
 
@@ -932,6 +947,6 @@ export function ImportPriceListModal({
           </Group>
         </Box>
       </Stack>
-    </Modal>
+    </SafeModal>
   );
 }

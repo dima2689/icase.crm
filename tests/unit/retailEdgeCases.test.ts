@@ -22,10 +22,12 @@ import {
   pruneStaleInactiveQueryCaches,
   YESTERDAY_SHIFT_BANNER_TEXT,
 } from '../../src/core/boot/useLongRunningSessionGuard';
+import { fromKopeks, toKopeks } from '../../src/core/format';
 import {
   addMoneyExact,
   computeExactLineDiscountKopeks,
   computeExactPosReceiptTotals,
+  computeExactShiftDrawerBalanceKopeks,
   kopeksToMoneyExact,
   moneyToKopeksExact,
 } from '../../src/core/money/cashMath';
@@ -35,7 +37,9 @@ import {
 } from '../../src/core/scanner/cleanHardwareScan';
 import {
   BACKUP_REMINDER_INTERVAL_MS,
+  CRM_BACKUP_REMINDER_STORAGE_KEY,
   evaluateWeeklyBackupReminder,
+  loadBackupReminderState,
   recordCrmBackupCompleted,
   sendCrmBackupToOwnerTelegram,
 } from '../../src/features/settings/configBackupService';
@@ -281,6 +285,20 @@ describe('8 эксплуатационных предохранителей ро
       expect(addMoneyExact(0.1, 0.2)).toBe(0.3);
       expect(moneyToKopeksExact(19.99)).toBe(1999);
       expect(kopeksToMoneyExact(1999)).toBe(19.99);
+      expect(toKopeks(0.1) + toKopeks(0.2)).toBe(30);
+      expect(fromKopeks(toKopeks(0.1) + toKopeks(0.2))).toBe(0.3);
+
+      // Целочисленная сверка кассовой смены без дрейфа плавающей точки
+      const shiftReconcile = computeExactShiftDrawerBalanceKopeks({
+        openCashRub: 5000.1,
+        cashSalesRub: 74990.2,
+        cashInRub: 1000,
+        cashRefundsRub: 990.3,
+        encashmentRub: 50000,
+        expensesRub: 1500,
+      });
+      expect(shiftReconcile.currentDrawerKopeks).toBe(2850000);
+      expect(shiftReconcile.currentDrawerRub).toBe(28500);
 
       // Корзина: iPhone 119 990 ₽ (скидка 5% = 5 999.50 ₽) + Чехол 2 шт. по 2 490 ₽ (скидка 480.50 ₽)
       // Итого товаров: 119 990 + 4 980 = 124 970 ₽; скидки = 6 480 ₽ -> subtotal = 118 490 ₽.
@@ -501,6 +519,16 @@ describe('8 эксплуатационных предохранителей ро
       ]);
       expect(isHeicOrHeifFile({ name: 'IMG_4021.HEIC', type: 'image/heic' })).toBe(true);
       expect(isHeicOrHeifFile({ name: 'IMG_4021.jpg', type: 'image/jpeg' })).toBe(false);
+
+      for (const relFile of [
+        'src/features/stock/StockDevicePhotosBlock.tsx',
+        'src/features/stock/AvitoCardGeneratorModal.tsx',
+        'src/features/marketing/PublishTelegramModal.tsx',
+        'src/pages/printing/TemplateDesignerTab.tsx',
+      ]) {
+        const src = fs.readFileSync(path.resolve(process.cwd(), relFile), 'utf-8');
+        expect(src).toContain('accept="image/jpeg,image/png,image/webp"');
+      }
     });
 
     it('обнаруживает открытую вчерашнюю смену после 00:00, инвалидирует дневные запросы и чистит неактивные кэши', async () => {
@@ -660,6 +688,19 @@ describe('8 эксплуатационных предохранителей ро
       const afterWeekGrowth = evaluateWeeklyBackupReminder(Date.now());
       expect(afterWeekGrowth.shouldRemind).toBe(true);
       expect(afterWeekGrowth.addedLearnedCount).toBe(1);
+
+      // Слот напоминания хранится в версионированном конверте createStorageSlot и самоисцеляется при битом JSON
+      const rawSlot = JSON.parse(
+        window.localStorage.getItem(CRM_BACKUP_REMINDER_STORAGE_KEY) || '{}',
+      ) as { __v?: number; data?: unknown };
+      expect(rawSlot.__v).toBe(1);
+
+      window.localStorage.setItem(CRM_BACKUP_REMINDER_STORAGE_KEY, '{corrupted_json');
+      expect(loadBackupReminderState()).toEqual({
+        lastBackupAt: null,
+        lastBackedUpLearnedCount: 0,
+        lastReminderAt: null,
+      });
     });
   });
 });
