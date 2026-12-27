@@ -12,9 +12,26 @@ import {
   Text,
   ThemeIcon,
   Title,
+  Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  RefreshCw,
+  RotateCcw,
+  Send,
+} from 'lucide-react';
+import {
+  buildDiagnosticReportText,
+  copyDiagnosticReportToClipboard,
+  isOwnerTelegramDiagnosticsConfigured,
+  recordZoneErrorIncident,
+  sendDiagnosticReportToOwnerTelegram,
+} from '../core/telemetry/flightRecorder';
 
 export interface CrmErrorBoundaryProps {
   children: ReactNode;
@@ -36,35 +53,10 @@ interface CrmErrorBoundaryState {
   errorStack: string;
   componentStack: string;
   copied: boolean;
+  sendingTelegram: boolean;
+  sentTelegram: boolean;
   detailsOpened: boolean;
   retryCount: number;
-}
-
-async function copyTextSafe(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback на скрытый textarea ниже
-    }
-  }
-  if (typeof document !== 'undefined') {
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorBoundaryState> {
@@ -74,6 +66,8 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
     errorStack: '',
     componentStack: '',
     copied: false,
+    sendingTelegram: false,
+    sentTelegram: false,
     detailsOpened: false,
     retryCount: 0,
   };
@@ -91,13 +85,21 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
       errorMessage: message,
       errorStack: stack,
       copied: false,
+      sendingTelegram: false,
+      sentTelegram: false,
     };
   }
 
   public override componentDidCatch(error: unknown, info: ErrorInfo): void {
     console.error('[CrmErrorBoundary]', this.props.sectionTitle ?? 'CRM', error, info);
+    const componentStack = info.componentStack ?? '';
     this.setState({
-      componentStack: info.componentStack ?? '',
+      componentStack,
+    });
+    recordZoneErrorIncident({
+      sectionTitle: this.props.sectionTitle ?? 'CRM',
+      error,
+      componentStack,
     });
   }
 
@@ -109,25 +111,21 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
         errorStack: '',
         componentStack: '',
         copied: false,
+        sendingTelegram: false,
+        sentTelegram: false,
         detailsOpened: false,
       });
     }
   }
 
   private buildDiagnosticReport(): string {
-    const lines = [
-      `Раздел: ${this.props.sectionTitle || 'iCase CRM'}`,
-      `Время: ${new Date().toISOString()}`,
-      `URL: ${typeof window !== 'undefined' ? window.location.href : '—'}`,
-      `Ошибка: ${this.state.errorMessage}`,
-    ];
-    if (this.state.errorStack) {
-      lines.push('', 'Stack:', this.state.errorStack.trim());
-    }
-    if (this.state.componentStack) {
-      lines.push('', 'Component stack:', this.state.componentStack.trim());
-    }
-    return lines.join('\n');
+    return buildDiagnosticReportText({
+      sectionTitle: this.props.sectionTitle || 'iCase CRM',
+      currentErrorMessage: this.state.errorMessage,
+      currentErrorStack: this.state.errorStack,
+      currentComponentStack: this.state.componentStack,
+      maxIncidents: 15,
+    });
   }
 
   private handleRecover = (): void => {
@@ -146,6 +144,8 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
       errorStack: '',
       componentStack: '',
       copied: false,
+      sendingTelegram: false,
+      sentTelegram: false,
       detailsOpened: false,
       retryCount: prev.retryCount + 1,
     }));
@@ -169,13 +169,13 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
 
   private handleCopyError = async (): Promise<void> => {
     const report = this.buildDiagnosticReport();
-    const ok = await copyTextSafe(report);
+    const ok = await copyDiagnosticReportToClipboard(report);
     if (ok) {
       this.setState({ copied: true });
       notifications.show({
         color: 'teal',
-        title: 'Текст ошибки скопирован',
-        message: 'Диагностический отчёт помещён в буфер обмена',
+        title: 'Диагностический отчёт скопирован',
+        message: 'Отчёт Чёрного ящика (без секретов) помещён в буфер обмена',
       });
     } else {
       notifications.show({
@@ -187,18 +187,48 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
     }
   };
 
+  private handleSendTelegramReport = async (): Promise<void> => {
+    if (this.state.sendingTelegram) return;
+    this.setState({ sendingTelegram: true });
+    try {
+      const report = this.buildDiagnosticReport();
+      const res = await sendDiagnosticReportToOwnerTelegram({
+        reportText: report,
+        sectionTitle: this.props.sectionTitle || 'iCase CRM',
+      });
+      if (res.ok) {
+        this.setState({ sentTelegram: true });
+        notifications.show({
+          color: 'teal',
+          title: 'Отчёт отправлен в Telegram владельцу',
+          message: 'Диагностический файл доставлен в чат владельца',
+        });
+      } else {
+        notifications.show({
+          color: 'red',
+          title: 'Не удалось отправить отчёт в Telegram',
+          message: res.error || 'Проверьте настройки Telegram-бота и Chat ID владельца',
+        });
+      }
+    } finally {
+      this.setState({ sendingTelegram: false });
+    }
+  };
+
   public override render(): ReactNode {
     if (!this.state.hasError) {
       return <Fragment key={this.state.retryCount}>{this.props.children}</Fragment>;
     }
 
     const { compact = false, sectionTitle, onRestartZone } = this.props;
+    const tgConfigured = isOwnerTelegramDiagnosticsConfigured();
+
     const card = (
       <Paper
         p={compact ? 'md' : 'xl'}
         radius="md"
         withBorder
-        maw={compact ? '100%' : 560}
+        maw={compact ? '100%' : 580}
         w="100%"
         data-testid="crm-error-boundary"
         style={{
@@ -256,10 +286,38 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
               variant="light"
               color={this.state.copied ? 'teal' : 'gray'}
               leftSection={this.state.copied ? <Check size={15} /> : <Copy size={15} />}
+              data-testid="copy-diagnostic-report-btn"
               onClick={() => void this.handleCopyError()}
             >
-              {this.state.copied ? 'Скопировано' : 'Скопировать текст ошибки'}
+              {this.state.copied
+                ? 'Скопировано'
+                : onRestartZone
+                  ? 'Скопировать диагностический отчёт'
+                  : 'Скопировать текст ошибки'}
             </Button>
+
+            <Tooltip
+              disabled={tgConfigured}
+              label="Укажите Bot Token и Chat ID владельца в «Настройки → Telegram»"
+              withArrow
+            >
+              <Box component="span" style={{ display: 'inline-flex' }}>
+                <Button
+                  size="sm"
+                  variant="light"
+                  color={this.state.sentTelegram ? 'teal' : 'cyan'}
+                  leftSection={this.state.sentTelegram ? <Check size={15} /> : <Send size={15} />}
+                  loading={this.state.sendingTelegram}
+                  disabled={!tgConfigured}
+                  data-testid="send-diagnostic-telegram-btn"
+                  onClick={() => void this.handleSendTelegramReport()}
+                >
+                  {this.state.sentTelegram
+                    ? 'Отправлено в Telegram'
+                    : 'Отправить отчёт в Telegram владельцу'}
+                </Button>
+              </Box>
+            </Tooltip>
 
             {this.state.retryCount > 0 && (
               <Button
@@ -287,7 +345,9 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
                   this.setState((prev) => ({ detailsOpened: !prev.detailsOpened }))
                 }
               >
-                {this.state.detailsOpened ? 'Скрыть технические детали' : 'Показать технические детали'}
+                {this.state.detailsOpened
+                  ? 'Скрыть технические детали'
+                  : 'Показать технические детали'}
               </Button>
               <Collapse in={this.state.detailsOpened}>
                 <Code

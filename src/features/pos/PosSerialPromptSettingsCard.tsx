@@ -16,7 +16,7 @@ import { CheckCircle2, ScanBarcode } from 'lucide-react';
 import { usePosCategories } from '../../api/pos';
 import type { CatalogItem, StaffProfile, StockListResponse } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
-import { usePosSerialPromptConfig } from './posSerialPromptConfig';
+import { usePosSerialPromptConfig } from '../../services/posSerialPromptConfig';
 
 interface PosSerialPromptSettingsCardProps {
   staff: StaffProfile;

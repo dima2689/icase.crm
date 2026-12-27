@@ -48,7 +48,7 @@ import {
 } from '../../api/analytics';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
-import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { exportAnalyticsToExcel } from '../../utils/excelExport';

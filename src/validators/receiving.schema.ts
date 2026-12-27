@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isValidImeiLuhn } from '../features/stock/tacDatabase';
+import { isValidImeiLuhn } from '../services/stock/tacDatabase';
 import { cleanImeiDigits } from '../utils/format';
 
 export const TRACKING_TYPES = ['imei', 'serial', 'quantity'] as const;

@@ -6,7 +6,7 @@ import {
   filterOperationalWarehouses,
   formatOperationalWarehouseLabel,
   useVisibleLocations,
-} from '../../features/locations/useVisibleLocations';
+} from '../../hooks/useVisibleLocations';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -42,6 +42,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
+import { useFeatureFlag } from '../../core/flags';
 import { IOS_SAFE_IMAGE_ACCEPT_MIMES } from '../../utils/imageCompression';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -93,7 +94,7 @@ import { usePermissions } from '../../auth/permissions';
 import {
   findMarketBenchmarkForReceiving,
   useMarketPricesQuery,
-} from '../../features/market/marketPricesService';
+} from '../../services/marketPricesService';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
 const LazyBatchPriceTagModal = lazyWithRetry(() =>
   import('../../features/printing/BatchPriceTagModal').then((m) => ({
@@ -105,8 +106,8 @@ const LazyPriceTagPrintModal = lazyWithRetry(() =>
     default: m.PriceTagPrintModal,
   })),
 );
-import { receivedLineToPrintData } from '../../features/printing/presets';
-import { printByTemplateType } from '../../features/printing/printEngine';
+import { receivedLineToPrintData } from '../../services/printing/presets';
+import { printByTemplateType } from '../../services/printing/printEngine';
 import {
   areColorsEquivalent,
   buildUniqueSelectOptions,
@@ -127,11 +128,11 @@ import {
   resolveBestCategoryForDevice,
   saveQuickReceiveMemory,
   STORAGE_CHIP_OPTIONS,
-} from '../../features/stock/tacDatabase';
+} from '../../services/stock/tacDatabase';
 import {
   queryServerDeviceLookup,
   syncServerDeviceHints,
-} from '../../features/stock/serverDeviceLookup';
+} from '../../services/stock/serverDeviceLookup';
 import {
   useBarcodeScanner,
 } from '../../hooks/useBarcodeScanner';
@@ -153,11 +154,11 @@ import {
   removeBatchQueueItem,
   setReceiveAutoPrintEnabled,
   type BatchStreamQueueItem,
-} from '../../features/stock/batchReceiveQueue';
+} from '../../services/stock/batchReceiveQueue';
 import {
   learnDeviceFromReceipt,
   lookupDeviceByCode,
-} from '../../features/stock/deviceRecognitionDb';
+} from '../../services/stock/deviceRecognitionDb';
 import {
   buildPreorderReadyClientMessage,
   findMatchingPreorders,
@@ -166,15 +167,15 @@ import {
 import {
   computeReservationExpiryIso,
   saveStockReservation,
-} from '../../features/stock/stockReservations';
-import { UsedConditionChips } from '../../features/stock/UsedConditionChips';
+} from '../../services/stock/stockReservations';
+import { UsedConditionChips } from './UsedConditionChips';
 import {
   createInitialInspectionState,
   getInspectionValidation,
   syncInspectionDefectsIntoComment,
   UsedInspectionChecklist,
   type UsedInspectionState,
-} from '../../features/stock/UsedInspectionChecklist';
+} from './UsedInspectionChecklist';
 import {
   buildTelegramPhoneLink,
   buildWhatsAppLink,
@@ -186,7 +187,7 @@ import {
   writePersistedState,
 } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
-import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { CameraScannerModal } from '../scanner/CameraScannerModal';
 import { cleanImeiDigits, formatMoney, generateUuid } from '../../utils/format';
 import {
   createQuickReceiveSchema,
@@ -2360,6 +2361,7 @@ export function BulkReceivingModal({
 
   const justSavedCleanRef = useRef<boolean>(false);
   const receivingOperationIdRef = useRef<string>(createOperationId());
+  const enableMarketPriceAdvisor = useFeatureFlag('enableMarketPriceAdvisor');
 
   useEffect(() => {
     if (opened) {
@@ -4990,6 +4992,7 @@ export function BulkReceivingModal({
                         />
                       </SimpleGrid>
 
+                      {enableMarketPriceAdvisor && (
                       <ReceivingMarketPriceAdvisor
                         benchmark={marketBenchmark}
                         showCost={showCost}
@@ -5012,6 +5015,7 @@ export function BulkReceivingModal({
                         }
                         onSelectSiblingStorage={(storageVal) => handleStorageChipClick(storageVal)}
                       />
+                      )}
 
                       {/* Компактная строка: Поставщик + Комментарий */}
                       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">

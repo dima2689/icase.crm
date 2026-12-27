@@ -1,7 +1,7 @@
 import {
   cleanScannedSerialOrImei,
   recordPosSaleManualSerials,
-} from '../features/pos/posSerialPromptConfig';
+} from '../services/posSerialPromptConfig';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';

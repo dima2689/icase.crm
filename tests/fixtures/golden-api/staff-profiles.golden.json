@@ -1,0 +1,44 @@
+{
+  "owner": {
+    "id": "emp-owner-001",
+    "email": "owner@icase-dzr.ru",
+    "full_name": "Дмитрий (Владелец)",
+    "role": "owner",
+    "is_owner": true,
+    "point_id": null,
+    "phone": "+79990001122",
+    "is_active": true,
+    "must_change_password": false,
+    "denied_access": ["cost", "settings", "analytics"]
+  },
+  "admin": {
+    "id": "emp-admin-002",
+    "email": "admin@icase-dzr.ru",
+    "full_name": "Алексей (Администратор)",
+    "role": null,
+    "user_role": "admin",
+    "is_admin": "true",
+    "point_id": "pt-soyuz",
+    "phone": null,
+    "is_active": true,
+    "must_change_password": null,
+    "denied_access": null,
+    "app_metadata": {
+      "role": "administrator"
+    }
+  },
+  "seller": {
+    "id": "emp-seller-003",
+    "email": "seller@icase-dzr.ru",
+    "full_name": "Иван (Продавец ТЦ Союз)",
+    "role": null,
+    "staff_role": "seller",
+    "is_owner": false,
+    "is_admin": false,
+    "point_id": "pt-soyuz",
+    "phone": null,
+    "is_active": true,
+    "must_change_password": null,
+    "denied_access": null
+  }
+}

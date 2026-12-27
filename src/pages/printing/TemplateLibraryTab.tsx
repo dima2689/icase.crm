@@ -42,15 +42,15 @@ import {
   createEmptyTemplate,
   DEFAULT_SAMPLE_DATA,
   getPresetSizeOptions,
-} from '../../features/printing/presets';
-import { computeA4GridLayout, printDocuments } from '../../features/printing/printEngine';
+} from '../../services/printing/presets';
+import { computeA4GridLayout, printDocuments } from '../../services/printing/printEngine';
 import {
   PRINT_TEMPLATE_PURPOSE_LABELS,
   PRINT_TEMPLATE_TYPE_LABELS,
   type PrintTemplatePurpose,
   type PrintTemplateRecord,
   type PrintTemplateType,
-} from '../../features/printing/types';
+} from '../../services/printing/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, generateUuid } from '../../utils/format';

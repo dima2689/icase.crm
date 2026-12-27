@@ -39,8 +39,8 @@ import { EMPTY_SHIFT_METRICS, useCashOperation, useCloseShift, useOpenShift } fr
 import {
   notifyTelegramShiftClose,
   notifyTelegramShiftOpen,
-} from '../../features/notifications/telegramBotService';
-import { useShiftCashOutSummary } from '../../features/shifts/cashOutService';
+} from '../../services/telegramBotService';
+import { useShiftCashOutSummary } from '../../services/cashOutService';
 import {
   type ShiftRecord,
   type StaffProfile,

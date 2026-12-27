@@ -60,11 +60,11 @@ import {
   type StorePoint,
 } from '../../api/types';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
-import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
 import { EditPreorderModal } from './EditPreorderModal';
-import { preorderToReceiptPrintData } from '../../features/printing/presets';
-import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
+import { preorderToReceiptPrintData } from '../../services/printing/presets';
+import { printPreorderReceiptA4 } from '../../services/printing/printEngine';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { useResponsive } from '../../hooks/useResponsive';

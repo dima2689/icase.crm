@@ -42,8 +42,8 @@ import {
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
-import { receivedLineToPrintData } from '../printing/presets';
-import { printByTemplateType } from '../printing/printEngine';
+import { receivedLineToPrintData } from '../../services/printing/presets';
+import { printByTemplateType } from '../../services/printing/printEngine';
 
 const DOC_TYPE_META: Record<
   StockDocTypeKey,

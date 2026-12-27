@@ -48,7 +48,7 @@ import type {
 } from '../../api/types';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
-import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -68,9 +68,9 @@ import {
   filterOperationalWarehouses,
   formatOperationalWarehouseLabel,
   useVisibleLocations,
-} from '../locations/useVisibleLocations';
-import { notifyTelegramStockTransfer } from '../notifications/telegramBotService';
-import { buildUniqueSelectOptions } from './tacDatabase';
+} from '../../hooks/useVisibleLocations';
+import { notifyTelegramStockTransfer } from '../../services/telegramBotService';
+import { buildUniqueSelectOptions } from '../../services/stock/tacDatabase';
 
 export interface QuickTransferQueueItem {
   rowId: string;

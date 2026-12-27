@@ -3,8 +3,9 @@ import { normalizeUserRole, type RawBackendUserRoleShape } from '../rbac/permiss
 
 /**
  * Anti-Corruption Layer (ACL): безопасные нормализаторы входных данных API.
- * Приводят строковые цены/счётчики к конечным `number` (никогда не `NaN`),
- * `null`/`undefined`-списки к `[]`, а любые формы ролей — к каноническому `StaffProfile`.
+ * Приводят строковые цены/счётчики (`"27900.00"`) к конечным `number` (никогда не `NaN`),
+ * `null`/`undefined`-списки к `[]`, snake_case-поля БД к каноническому camelCase-контракту,
+ * а любые формы ролей — к каноническому `StaffProfile`.
  */
 
 export function toSafeFiniteNumber(value: unknown, fallback = 0): number {
@@ -95,7 +96,8 @@ export function normalizeApiUser(
       : rawDenied.map((x) => toSafeString(x).trim()).filter(Boolean);
 
   const rawPointId = src.pointId ?? src.point_id ?? null;
-  const pointId = rawPointId != null && String(rawPointId).trim() !== '' ? String(rawPointId).trim() : null;
+  const pointId =
+    rawPointId != null && String(rawPointId).trim() !== '' ? String(rawPointId).trim() : null;
 
   const fullName =
     toSafeString(src.fullName).trim() ||
@@ -127,8 +129,39 @@ export function normalizeApiUser(
   };
 }
 
+const STOCK_SNAKE_TO_CAMEL: ReadonlyArray<readonly [string, string]> = [
+  ['row_id', 'rowId'],
+  ['is_serialized', 'isSerialized'],
+  ['unit_id', 'unitId'],
+  ['product_id', 'productId'],
+  ['category_id', 'categoryId'],
+  ['category_name', 'categoryName'],
+  ['condition_kind', 'conditionKind'],
+  ['condition_label', 'conditionLabel'],
+  ['raw_condition', 'rawCondition'],
+  ['serial_no', 'serialNo'],
+  ['code_display', 'codeDisplay'],
+  ['warehouse_id', 'warehouseId'],
+  ['warehouse_name', 'warehouseName'],
+  ['point_id', 'pointId'],
+  ['point_name', 'pointName'],
+  ['old_price', 'oldPrice'],
+  ['purchase_price', 'purchasePrice'],
+  ['battery_health', 'batteryHealth'],
+  ['available_qty', 'availableQty'],
+  ['reserved_qty', 'reservedQty'],
+  ['min_qty', 'minQty'],
+  ['photo_paths', 'photos'],
+];
+
 export function normalizeApiStockRow<T extends object>(row: T): T {
   const rec = { ...(row as Record<string, unknown>) };
+
+  for (const [snakeKey, camelKey] of STOCK_SNAKE_TO_CAMEL) {
+    if (!(camelKey in rec) && snakeKey in rec) {
+      rec[camelKey] = rec[snakeKey];
+    }
+  }
 
   for (const numField of ['price', 'qty', 'availableQty', 'reservedQty', 'minQty']) {
     if (numField in rec) {
@@ -145,7 +178,20 @@ export function normalizeApiStockRow<T extends object>(row: T): T {
       rec[arrField] = toSafeArray(rec[arrField]);
     }
   }
-  for (const strField of ['name', 'sku', 'barcode', 'brand', 'model', 'memory', 'color']) {
+  for (const strField of [
+    'name',
+    'sku',
+    'barcode',
+    'brand',
+    'model',
+    'memory',
+    'color',
+    'imei',
+    'imei2',
+    'serialNo',
+    'kit',
+    'note',
+  ]) {
     if (strField in rec) {
       rec[strField] = toSafeString(rec[strField]);
     }
@@ -154,8 +200,28 @@ export function normalizeApiStockRow<T extends object>(row: T): T {
   return rec as unknown as T;
 }
 
+const REPAIR_SNAKE_TO_CAMEL: ReadonlyArray<readonly [string, string]> = [
+  ['approved_sum', 'approvedSum'],
+  ['final_price', 'finalPrice'],
+  ['paid_amount', 'paidAmount'],
+  ['computed_total', 'computedTotal'],
+  ['warranty_days', 'warrantyDays'],
+  ['point_id', 'pointId'],
+  ['customer_id', 'customerId'],
+  ['customer_name', 'customerName'],
+  ['customer_phone', 'customerPhone'],
+  ['device_pass', 'devicePass'],
+  ['cancel_reason', 'cancelReason'],
+];
+
 export function normalizeApiRepair<T extends object>(row: T): T {
   const rec = { ...(row as Record<string, unknown>) };
+
+  for (const [snakeKey, camelKey] of REPAIR_SNAKE_TO_CAMEL) {
+    if (!(camelKey in rec) && snakeKey in rec) {
+      rec[camelKey] = rec[snakeKey];
+    }
+  }
 
   for (const numField of ['estimate', 'computedTotal', 'paidAmount', 'warrantyDays']) {
     if (numField in rec) {
@@ -165,6 +231,11 @@ export function normalizeApiRepair<T extends object>(row: T): T {
   for (const nullableNumField of ['approvedSum', 'finalPrice']) {
     if (nullableNumField in rec) {
       rec[nullableNumField] = toSafeNullableNumber(rec[nullableNumField]);
+    }
+  }
+  for (const strField of ['device', 'imei', 'problem', 'kit', 'appearance', 'diagnosis']) {
+    if (strField in rec) {
+      rec[strField] = toSafeString(rec[strField]);
     }
   }
   for (const arrField of ['services', 'works', 'parts', 'photos', 'history']) {
@@ -185,14 +256,35 @@ export function normalizeApiRepair<T extends object>(row: T): T {
   return rec as unknown as T;
 }
 
+const PREORDER_SNAKE_TO_CAMEL: ReadonlyArray<readonly [string, string]> = [
+  ['deposit_paid', 'depositPaid'],
+  ['remaining_amount', 'remainingAmount'],
+  ['available_stock_qty', 'availableStockQty'],
+  ['available_units', 'availableUnits'],
+  ['point_id', 'pointId'],
+  ['customer_id', 'customerId'],
+  ['customer_name', 'customerName'],
+  ['customer_phone', 'customerPhone'],
+  ['product_id', 'productId'],
+];
+
 export function normalizeApiPreorder<T extends object>(row: T): T {
   const rec = { ...(row as Record<string, unknown>) };
+
+  for (const [snakeKey, camelKey] of PREORDER_SNAKE_TO_CAMEL) {
+    if (!(camelKey in rec) && snakeKey in rec) {
+      rec[camelKey] = rec[snakeKey];
+    }
+  }
+  if (!('depositPaid' in rec) && 'prepay' in rec) {
+    rec.depositPaid = rec.prepay;
+  }
 
   const price = 'price' in rec ? toSafeNonNegativeNumber(rec.price, 0) : 0;
   const depositPaid = 'depositPaid' in rec ? toSafeNonNegativeNumber(rec.depositPaid, 0) : 0;
   if ('price' in rec) rec.price = price;
   if ('depositPaid' in rec) rec.depositPaid = depositPaid;
-  if ('remainingAmount' in rec) {
+  if ('remainingAmount' in rec || ('price' in rec && 'depositPaid' in rec)) {
     const rawRem = toSafeNullableNumber(rec.remainingAmount);
     rec.remainingAmount =
       rawRem !== null ? Math.max(0, rawRem) : Math.max(0, price - depositPaid);
@@ -203,12 +295,36 @@ export function normalizeApiPreorder<T extends object>(row: T): T {
   if ('availableUnits' in rec) {
     rec.availableUnits = toSafeArray(rec.availableUnits);
   }
+  for (const strField of ['model', 'memory', 'color', 'note', 'customerName', 'customerPhone']) {
+    if (strField in rec) {
+      rec[strField] = toSafeString(rec[strField]);
+    }
+  }
 
   return rec as unknown as T;
 }
 
+const SHIFT_SNAKE_TO_CAMEL: ReadonlyArray<readonly [string, string]> = [
+  ['open_cash', 'openCash'],
+  ['expected_cash', 'expectedCash'],
+  ['counted_cash', 'countedCash'],
+  ['manual_ops', 'manualOps'],
+  ['point_id', 'pointId'],
+  ['opened_at', 'openedAt'],
+  ['closed_at', 'closedAt'],
+  ['opened_by', 'openedBy'],
+  ['closed_by', 'closedBy'],
+  ['close_note', 'closeNote'],
+];
+
 export function normalizeApiShift<T extends object>(row: T): T {
   const rec = { ...(row as Record<string, unknown>) };
+
+  for (const [snakeKey, camelKey] of SHIFT_SNAKE_TO_CAMEL) {
+    if (!(camelKey in rec) && snakeKey in rec) {
+      rec[camelKey] = rec[snakeKey];
+    }
+  }
 
   if ('openCash' in rec) rec.openCash = toSafeNonNegativeNumber(rec.openCash, 0);
   if ('expectedCash' in rec) rec.expectedCash = toSafeFiniteNumber(rec.expectedCash, 0);

@@ -3,11 +3,11 @@ import {
   buildDefaultPrintTemplates,
   createEmptyTemplate,
   PRESET_PRICE_TAG_IDS,
-} from '../features/printing/presets';
+} from '../services/printing/presets';
 import type {
   PrintTemplateRecord,
   PrintTemplateType,
-} from '../features/printing/types';
+} from '../services/printing/types';
 import { generateUuid } from '../utils/format';
 import { idbGet, idbSet } from '../utils/offlineCache';
 import { safeStorageSetItem } from '../utils/storageQuotaGuard';

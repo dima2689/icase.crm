@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-commit] Проверка архитектурных границ, типов, контрактов API и smoke-рендера роутов..."
+npm run check:arch
+npx tsc --noEmit
+npx vitest run tests/contracts tests/smoke
+echo "[pre-commit] OK — все защитные проверки пройдены."

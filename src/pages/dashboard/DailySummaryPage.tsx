@@ -66,11 +66,11 @@ import {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
-import { useDailyRevenuePlan } from '../../features/dashboard/dailyPlanStorage';
-import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { useDailyRevenuePlan } from '../../services/dailyPlanStorage';
+import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
 import { CashOutModal } from '../../features/shifts/CashOutModal';
-import { useShiftCashOutSummary } from '../../features/shifts/cashOutService';
+import { useShiftCashOutSummary } from '../../services/cashOutService';
 import {
   isReservationExpired,
   loadStockReservationsMap,
@@ -78,7 +78,7 @@ import {
   STOCK_RESERVATIONS_UPDATED_EVENT,
   type StockReservationRecord,
   type StockReservationsMap,
-} from '../../features/stock/stockReservations';
+} from '../../services/stock/stockReservations';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 

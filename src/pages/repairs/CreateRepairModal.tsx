@@ -40,7 +40,7 @@ import {
 } from 'lucide-react';
 import { useCustomerLookup } from '../../api/pos';
 import { addRepairWorkAction, useCreateRepair, useServicePriceCatalog, useUploadRepairPhoto } from '../../api/repairs';
-import { useServicesCatalog } from '../../features/services/servicesCatalog';
+import { useServicesCatalog } from '../../services/servicesCatalog';
 import type {
   PendingClientContext,
   RepairRecord,
@@ -49,22 +49,22 @@ import type {
   UploadedDevicePhoto,
 } from '../../api/types';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
-import { repairToIntakeActPrintData } from '../../features/printing/presets';
-import { printRepairActA4 } from '../../features/printing/printEngine';
+import { repairToIntakeActPrintData } from '../../services/printing/presets';
+import { printRepairActA4 } from '../../services/printing/printEngine';
 import {
   formatSuggestedTacProductName,
   isAccessoryOrSparePartName,
   lookupTacModel,
   preloadGsmaTacDatabase,
-} from '../../features/stock/tacDatabase';
-import { queryServerDeviceLookup, syncServerDeviceHints } from '../../features/stock/serverDeviceLookup';
+} from '../../services/stock/tacDatabase';
+import { queryServerDeviceLookup, syncServerDeviceHints } from '../../services/stock/serverDeviceLookup';
 import {
   normalizeWarrantyCode,
   useWarrantyLookup,
   type PendingWarrantyRepairDraft,
-} from '../../features/warranty/useWarrantyLookup';
+} from '../../hooks/useWarrantyLookup';
 import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
-import { CameraScannerModal } from '../stock/CameraScannerModal';
+import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
 import {
   classifyScannedCode,
   isEsimEidBarcode,

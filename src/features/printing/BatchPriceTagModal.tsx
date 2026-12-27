@@ -57,9 +57,9 @@ import {
   generateRawPdfBytes,
   resolveAutoPriceTagTemplate,
   type PriceTagStoreConfig,
-} from './printEngine';
-import { loadQzSettings, resolvePreferredPriceTagFormat } from './qzService';
-import type { PrintTemplateRecord } from './types';
+} from '../../services/printing/printEngine';
+import { loadQzSettings, resolvePreferredPriceTagFormat } from '../../services/printing/qzService';
+import type { PrintTemplateRecord } from '../../services/printing/types';
 
 export type BatchPrintOutputMode = 'a4_grid' | 'thermal';
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { checkPermissionForStaff, normalizeStaffRole, normalizeUserRole } from '../auth/permissions';
-import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
+import { classifyWarehouseZone } from '../hooks/useVisibleLocations';
 import { generateUuid } from '../utils/format';
 import { mapBackendError, supabase } from './client';
 import type {

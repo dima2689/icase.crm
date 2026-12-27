@@ -18,7 +18,7 @@ import {
   extractColorFromText,
   isAccessoryOrSparePartName,
   stripRecognizedColorsFromText,
-} from './tacDatabase';
+} from '../../services/stock/tacDatabase';
 
 export interface PreorderMatchCandidate {
   id: string;

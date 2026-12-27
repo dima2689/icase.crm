@@ -49,8 +49,8 @@ import {
   type BackupRestoreMode,
   type LocalSettingsOverview,
   type ParsedBackupValidationResult,
-} from '../../features/settings/configBackupService';
-import { TELEGRAM_ALERTS_UPDATED_EVENT } from '../../features/notifications/telegramBotService';
+} from '../../services/configBackupService';
+import { TELEGRAM_ALERTS_UPDATED_EVENT } from '../../services/telegramBotService';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime } from '../../utils/format';
 import {

@@ -63,7 +63,7 @@ import {
   syncWpMediaSiteUrlIfEmpty,
   testWordPressMediaAccess,
   type WpMediaAccessCheckResult,
-} from '../../features/woocommerce/wpMediaConfig';
+} from '../../services/woocommerce/wpMediaConfig';
 import { supabaseConfig } from '../../api/client';
 import { formatDateTime, formatMoney } from '../../utils/format';
 

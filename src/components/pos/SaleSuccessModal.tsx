@@ -18,11 +18,11 @@ import type { CreatedSaleReceipt } from '../../api/types';
 import {
   receiptToThermalPrintData,
   receiptToWarrantyPrintData,
-} from '../../features/printing/presets';
+} from '../../services/printing/presets';
 import {
   printByTemplateType,
   printSalesReceipt80mm,
-} from '../../features/printing/printEngine';
+} from '../../services/printing/printEngine';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 
 const PAY_METHOD_LABELS: Record<string, string> = {

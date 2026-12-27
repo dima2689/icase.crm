@@ -1,4 +1,4 @@
-import { normalizeSerialComparisonKey } from '../features/pos/posSerialPromptConfig';
+import { normalizeSerialComparisonKey } from '../services/posSerialPromptConfig';
 import { normalizeApiPreorder } from '../core/api';
 import {
   areColorsEquivalent,
@@ -8,7 +8,7 @@ import {
   inferBrandFromModelName,
   isAccessoryOrSparePartName,
   stripRecognizedColorsFromText,
-} from '../features/stock/tacDatabase';
+} from '../services/stock/tacDatabase';
 import {
   areSerialOrImeiCodesEquivalent,
   isEsimEidBarcode,

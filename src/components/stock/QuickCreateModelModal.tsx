@@ -26,7 +26,7 @@ import {
   buildUniqueSelectOptions,
   inferReceivingPresetFromName,
   isAccessoryOrSparePartName,
-} from '../../features/stock/tacDatabase';
+} from '../../services/stock/tacDatabase';
 import { useResponsive } from '../../hooks/useResponsive';
 
 export interface QuickCreateModelModalProps {

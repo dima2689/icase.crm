@@ -1,7 +1,7 @@
 import {
   filterOperationalWarehouses,
   useVisibleLocations,
-} from '../../features/locations/useVisibleLocations';
+} from '../../hooks/useVisibleLocations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
@@ -59,7 +59,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStockList, useSubmitInventoryAudit } from '../../api/stock';
-import { lookupTacModel } from '../../features/stock/tacDatabase';
+import { lookupTacModel } from '../../services/stock/tacDatabase';
 import {
   STOCK_STATUS_LABELS,
   type CategoryRecord,
@@ -73,7 +73,7 @@ import { usePermissions } from '../../auth/permissions';
 import {
   printInventoryDiscrepancyAct,
   type InventoryPrintDiscrepancyRow,
-} from '../../features/printing/inventoryActPrint';
+} from '../../services/printing/inventoryActPrint';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -98,71 +98,24 @@ import {
 import {
   CameraScannerModal,
   type LastCameraScanStatus,
-} from './CameraScannerModal';
+} from '../../components/scanner/CameraScannerModal';
 import { triggerScanFeedback } from './inventorySound';
 
 export const INVENTORY_DRAFT_STORAGE_KEY = 'icase_inventory_draft_v1';
 
-export type InventoryCategoryScope =
-  | 'all'
-  | 'smartphones'
-  | 'dyson_tech'
-  | 'accessories'
-  | `cat:${string}`;
+import type {
+  InventoryCategoryScope,
+  InventoryDraftSession,
+  InventoryExpectedItem,
+  InventorySurplusItem,
+} from '../../types/inventory';
 
-export interface InventoryExpectedItem {
-  rowId: string;
-  kind: 'serial' | 'quantity';
-  unitId: string | null;
-  productId: string;
-  model: string;
-  categoryId: string;
-  categoryName: string;
-  conditionLabel: string;
-  imei: string;
-  imei2: string;
-  serialNo: string;
-  barcode: string;
-  sku: string;
-  unitStatus: 'in_stock' | 'reserved';
-  price: number;
-  cost: number | null;
-  expectedQty: number;
-  countedQty: number;
-  found: boolean;
-  manualMark: boolean;
-  matchedCode: string | null;
-  scannedAt: string | null;
-}
-
-export interface InventorySurplusItem {
-  id: string;
-  scannedCode: string;
-  model: string;
-  categoryName: string;
-  originKind: 'other_warehouse' | 'non_stock_status' | 'unknown';
-  registeredLocation: string;
-  price: number;
-  qty: number;
-  scannedAt: string;
-}
-
-export interface InventoryDraftSession {
-  id: string;
-  warehouseId: string;
-  warehouseName: string;
-  pointName: string;
-  categoryScope: InventoryCategoryScope;
-  categoryLabel: string;
-  startedAt: string;
-  updatedAt: string;
-  startedByName: string;
-  items: InventoryExpectedItem[];
-  surplusItems: InventorySurplusItem[];
-  serverDocId: string | null;
-  serverDocNum: string | null;
-  serverCountRevision: number;
-}
+export type {
+  InventoryCategoryScope,
+  InventoryDraftSession,
+  InventoryExpectedItem,
+  InventorySurplusItem,
+} from '../../types/inventory';
 
 type InventoryResultTab = 'all' | 'found' | 'shortage' | 'surplus';
 

@@ -44,7 +44,7 @@ import { formatMoney } from '../../utils/format';
 import { compressMultiplePhotos, formatFileSize } from '../../utils/imageCompression';
 import {
   loadUnifiedStockItemPhotos,
-} from '../stock/stockPhotoStorage';
+} from '../../services/stock/stockPhotoStorage';
 import {
   isStockRowPublishedToTelegram,
   loadMarketingConfig,
@@ -55,7 +55,7 @@ import {
   resolveMarketingBotToken,
   saveMarketingConfig,
   type MarketingExportConfig,
-} from './marketingConfig';
+} from '../../services/marketingConfig';
 
 export interface PublishTelegramModalProps {
   row: StockRow | null;

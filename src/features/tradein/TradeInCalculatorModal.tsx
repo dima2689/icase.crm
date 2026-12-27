@@ -57,11 +57,11 @@ import {
   filterOperationalWarehouses,
   formatOperationalWarehouseLabel,
   useVisibleLocations,
-} from '../locations/useVisibleLocations';
-import { notifyTelegramTradeIn } from '../notifications/telegramBotService';
-import { tradeInToContractPrintData } from '../printing/presets';
-import { printTradeInContractA4 } from '../printing/printEngine';
-import { learnDeviceFromReceipt, lookupDeviceByCode } from '../stock/deviceRecognitionDb';
+} from '../../hooks/useVisibleLocations';
+import { notifyTelegramTradeIn } from '../../services/telegramBotService';
+import { tradeInToContractPrintData } from '../../services/printing/presets';
+import { printTradeInContractA4 } from '../../services/printing/printEngine';
+import { learnDeviceFromReceipt, lookupDeviceByCode } from '../../services/stock/deviceRecognitionDb';
 import {
   areColorsEquivalent,
   buildUniqueSelectOptions,
@@ -74,9 +74,9 @@ import {
   lookupTacModel,
   preloadGsmaTacDatabase,
   STORAGE_CHIP_OPTIONS,
-} from '../stock/tacDatabase';
-import { queryServerDeviceLookup, syncServerDeviceHints } from '../stock/serverDeviceLookup';
-import { parseUsedComment, UsedConditionChips } from '../stock/UsedConditionChips';
+} from '../../services/stock/tacDatabase';
+import { queryServerDeviceLookup, syncServerDeviceHints } from '../../services/stock/serverDeviceLookup';
+import { parseUsedComment, UsedConditionChips } from '../../components/stock/UsedConditionChips';
 import {
   createInitialInspectionState,
   formatInspectionSummaryForAct,
@@ -84,12 +84,12 @@ import {
   syncInspectionDefectsIntoComment,
   UsedInspectionChecklist,
   type UsedInspectionState,
-} from '../stock/UsedInspectionChecklist';
+} from '../../components/stock/UsedInspectionChecklist';
 import {
   loadTradeInChecklistPresets,
   resetTradeInChecklistPresets,
   saveTradeInChecklistPresets,
-} from './tradeInChecklist';
+} from '../../services/tradeInChecklist';
 
 const FALLBACK_TRADEIN_STAFF: StaffProfile = {
   id: 'tradein-local-staff',

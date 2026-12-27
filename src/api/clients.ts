@@ -7,7 +7,7 @@ import {
   toKopeks,
 } from '../utils/format';
 import { isOwnerOrAdminUser } from '../auth/permissions';
-import { normalizeSerialComparisonKey } from '../features/pos/posSerialPromptConfig';
+import { normalizeSerialComparisonKey } from '../services/posSerialPromptConfig';
 import {
   areSerialOrImeiCodesEquivalent,
   isEsimEidBarcode,

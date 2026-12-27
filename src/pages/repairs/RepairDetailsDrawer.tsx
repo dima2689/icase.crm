@@ -56,7 +56,7 @@ import {
   useServicePriceCatalog,
   useUpdateRepairStatus,
 } from '../../api/repairs';
-import { useServicesCatalog } from '../../features/services/servicesCatalog';
+import { useServicesCatalog } from '../../services/servicesCatalog';
 import {
   REPAIR_STATUS_META,
   type RepairRecord,
@@ -69,8 +69,8 @@ import {
 import {
   repairToIntakeActPrintData,
   repairToWarrantyPrintData,
-} from '../../features/printing/presets';
-import { printByTemplateType, printRepairActA4 } from '../../features/printing/printEngine';
+} from '../../services/printing/presets';
+import { printByTemplateType, printRepairActA4 } from '../../services/printing/printEngine';
 import { formatDateTime, formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import {
   createCompleteRepairSchema,

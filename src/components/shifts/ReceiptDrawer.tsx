@@ -35,7 +35,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { computeExactRefundAmount, useRefundReceipt } from '../../api/shifts';
-import { notifyTelegramRefund } from '../../features/notifications/telegramBotService';
+import { notifyTelegramRefund } from '../../services/telegramBotService';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   type CreatedSaleReceipt,
@@ -46,11 +46,11 @@ import {
 import {
   receiptToThermalPrintData,
   receiptToWarrantyPrintData,
-} from '../../features/printing/presets';
+} from '../../services/printing/presets';
 import {
   printByTemplateType,
   printSalesReceipt80mm,
-} from '../../features/printing/printEngine';
+} from '../../services/printing/printEngine';
 import { formatDateTime, formatMoney, generateUuid } from '../../utils/format';
 import {
   createRefundSchema,

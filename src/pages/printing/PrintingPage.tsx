@@ -21,8 +21,8 @@ import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { navigateBack } from '../../hooks/useUrlEntityId';
-import type { PrintTemplateRecord } from '../../features/printing/types';
-import { QzSettingsTab } from './QzSettingsTab';
+import type { PrintTemplateRecord } from '../../services/printing/types';
+import { QzSettingsTab } from '../../components/printing/QzSettingsTab';
 import { TemplateLibraryTab } from './TemplateLibraryTab';
 
 const LazyTemplateDesignerTab = lazyWithRetry(() =>

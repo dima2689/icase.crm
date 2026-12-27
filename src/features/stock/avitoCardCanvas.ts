@@ -1,6 +1,6 @@
 import type { StockRow } from '../../api/types';
 import { cleanImeiDigits } from '../../utils/format';
-import { parseUsedComment } from './UsedConditionChips';
+import { parseUsedComment } from '../../components/stock/UsedConditionChips';
 
 export type AvitoCardFormat = 'avito_4_3' | 'square_1_1';
 

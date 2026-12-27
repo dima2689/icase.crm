@@ -24,7 +24,7 @@ import {
   formatReserveUntilBadge,
   saveStockReservation,
   type ReserveDurationPreset,
-} from './stockReservations';
+} from '../../services/stock/stockReservations';
 
 export const ReserveItemFormSchema = z.object({
   customerName: z.string().trim().min(1, 'Укажите имя клиента для резерва'),

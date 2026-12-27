@@ -28,12 +28,12 @@ import { usePermissions } from '../../auth/permissions';
 import {
   findMarketBenchmarkForReceiving,
   useMarketPricesQuery,
-} from '../../features/market/marketPricesService';
+} from '../../services/marketPricesService';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
 import {
   buildUniqueSelectOptions,
   inferReceivingPresetFromName,
-} from '../../features/stock/tacDatabase';
+} from '../../services/stock/tacDatabase';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   classifyScannedCode,

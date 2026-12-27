@@ -9,7 +9,7 @@ import {
   extractStorageFromText,
   isAccessoryOrSparePartName,
   stripRecognizedColorsFromText,
-} from './tacDatabase';
+} from '../../services/stock/tacDatabase';
 
 export type PriceImportMode = 'retail_from_file' | 'cost_plus_markup' | 'cost_only';
 export type MarkupType = 'percent' | 'fixed';

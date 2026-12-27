@@ -6,7 +6,7 @@ import {
 import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
-} from '../features/pos/posSerialPromptConfig';
+} from '../services/posSerialPromptConfig';
 import {
   buildLayoutVariants,
   convertKeyboardLayout,

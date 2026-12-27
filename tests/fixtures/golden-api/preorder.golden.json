@@ -1,0 +1,21 @@
+{
+  "depositPreorder": {
+    "id": "po-golden-301",
+    "num": "PO-301",
+    "point_id": "pt-soyuz",
+    "customer_id": "cust-88",
+    "customer_name": "Артём Волков",
+    "customer_phone": "+79205554433",
+    "product_id": "prod-16pm-256-dt",
+    "model": "Apple iPhone 16 Pro Max",
+    "memory": "256GB",
+    "color": "Desert Titanium",
+    "price": "127900.00",
+    "deposit_paid": "27900.00",
+    "remaining_amount": null,
+    "available_stock_qty": "2",
+    "available_units": null,
+    "note": null,
+    "status": "arrived"
+  }
+}

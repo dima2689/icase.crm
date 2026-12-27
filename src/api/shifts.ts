@@ -1,6 +1,6 @@
 import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
 import { normalizeApiShift } from '../core/api';
-import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptConfig';
+import { getRecordedPosSaleSerialsMap } from '../services/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';

@@ -1,5 +1,5 @@
 import { isOwnerOrAdminUser } from '../../auth/permissions';
-import { useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -36,7 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRepairsList } from '../../api/repairs';
-import type { PendingWarrantyRepairDraft } from '../../features/warranty/useWarrantyLookup';
+import type { PendingWarrantyRepairDraft } from '../../hooks/useWarrantyLookup';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -57,7 +57,7 @@ import {
   isEsimEidBarcode,
 } from '../../utils/barcodeClassifier';
 import { buildLayoutVariants } from '../../utils/search';
-import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
+import { normalizeSerialComparisonKey } from '../../services/posSerialPromptConfig';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { formatDateTime, formatMoney } from '../../utils/format';

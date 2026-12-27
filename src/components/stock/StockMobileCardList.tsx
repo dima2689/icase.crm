@@ -34,16 +34,16 @@ import {
   Wrench,
 } from 'lucide-react';
 import { STOCK_STATUS_LABELS, type StockRow } from '../../api/types';
-import { isStockRowPublishedToTelegram } from '../../features/marketing/marketingConfig';
+import { isStockRowPublishedToTelegram } from '../../services/marketingConfig';
 import {
   getUsedItemPhotoSummarySync,
   type UsedPhotosMetaMap,
-} from '../../features/stock/stockPhotoStorage';
+} from '../../services/stock/stockPhotoStorage';
 import {
   findReservationForStockRow,
   formatReserveUntilBadge,
   type StockReservationsMap,
-} from '../../features/stock/stockReservations';
+} from '../../services/stock/stockReservations';
 import { formatMoney } from '../../utils/format';
 import { formatDaysInStock, getDaysInStock, getStockAgeStatus } from '../../utils/stockAge';
 

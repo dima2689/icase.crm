@@ -19,10 +19,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
-import { filterOperationalWarehouses, formatOperationalWarehouseLabel, useVisibleLocations } from '../../features/locations/useVisibleLocations';
+import { filterOperationalWarehouses, formatOperationalWarehouseLabel, useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import type { StaffProfile, StockRow, WarehouseRecord } from '../../api/types';
-import { notifyTelegramStockTransfer } from '../../features/notifications/telegramBotService';
+import { notifyTelegramStockTransfer } from '../../services/telegramBotService';
 import { normalizeTransferScanCode } from '../../features/stock/QuickTransferModal';
 import {
   areProductBarcodesEquivalent,

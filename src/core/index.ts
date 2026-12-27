@@ -6,3 +6,5 @@ export * from './rbac';
 export * from './boot';
 export * from './scanner/cleanHardwareScan';
 export * from './money/cashMath';
+export * from './flags';
+export * from './telemetry';

@@ -4,6 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
+import { useFeatureFlag } from '../../core/flags';
 import { MoneyInput, SafeDrawer, SafeModal, SafeSelect } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
@@ -96,7 +97,7 @@ import {
   usePersistedState,
   writePersistedState,
 } from '../../hooks/usePersistedState';
-import { parkedCartToFormValues, useParkedCarts } from '../../features/pos/useParkedCarts';
+import { parkedCartToFormValues, useParkedCarts } from '../../hooks/useParkedCarts';
 import { publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
 import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
 import {
@@ -116,7 +117,7 @@ import {
 } from '../../features/pos/CrossSellChips';
 import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { ServicesManagerModal } from '../../features/services/ServicesManagerModal';
-import { useServicesCatalog, type ServiceItem } from '../../features/services/servicesCatalog';
+import { useServicesCatalog, type ServiceItem } from '../../services/servicesCatalog';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
@@ -135,7 +136,7 @@ import {
   STOCK_RESERVATIONS_UPDATED_EVENT,
   type StockReservationRecord,
   type StockReservationsMap,
-} from '../../features/stock/stockReservations';
+} from '../../services/stock/stockReservations';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
 
 const LazyTradeInCalculatorModal = lazyWithRetry(() =>
@@ -147,7 +148,7 @@ import { usePendingSiteOrders } from '../../api/woo';
 import {
   notifyTelegramHighDiscount,
   notifyTelegramTradeIn,
-} from '../../features/notifications/telegramBotService';
+} from '../../services/telegramBotService';
 import {
   PosSerialInputModal,
   type ExistingCartSerialRef,
@@ -156,7 +157,7 @@ import {
   shouldPromptSerialForItem,
   splitPosSerialOrImei,
   usePosSerialPromptConfig,
-} from '../../features/pos/posSerialPromptConfig';
+} from '../../services/posSerialPromptConfig';
 import { SaleSuccessModal } from './SaleSuccessModal';
 import { SiteOrdersDrawer } from './SiteOrdersDrawer';
 
@@ -383,6 +384,7 @@ export function PosScreen({
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
   const requestIdRef = useRef<string>(createOperationId());
+  const enablePosQuickCrossSell = useFeatureFlag('enablePosQuickCrossSell');
   const lastDraftSignatureRef = useRef<string>('');
 
   const { online } = useCrmNetworkStatus();
@@ -2691,12 +2693,14 @@ export function PosScreen({
                       </Text>
                     )}
 
-                    <CrossSellChips
-                      deviceLine={liveItem}
-                      cartItems={watchedItems}
-                      catalogItems={crossSellCatalogPool}
-                      onSelectSuggestion={stableHandleSelectCrossSellSuggestion}
-                    />
+                    {enablePosQuickCrossSell && (
+                      <CrossSellChips
+                        deviceLine={liveItem}
+                        cartItems={watchedItems}
+                        catalogItems={crossSellCatalogPool}
+                        onSelectSuggestion={stableHandleSelectCrossSellSuggestion}
+                      />
+                    )}
                   </Stack>
                 </Paper>
               );
@@ -2706,7 +2710,7 @@ export function PosScreen({
       </div>
 
       {/* 2.5. Компактная полоса быстрых допродаж над подвалом оплаты (если в корзине нет основных устройств со встроенными чипсами) */}
-      {!watchedItems.some((it) => isPrimaryDeviceForCrossSell(it)) && (
+      {enablePosQuickCrossSell && !watchedItems.some((it) => isPrimaryDeviceForCrossSell(it)) && (
         <CartCrossSellBar
           cartItems={watchedItems}
           catalogItems={crossSellCatalogPool}

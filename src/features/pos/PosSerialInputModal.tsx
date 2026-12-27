@@ -14,13 +14,13 @@ import {
 import { AlertTriangle, Barcode, Camera, Check } from 'lucide-react';
 import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
-import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
 import { isEsimEidBarcode, isValidImeiLuhn } from '../../utils/barcodeClassifier';
 import { formatMoney } from '../../utils/format';
 import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
-} from './posSerialPromptConfig';
+} from '../../services/posSerialPromptConfig';
 
 export interface ExistingCartSerialRef {
   code: string;

@@ -47,8 +47,8 @@ import {
   type TelegramAlertsConfig,
   type TelegramAlertsEventsConfig,
   type TelegramBotIdentity,
-} from '../../features/notifications/telegramBotService';
-import { CRM_CONFIG_BACKUP_APPLIED_EVENT } from '../../features/settings/configBackupService';
+} from '../../services/telegramBotService';
+import { CRM_CONFIG_BACKUP_APPLIED_EVENT } from '../../services/configBackupService';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   fetchExtProxyStatusAsync,

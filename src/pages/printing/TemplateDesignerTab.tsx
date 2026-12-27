@@ -79,22 +79,22 @@ import {
 } from '../../api/printTemplates';
 import { useStockList } from '../../api/stock';
 import type { StaffProfile, StockRow, StorePoint } from '../../api/types';
-import { PDFME_RU_LABELS, resolvePdfmeBaseLang } from '../../features/printing/pdfmeRuLocale';
+import { PDFME_RU_LABELS, resolvePdfmeBaseLang } from '../../services/printing/pdfmeRuLocale';
 import {
   createEmptyTemplate,
   DEFAULT_SAMPLE_DATA,
   getPresetSizeOptions,
   PRINT_VARIABLES,
   stockRowToPrintData,
-} from '../../features/printing/presets';
+} from '../../services/printing/presets';
 import {
   computeA4GridLayout,
   generatePdfBlob,
   getPdfmeFonts,
   openPdfPreview,
   printDocuments,
-} from '../../features/printing/printEngine';
-import { PDFME_PLUGINS } from '../../features/printing/printEngineCore';
+} from '../../services/printing/printEngine';
+import { PDFME_PLUGINS } from '../../services/printing/printEngineCore';
 import {
   PRINT_TEMPLATE_PURPOSE_LABELS,
   type PrintA4GridConfig,
@@ -103,7 +103,7 @@ import {
   type PrintTemplateRecord,
   type PrintTemplateType,
   type PrintVariableDef,
-} from '../../features/printing/types';
+} from '../../services/printing/types';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney, generateUuid } from '../../utils/format';
 

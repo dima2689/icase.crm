@@ -29,24 +29,24 @@ import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
-import { cleanScannedSerialOrImei } from '../pos/posSerialPromptConfig';
+import { cleanScannedSerialOrImei } from '../../services/posSerialPromptConfig';
 import {
   areColorsEquivalent,
   getOfficialModelSpecs,
   isValidImeiLuhn,
-} from './tacDatabase';
+} from '../../services/stock/tacDatabase';
 import { cleanImeiDigits, formatMoney } from '../../utils/format';
-import { isWpMediaConfigured, loadWpMediaConfig } from '../woocommerce/wpMediaConfig';
+import { isWpMediaConfigured, loadWpMediaConfig } from '../../services/woocommerce/wpMediaConfig';
 import {
   stockRowToUsedSyncTarget,
   syncUsedItemPhotosToWooCommerce,
-} from '../woocommerce/wpMediaSync';
+} from '../../services/woocommerce/wpMediaSync';
 import { StockDevicePhotosBlock } from './StockDevicePhotosBlock';
-import { UsedConditionChips } from './UsedConditionChips';
+import { UsedConditionChips } from '../../components/stock/UsedConditionChips';
 import {
   getUsedItemPhotoSummarySync,
   loadUnifiedStockItemPhotos,
-} from './stockPhotoStorage';
+} from '../../services/stock/stockPhotoStorage';
 
 const MEMORY_CHIPS = [
   { label: '64', value: '64GB' },

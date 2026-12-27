@@ -47,12 +47,12 @@ import {
   Wrench,
   ZoomIn,
 } from 'lucide-react';
-import { stockRowToPrintData } from '../../features/printing/presets';
+import { stockRowToPrintData } from '../../services/printing/presets';
 import {
   formatReserveUntilBadge,
   type StockReservationRecord,
-} from '../../features/stock/stockReservations';
-import { printByTemplateType } from '../../features/printing/printEngine';
+} from '../../services/stock/stockReservations';
+import { printByTemplateType } from '../../services/printing/printEngine';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { useImeiHistory, useToggleSitePublication } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';

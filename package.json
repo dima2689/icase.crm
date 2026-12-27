@@ -4,12 +4,15 @@
   "version": "4.0.0",
   "type": "module",
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
     "dev": "vite",
     "check:arch": "node scripts/arch-guard.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run check:arch && tsc --noEmit && vite build",
-    "verify": "npm run check:arch && tsc --noEmit && vitest run && vite build",
+    "verify": "npm run check:arch && tsc --noEmit && vitest run tests/contracts tests/smoke tests/unit && vite build",
     "preview": "vite preview",
+    "test:contracts": "vitest run tests/contracts",
+    "test:smoke": "vitest run tests/smoke",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
     "test:all": "npm run test:unit && npm run test:e2e"

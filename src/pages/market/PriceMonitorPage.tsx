@@ -51,7 +51,7 @@ import {
   useUpdateMarketCrmPriceMutation,
   type EnrichedMarketComparisonRow,
   type MarketBrandFilter,
-} from '../../features/market/marketPricesService';
+} from '../../services/marketPricesService';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';

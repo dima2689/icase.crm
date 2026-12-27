@@ -56,11 +56,11 @@ import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import { playScannerBeep, useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useResponsive } from '../../hooks/useResponsive';
-import { CameraScannerModal } from '../../pages/stock/CameraScannerModal';
+import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
 import { notifications } from '@mantine/notifications';
 import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
 import { formatDateShort, formatDateTime, formatMoney } from '../../utils/format';
-import { printWarrantyCardA4 } from '../printing/printEngine';
+import { printWarrantyCardA4 } from '../../services/printing/printEngine';
 import {
   buildDuplicateWarrantyPrintData,
   loadWarrantyDefaults,
@@ -70,7 +70,7 @@ import {
   type PendingWarrantyRepairDraft,
   type WarrantyDefaultsConfig,
   type WarrantyStatusKind,
-} from './useWarrantyLookup';
+} from '../../hooks/useWarrantyLookup';
 
 export interface OpenWarrantyReceiptTarget {
   saleId: string;

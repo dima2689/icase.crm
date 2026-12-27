@@ -69,14 +69,14 @@ import {
   isEsimEidBarcode,
 } from '../../utils/barcodeClassifier';
 import { buildLayoutVariants } from '../../utils/search';
-import { normalizeSerialComparisonKey } from '../../features/pos/posSerialPromptConfig';
+import { normalizeSerialComparisonKey } from '../../services/posSerialPromptConfig';
 import { CashOutModal } from '../../features/shifts/CashOutModal';
 import {
   cancelCashOutOperation,
   useShiftCashOutSummary,
   type CashOutOperationRecord,
   type CashOutOperationType,
-} from '../../features/shifts/cashOutService';
+} from '../../services/cashOutService';
 import type { OpenWarrantyReceiptTarget } from '../../features/warranty/WarrantyCheckerModal';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,

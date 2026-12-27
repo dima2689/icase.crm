@@ -34,9 +34,9 @@ import {
   printDocuments,
   resolveAutoPriceTagTemplate,
   type PriceTagStoreConfig,
-} from './printEngine';
-import { loadQzSettings, resolvePreferredPriceTagFormat } from './qzService';
-import { PRINT_TEMPLATE_PURPOSE_LABELS, type PrintTemplateRecord } from './types';
+} from '../../services/printing/printEngine';
+import { loadQzSettings, resolvePreferredPriceTagFormat } from '../../services/printing/qzService';
+import { PRINT_TEMPLATE_PURPOSE_LABELS, type PrintTemplateRecord } from '../../services/printing/types';
 
 export interface PriceTagPrintModalProps {
   opened: boolean;

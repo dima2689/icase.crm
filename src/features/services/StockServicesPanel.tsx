@@ -27,7 +27,7 @@ import {
   SERVICE_CATEGORIES,
   useServicesCatalog,
   type ServiceItem,
-} from './servicesCatalog';
+} from '../../services/servicesCatalog';
 
 export interface StockServicesPanelProps {
   staff: StaffProfile;

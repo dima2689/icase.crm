@@ -60,7 +60,7 @@ import {
   setLocationOverrideInConfig,
   useAllLocations,
   type ManagedLocationPoint,
-} from '../../features/locations/useVisibleLocations';
+} from '../../hooks/useVisibleLocations';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatPhoneDisplay } from '../../utils/format';
 

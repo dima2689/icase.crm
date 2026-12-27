@@ -21,7 +21,7 @@ import type { StaffProfile, StockRow, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney, generateUuid } from '../../utils/format';
-import { notifyTelegramWriteOff } from '../notifications/telegramBotService';
+import { notifyTelegramWriteOff } from '../../services/telegramBotService';
 
 export const WRITE_OFF_REASONS = [
   'Брак',

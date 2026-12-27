@@ -34,11 +34,11 @@ import type { StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import { compressMultiplePhotos, formatFileSize } from '../../utils/imageCompression';
-import { useWpMediaConfig } from '../woocommerce/wpMediaConfig';
+import { useWpMediaConfig } from '../../services/woocommerce/wpMediaConfig';
 import {
   stockRowToUsedSyncTarget,
   syncUsedItemPhotosToWooCommerce,
-} from '../woocommerce/wpMediaSync';
+} from '../../services/woocommerce/wpMediaSync';
 import {
   appendUnifiedStockItemPhotos,
   deleteUnifiedStockItemPhoto,
@@ -51,7 +51,7 @@ import {
   STOCK_PHOTOS_UPDATED_EVENT,
   type UnifiedStockPhotoEntry,
   useUsedPhotosMetaMap,
-} from './stockPhotoStorage';
+} from '../../services/stock/stockPhotoStorage';
 
 export interface StockDevicePhotosBlockProps {
   row: StockRow;

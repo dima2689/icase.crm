@@ -33,7 +33,7 @@ import {
   type MarketSourcesConfig,
   type MarketSourceStatus,
   type MarketSourceType,
-} from '../../features/market/marketPricesService';
+} from '../../services/marketPricesService';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime } from '../../utils/format';
 

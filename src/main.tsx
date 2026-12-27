@@ -17,7 +17,8 @@ import {
   BOOT_HYDRATION_WATCHDOG_MS,
   hydrateBootCachesWithWatchdog,
 } from './core/boot/bootWatchdog';
-import { hydrateUsedPhotosMetaFromIdb } from './features/stock/stockPhotoStorage';
+import { installFlightRecorderGlobalHandlers } from './core/telemetry/flightRecorder';
+import { hydrateUsedPhotosMetaFromIdb } from './services/stock/stockPhotoStorage';
 import { crmTheme } from './theme';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import {
@@ -27,6 +28,7 @@ import {
 } from './utils/offlineCache';
 import { requestPersistentBrowserStorage } from './utils/storageQuotaGuard';
 
+installFlightRecorderGlobalHandlers();
 installVitePreloadErrorHandler();
 void requestPersistentBrowserStorage();
 

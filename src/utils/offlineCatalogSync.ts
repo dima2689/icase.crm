@@ -3,7 +3,7 @@ import { useNetwork } from '@mantine/hooks';
 import type { QueryClient } from '@tanstack/react-query';
 import { fetchClientsList } from '../api/clients';
 import { fetchPointCatalogAndStock, fetchShopSettings, fetchStores } from '../api/pos';
-import { fetchAllStoreLocations } from '../features/locations/useVisibleLocations';
+import { fetchAllStoreLocations } from '../hooks/useVisibleLocations';
 import { fetchStockList } from '../api/stock';
 import type { StaffProfile, StorePoint } from '../api/types';
 import { checkPermissionForStaff, checkSectionAccessForStaff, normalizeUserRole } from '../auth/permissions';

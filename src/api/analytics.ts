@@ -5,8 +5,8 @@ import type {
   PayrollReceiptInput,
   PayrollReceiptLineInput,
   PayrollShiftInput,
-} from '../features/analytics/calculatePayroll';
-import type { PayrollCategoryKey } from '../features/analytics/payrollRules';
+} from '../services/analytics/calculatePayroll';
+import type { PayrollCategoryKey } from '../services/analytics/payrollRules';
 import { fromKopeks, toKopeks } from '../utils/format';
 import { getDaysInStock, getStockAgeStatus, type StockAgeStatus } from '../utils/stockAge';
 import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';

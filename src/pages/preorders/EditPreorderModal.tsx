@@ -47,9 +47,9 @@ import {
   areColorsEquivalent,
   getOfficialModelSpecs,
   stripRecognizedColorsFromText,
-} from '../../features/stock/tacDatabase';
-import { preorderToReceiptPrintData } from '../../features/printing/presets';
-import { printPreorderReceiptA4 } from '../../features/printing/printEngine';
+} from '../../services/stock/tacDatabase';
+import { preorderToReceiptPrintData } from '../../services/printing/presets';
+import { printPreorderReceiptA4 } from '../../services/printing/printEngine';
 import { useResponsive } from '../../hooks/useResponsive';
 import { extractPhone10, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 

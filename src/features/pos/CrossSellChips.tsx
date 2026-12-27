@@ -38,7 +38,7 @@ export interface CrossSellSuggestion {
   fallbackKind: 'goods' | 'service';
 }
 
-import { stripRecognizedColorsFromText } from '../stock/tacDatabase';
+import { stripRecognizedColorsFromText } from '../../services/stock/tacDatabase';
 
 const ACCESSORY_OR_SERVICE_EXCLUSION_REGEX =
   /(?:^|[\s(«"/-])(стекл|пленк|плёнк|гидрогел|hydrogel|чехол|чехл|кейс|case|bumper|накладк|кабел|шнур|провод|адаптер|блок\s*питан|сзу|азу|зарядн|зарядк|charger|power\s*bank|powerbank|повербанк|внешн\S*\s+аккум|ремешок|браслет|наушник|airpods|earpods|galaxy\s*buds|buds\s*\d|гарнитур|переходник|хаб|держател|стилус|apple\s*pencil|airtag|брелок|наклейк|поклейк|установк|перенос\s*данн|настройк|ремонт|замен\S+\s|диагностик|чистк|защит\S*\s+камер|линз)/i;

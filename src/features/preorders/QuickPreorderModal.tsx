@@ -52,10 +52,10 @@ import {
   extractColorFromText,
   getOfficialModelSpecs,
   stripRecognizedColorsFromText,
-} from '../stock/tacDatabase';
-import { notifyTelegramPreorder } from '../notifications/telegramBotService';
-import { preorderToReceiptPrintData } from '../printing/presets';
-import { printPreorderReceiptA4 } from '../printing/printEngine';
+} from '../../services/stock/tacDatabase';
+import { notifyTelegramPreorder } from '../../services/telegramBotService';
+import { preorderToReceiptPrintData } from '../../services/printing/presets';
+import { printPreorderReceiptA4 } from '../../services/printing/printEngine';
 import { useResponsive } from '../../hooks/useResponsive';
 import { extractPhone10, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 import {

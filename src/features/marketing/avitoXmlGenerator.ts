@@ -1,11 +1,11 @@
 import type { StockRow } from '../../api/types';
-import { getUsedItemPhotoSummarySync } from '../stock/stockPhotoStorage';
-import { areColorsEquivalent, extractColorFromText } from '../stock/tacDatabase';
+import { getUsedItemPhotoSummarySync } from '../../services/stock/stockPhotoStorage';
+import { areColorsEquivalent, extractColorFromText } from '../../services/stock/tacDatabase';
 import {
   extractDeviceSpecs,
   loadMarketingConfig,
   type MarketingExportConfig,
-} from './marketingConfig';
+} from '../../services/marketingConfig';
 
 const AVITO_TITLE_MAX_LEN = 50;
 

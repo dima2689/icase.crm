@@ -17,7 +17,7 @@ import { Eraser, Info, Monitor, Store } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { PosSerialPromptSettingsCard } from '../../features/pos/PosSerialPromptSettingsCard';
-import { QzSettingsTab } from '../printing/QzSettingsTab';
+import { QzSettingsTab } from '../../components/printing/QzSettingsTab';
 
 const DEFAULT_POINT_STORAGE_KEY = 'icase_point';
 

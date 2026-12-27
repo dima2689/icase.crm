@@ -1,5 +1,5 @@
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { syncServicesCatalogFromSupabase } from './features/services/servicesCatalog';
+import { syncServicesCatalogFromSupabase } from './services/servicesCatalog';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Button, Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
@@ -36,12 +36,13 @@ import { RouteLoadingSkeleton } from './components/RouteLoadingSkeleton';
 import {
   loadLocationsConfig,
   useVisibleLocations,
-} from './features/locations/useVisibleLocations';
+} from './hooks/useVisibleLocations';
 import { LoginScreen } from './components/LoginScreen';
 import type { DeadStockAgeFilter } from './components/stock/StockScreen';
 import type { OpenWarrantyReceiptTarget } from './features/warranty/WarrantyCheckerModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
 import { AUTH_BOOT_TIMEOUT_MS, withHardTimeout } from './core/api';
+import { setFlightRecorderUserRole } from './core/telemetry';
 import {
   BOOT_EMERGENCY_BUTTON_DELAY_MS,
   resetTemporaryCachesPreservingOutbox,
@@ -65,7 +66,7 @@ import {
   readMergedSearchString,
   replaceSpaHistoryUrl,
 } from './hooks/useUrlEntityId';
-import type { PendingWarrantyRepairDraft } from './features/warranty/useWarrantyLookup';
+import type { PendingWarrantyRepairDraft } from './hooks/useWarrantyLookup';
 
 const LazyPosScreen = lazyWithRetry(() =>
   import('./components/pos/PosScreen').then((m) => ({ default: m.PosScreen })),
@@ -347,6 +348,10 @@ export function App() {
   const [pendingOpenCreateRepair, setPendingOpenCreateRepair] = useState(false);
 
   // Автосинхронизация справочника Услуг, резервов, серийников аксессуаров и общих настроек между всеми ПК через Supabase
+  useEffect(() => {
+    setFlightRecorderUserRole(staff?.role ?? null);
+  }, [staff?.role]);
+
   useEffect(() => {
     if (!staff) return;
     void syncServicesCatalogFromSupabase();

@@ -43,14 +43,14 @@ import {
   TELEGRAM_TEMPLATE_VARIABLES,
   type AvitoListingFeeMode,
   type MarketingExportConfig,
-} from '../../features/marketing/marketingConfig';
+} from '../../services/marketingConfig';
 import {
   TELEGRAM_ALERTS_UPDATED_EVENT,
   validateTelegramChatTargets,
   verifyTelegramBotConnection,
   type TelegramBotIdentity,
-} from '../../features/notifications/telegramBotService';
-import { CRM_CONFIG_BACKUP_APPLIED_EVENT } from '../../features/settings/configBackupService';
+} from '../../services/telegramBotService';
+import { CRM_CONFIG_BACKUP_APPLIED_EVENT } from '../../services/configBackupService';
 import {
   fetchExtProxyStatusAsync,
   isServerExtProxyPreferred,

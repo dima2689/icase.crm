@@ -33,7 +33,7 @@ import {
   type StorePoint,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
-import { useVisibleLocations } from '../locations/useVisibleLocations';
+import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { formatDateShort, formatMoney } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
 import {
@@ -47,11 +47,11 @@ import {
   formatSuggestedTacProductName,
   isAccessoryOrSparePartName,
   lookupTacModel,
-} from '../stock/tacDatabase';
+} from '../../services/stock/tacDatabase';
 import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
-} from '../pos/posSerialPromptConfig';
+} from '../../services/posSerialPromptConfig';
 
 const TypedBadge = Badge as unknown as ComponentType<BadgeProps & { children?: ReactNode }>;
 const TypedText = Text as unknown as ComponentType<TextProps & { children?: ReactNode }>;

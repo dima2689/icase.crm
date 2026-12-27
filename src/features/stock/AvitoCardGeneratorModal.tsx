@@ -39,7 +39,7 @@ import {
   renderAvitoCardToCanvas,
   type AvitoCardFormat,
 } from './avitoCardCanvas';
-import { loadUnifiedStockItemPhotos } from './stockPhotoStorage';
+import { loadUnifiedStockItemPhotos } from '../../services/stock/stockPhotoStorage';
 
 export interface AvitoCardGeneratorModalProps {
   row: StockRow | null;

@@ -1,11 +1,11 @@
-import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
+import { classifyWarehouseZone } from '../hooks/useVisibleLocations';
 import { normalizeApiStockRow } from '../core/api';
 import {
   areColorsEquivalent,
   composeCanonicalDeviceProductName,
   extractColorFromText,
   extractStorageFromText,
-} from '../features/stock/tacDatabase';
+} from '../services/stock/tacDatabase';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';

@@ -7,11 +7,11 @@ import {
 } from '../api/types';
 import type {
   InventoryDraftSession,
-} from '../pages/stock/InventoryPage';
+} from '../types/inventory';
 import type {
   PayrollCalculationResult,
-} from '../features/analytics/calculatePayroll';
-import type { PayrollRulesConfig } from '../features/analytics/payrollRules';
+} from '../services/analytics/calculatePayroll';
+import type { PayrollRulesConfig } from '../services/analytics/payrollRules';
 import { formatDateTime } from './format';
 import { getDaysInStock, getStockAgeStatus } from './stockAge';
 

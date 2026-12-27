@@ -5,7 +5,7 @@ import { useLongRunningSessionGuard } from '../core/boot/useLongRunningSessionGu
 import {
   evaluateWeeklyBackupReminder,
   markWeeklyBackupReminderShown,
-} from '../features/settings/configBackupService';
+} from '../services/configBackupService';
 import { SafeModal, SafeSelect } from '../core/ui';
 import {
   ActionIcon,

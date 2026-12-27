@@ -12,7 +12,7 @@ import {
 } from '@mantine/core';
 import { ChevronDown, Sparkles, TrendingUp } from 'lucide-react';
 import { formatMoney } from '../../utils/format';
-import type { ReceivingMarketBenchmarkResult } from './marketPricesService';
+import type { ReceivingMarketBenchmarkResult } from '../../services/marketPricesService';
 
 export interface ReceivingMarketPriceAdvisorProps {
   benchmark: ReceivingMarketBenchmarkResult | null;

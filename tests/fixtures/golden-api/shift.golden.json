@@ -1,0 +1,32 @@
+{
+  "openShift": {
+    "id": "shift-golden-101",
+    "num": "101",
+    "point_id": "pt-soyuz",
+    "status": "open",
+    "opened_at": "2026-12-27T09:00:00Z",
+    "opened_by": "emp-seller-003",
+    "open_cash": "5000.00",
+    "closed_at": null,
+    "counted_cash": null,
+    "expected_cash": "32900.00",
+    "diff": null,
+    "close_note": null,
+    "manual_ops": null,
+    "operations": null,
+    "metrics": {
+      "receiptsCount": "3",
+      "revenueTotal": "55800.00",
+      "averageCheck": "18600.00",
+      "cashSales": "27900.00",
+      "cardSales": "20000.00",
+      "sbpSales": "7900.00",
+      "cashInTotal": "0.00",
+      "cashOutTotal": "0.00",
+      "refundsTotal": "0.00",
+      "cashRefundsTotal": "0.00",
+      "tradeInTotal": "12000.00",
+      "expectedCashInDrawer": "32900.00"
+    }
+  }
+}

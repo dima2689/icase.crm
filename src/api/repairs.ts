@@ -3,7 +3,7 @@ import { normalizeApiRepair } from '../core/api';
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { normalizeUserRole } from '../auth/permissions';
-import { SERVICES_CATALOG_UPDATED_EVENT } from '../features/services/servicesCatalog';
+import { SERVICES_CATALOG_UPDATED_EVENT } from '../services/servicesCatalog';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
   extractPhone10,

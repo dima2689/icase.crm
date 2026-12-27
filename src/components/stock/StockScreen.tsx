@@ -3,7 +3,7 @@ import { SafeSelect } from '../../core/ui';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
-} from '../../features/locations/useVisibleLocations';
+} from '../../hooks/useVisibleLocations';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -70,9 +70,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { stockRowToPrintData } from '../../features/printing/presets';
+import { stockRowToPrintData } from '../../services/printing/presets';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
-import { printByTemplateType } from '../../features/printing/printEngine';
+import { printByTemplateType } from '../../services/printing/printEngine';
 import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { clearPersistedState, usePersistedState } from '../../hooks/usePersistedState';
@@ -100,7 +100,7 @@ import { buildLayoutVariants } from '../../utils/search';
 import {
   cleanScannedSerialOrImei,
   normalizeSerialComparisonKey,
-} from '../../features/pos/posSerialPromptConfig';
+} from '../../services/posSerialPromptConfig';
 import {
   formatDaysInStock,
   getDaysInStock,
@@ -115,7 +115,7 @@ import {
   MARKETING_CONFIG_STORAGE_KEY,
   MARKETING_UPDATED_EVENT,
   type MarketingExportConfig,
-} from '../../features/marketing/marketingConfig';
+} from '../../services/marketingConfig';
 import { EditStockItemModal } from '../../features/stock/EditStockItemModal';
 
 const LazyBatchPriceTagModal = lazyWithRetry(() =>
@@ -146,11 +146,11 @@ const LazyImportPriceListModal = lazyWithRetry(() =>
 import { ReserveItemModal } from '../../features/stock/ReserveItemModal';
 import { StockServicesPanel } from '../../features/services/StockServicesPanel';
 import { StockDocumentsPanel } from '../../features/stock/StockDocumentsPanel';
-import { useServicesCatalog } from '../../features/services/servicesCatalog';
+import { useServicesCatalog } from '../../services/servicesCatalog';
 import {
   getUsedItemPhotoSummarySync,
   useUsedPhotosMetaMap,
-} from '../../features/stock/stockPhotoStorage';
+} from '../../services/stock/stockPhotoStorage';
 import {
   findReservationForStockRow,
   formatReserveUntilBadge,
@@ -159,10 +159,10 @@ import {
   STOCK_RESERVATIONS_STORAGE_KEY,
   STOCK_RESERVATIONS_UPDATED_EVENT,
   type StockReservationsMap,
-} from '../../features/stock/stockReservations';
+} from '../../services/stock/stockReservations';
 import { WriteOffModal } from '../../features/stock/WriteOffModal';
-import { preloadGsmaTacDatabase } from '../../features/stock/tacDatabase';
-import { syncServerDeviceHints } from '../../features/stock/serverDeviceLookup';
+import { preloadGsmaTacDatabase } from '../../services/stock/tacDatabase';
+import { syncServerDeviceHints } from '../../services/stock/serverDeviceLookup';
 const LazyBulkReceivingModal = lazyWithRetry(() =>
   import('./BulkReceivingModal').then((m) => ({
     default: m.BulkReceivingModal,

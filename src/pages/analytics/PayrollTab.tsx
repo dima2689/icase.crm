@@ -54,7 +54,7 @@ import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   calculatePayroll,
   type SellerPayrollSummary,
-} from '../../features/analytics/calculatePayroll';
+} from '../../services/analytics/calculatePayroll';
 import {
   COMMISSION_MODE_LABELS,
   createDefaultPayrollRules,
@@ -69,7 +69,7 @@ import {
   type PayrollCategoryKey,
   type PayrollRulesConfig,
   type StoredPayrollStateV1,
-} from '../../features/analytics/payrollRules';
+} from '../../services/analytics/payrollRules';
 import { useResponsive } from '../../hooks/useResponsive';
 import { exportPayrollToExcel } from '../../utils/excelExport';
 import { formatDateTime, formatMoney } from '../../utils/format';

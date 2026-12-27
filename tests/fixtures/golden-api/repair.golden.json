@@ -1,0 +1,43 @@
+{
+  "activeRepair": {
+    "id": "rep-golden-501",
+    "num": "R-501",
+    "point_id": "pt-soyuz",
+    "customer_id": "cust-77",
+    "customer_name": "Мария Соколова",
+    "customer_phone": "+79041112233",
+    "device": "Apple iPhone 14 Pro 256GB",
+    "imei": "350069706647923",
+    "problem": "Разбит экран после падения",
+    "kit": null,
+    "appearance": "Потёртости на рамке",
+    "diagnosis": null,
+    "status": "work",
+    "estimate": "27900.00",
+    "approved": true,
+    "approved_sum": "27900.00",
+    "final_price": null,
+    "paid_amount": "0.00",
+    "computed_total": "27900.00",
+    "warranty_days": "90",
+    "services": [
+      {
+        "id": "srv-disp",
+        "name": "Замена дисплейного модуля Original",
+        "price": "5900.00",
+        "qty": "1"
+      }
+    ],
+    "parts": [
+      {
+        "id": "prt-disp-14p",
+        "name": "Дисплей iPhone 14 Pro Original",
+        "price": "22000.00",
+        "cost": "16500.00",
+        "qty": "1"
+      }
+    ],
+    "photos": null,
+    "history": null
+  }
+}

@@ -28,7 +28,7 @@ import {
   upsertServiceItem,
   type ServiceCategory,
   type ServiceItem,
-} from './servicesCatalog';
+} from '../../services/servicesCatalog';
 
 export const ServiceFormSchema = z.object({
   name: z.string().trim().min(2, 'Введите название услуги (минимум 2 символа)'),

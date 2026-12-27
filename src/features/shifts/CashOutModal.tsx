@@ -26,7 +26,7 @@ import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMat
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
-import { notifyTelegramCashOut } from '../notifications/telegramBotService';
+import { notifyTelegramCashOut } from '../../services/telegramBotService';
 import {
   CASH_EXPENSE_CATEGORIES,
   ENCASHMENT_RECIPIENT_CHIPS,
@@ -35,7 +35,7 @@ import {
   useShiftCashOutSummary,
   type CashExpenseCategoryKey,
   type CashOutOperationType,
-} from './cashOutService';
+} from '../../services/cashOutService';
 
 export const CashOutFormSchema = z
   .object({
