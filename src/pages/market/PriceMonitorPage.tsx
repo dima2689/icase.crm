@@ -803,6 +803,19 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
           </Box>
 
           <Group gap="xs" wrap="wrap">
+            {perms.isOwner && (
+              <Button
+                component="a"
+                href="/telegram-price-bot/"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="default"
+                size="sm"
+                leftSection={<ExternalLink size={15} />}
+              >
+                Telegram-прайс
+              </Button>
+            )}
             <Button
               type="button"
               variant="default"
