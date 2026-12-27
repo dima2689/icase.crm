@@ -1,29 +1,48 @@
 #!/usr/bin/env bash
 # Устанавливается в /opt/icase/bin/icase-release. Пользователь deploy может запускать только его (через sudo).
-#   icase-release <версия>      — выложить архив из /home/deploy/incoming/, /tmp/ или уже распакованную /opt/icase/releases/<версия>
-#   icase-release --rollback    — вернуть предыдущую версию приложения (база не откатывается)
-#   icase-release --list        — список версий
+#   icase-release <версия>                  — выложить архив из /home/deploy/incoming/, /tmp/ или /opt/icase/releases/<версия>
+#   icase-release deploy <архив> <версия>   — совместимый вызов с явным путём к архиву
+#   icase-release --rollback                — вернуть предыдущую версию приложения (база не откатывается)
+#   icase-release --list                    — список версий
 set -euo pipefail
 REL=/opt/icase/releases; IN=/home/deploy/incoming; mkdir -p "$REL" "$IN"
+EXPLICIT_ARCHIVE=""
 case "${1:-}" in
   --list) ls -1t "$REL"; echo "текущая: $(cat /opt/icase/CURRENT 2>/dev/null || echo '?')"; exit 0;;
   --rollback)
     cur=$(cat /opt/icase/CURRENT 2>/dev/null || true)
     prev=$(find "$REL" -mindepth 1 -maxdepth 1 -type d ! -name "$cur" -printf "%T@ %f\n" | sort -rn | head -1 | cut -d" " -f2); [ -n "$prev" ] || { echo "нет предыдущей версии"; exit 1; }
     echo "откат: $cur → $prev"; ln -sfn "$REL/$prev" /opt/icase/app; cd "$REL/$prev"; ICASE_VERSION="$prev" exec deploy/deploy.sh;;
+  deploy)
+    if [ $# -ge 3 ] && [ -f "${2:-}" ]; then
+      EXPLICIT_ARCHIVE="$2"
+      shift 2
+    else
+      shift
+    fi
+    ;;
 esac
+if [ $# -ge 2 ] && [ -f "${1:-}" ]; then
+  EXPLICIT_ARCHIVE="$1"
+  shift
+fi
 V="${1:?версия}"; [[ "$V" =~ ^[0-9A-Za-z._-]{4,64}$ ]] || { echo "недопустимая версия"; exit 2; }
 D="$REL/$V"
 T=""
-for cand in "$IN/$V.tar.gz" "$IN/icase-release-$V.tar.gz" "/tmp/icase-release-$V.tar.gz" "/tmp/$V.tar.gz" "/tmp/icase-release-$V.tar" "/tmp/$V.tar"; do
-  if [ -f "$cand" ]; then T="$cand"; break; fi
-done
+if [ -n "$EXPLICIT_ARCHIVE" ] && [ -f "$EXPLICIT_ARCHIVE" ]; then
+  T="$EXPLICIT_ARCHIVE"
+else
+  for cand in "$IN/$V.tar.gz" "$IN/icase-release-$V.tar.gz" "/tmp/icase-release-$V.tar.gz" "/tmp/$V.tar.gz" "/tmp/icase-release-$V.tar" "/tmp/$V.tar"; do
+    if [ -f "$cand" ]; then T="$cand"; break; fi
+  done
+fi
 if [ -n "$T" ]; then
   rm -rf "$D"; mkdir -p "$D"
-  case "$T" in
-    *.tar.gz|*.tgz) tar -C "$D" -xzf "$T" ;;
-    *.tar)          tar -C "$D" -xf "$T" ;;
-  esac
+  if gzip -t "$T" >/dev/null 2>&1; then
+    tar -C "$D" -xzf "$T"
+  else
+    tar -C "$D" -xf "$T"
+  fi
   rm -f "$T"
 elif [ ! -f "$D/dist/index.html" ]; then
   echo "нет архива релиза ($IN/$V.tar.gz или /tmp/icase-release-$V.tar.gz)"
