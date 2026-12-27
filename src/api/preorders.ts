@@ -1,4 +1,5 @@
 import { normalizeSerialComparisonKey } from '../features/pos/posSerialPromptConfig';
+import { normalizeApiPreorder } from '../core/api';
 import {
   areColorsEquivalent,
   extractColorFromText,
@@ -910,7 +911,7 @@ export async function fetchPreorders(
 
     const rawPhone = cust?.phone ?? '';
 
-    return {
+    return normalizeApiPreorder({
       id,
       num,
       pointId: ptId,
@@ -950,7 +951,7 @@ export async function fetchPreorders(
       createdAt: String(row.created_at ?? new Date().toISOString()),
       arrivedAt: row.arrived_at ? String(row.arrived_at) : null,
       closedAt: row.closed_at ? String(row.closed_at) : null,
-    };
+    });
   });
 }
 

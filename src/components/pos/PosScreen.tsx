@@ -1,4 +1,5 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import { SafeSelect } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -23,7 +24,6 @@ import {
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -3406,7 +3406,7 @@ export function PosScreen({
                 <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
                   {quickFilter !== 'services' && posCategoryOptions.length > 2 && (
                     <Box visibleFrom="sm" w={175}>
-                      <Select
+                      <SafeSelect
                         size="xs"
                         aria-label="Категория каталога POS"
                         data={posCategoryOptions}

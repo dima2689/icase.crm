@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -22,10 +22,12 @@ export interface CrmErrorBoundaryProps {
   sectionTitle?: string;
   /** Ключ автосброса при переключении маршрута / вкладки / точки */
   resetKey?: string | number;
-  /** Компактный режим для встроенных виджетов (pdfme, графики, Canvas-генератор) */
+  /** Компактный режим для встроенных виджетов (pdfme, графики, Canvas-генератор, модалки) */
   compact?: boolean;
   /** Дополнительный колбэк при нажатии «Обновить экран» */
   onReset?: () => void;
+  /** Изолированный сброс локальных фильтров/кэша только текущего раздела («Перезапустить раздел») */
+  onRestartZone?: () => void;
 }
 
 interface CrmErrorBoundaryState {
@@ -129,9 +131,10 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
   }
 
   private handleRecover = (): void => {
-    const isChunkLoadFailure = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
-      this.state.errorMessage,
-    );
+    const isChunkLoadFailure =
+      /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
+        this.state.errorMessage,
+      );
     if (isChunkLoadFailure && typeof window !== 'undefined') {
       window.location.reload();
       return;
@@ -147,6 +150,15 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
       retryCount: prev.retryCount + 1,
     }));
     this.props.onReset?.();
+  };
+
+  private handleRestartZoneClick = (): void => {
+    try {
+      this.props.onRestartZone?.();
+    } catch {
+      // ignore local reset error
+    }
+    this.handleRecover();
   };
 
   private handleHardReload = (): void => {
@@ -177,10 +189,10 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
 
   public override render(): ReactNode {
     if (!this.state.hasError) {
-      return this.props.children;
+      return <Fragment key={this.state.retryCount}>{this.props.children}</Fragment>;
     }
 
-    const { compact = false, sectionTitle } = this.props;
+    const { compact = false, sectionTitle, onRestartZone } = this.props;
     const card = (
       <Paper
         p={compact ? 'md' : 'xl'}
@@ -206,7 +218,7 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
                   : 'Произошла непредвиденная ошибка интерфейса'}
               </Title>
               <Text size="xs" c="dimmed" mt={4} lh={1.45}>
-                Данные в базе и другие разделы CRM в безопасности. Нажмите «Обновить экран», чтобы восстановить работу без потери сессии.
+                Данные в базе и соседние разделы CRM в безопасности. Нажмите «Перезапустить раздел» или «Обновить экран» для восстановления без потери сессии.
               </Text>
             </Box>
           </Group>
@@ -218,8 +230,20 @@ export class CrmErrorBoundary extends Component<CrmErrorBoundaryProps, CrmErrorB
           </Alert>
 
           <Group gap="xs" wrap="wrap">
+            {onRestartZone && (
+              <Button
+                size="sm"
+                color="blue"
+                leftSection={<RotateCcw size={15} />}
+                onClick={this.handleRestartZoneClick}
+              >
+                Перезапустить раздел
+              </Button>
+            )}
+
             <Button
               size="sm"
+              variant={onRestartZone ? 'light' : 'filled'}
               color="blue"
               leftSection={<RefreshCw size={15} />}
               onClick={this.handleRecover}

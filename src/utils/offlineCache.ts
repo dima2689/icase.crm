@@ -3,6 +3,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 export const OFFLINE_IDB_NAME = 'crm_offline_cache_v1';
 export const OFFLINE_IDB_VERSION = 1;
 export const OFFLINE_IDB_STORE = 'kv';
+export const RQ_CACHE_STORAGE_KEY = 'crm_rq_cache_v1';
 
 const SNAPSHOT_IDB_KEY = 'tanstack_readonly_snapshot_v1';
 const STATS_IDB_KEY = 'offline_cache_stats_v1';
@@ -10,14 +11,17 @@ const STARTUP_AUTH_PREFIX = 'startup_auth_ctx:';
 
 /** Интервал debounce для фоновой записи снимка QueryCache (4 секунды — не блокирует работу кассира в POS) */
 export const OFFLINE_PERSIST_DEBOUNCE_MS = 4_000;
+/** Жёсткий троттлинг между записями снимка в IndexedDB: не чаще 1 раза в 10 секунд */
+export const OFFLINE_PERSIST_MIN_INTERVAL_MS = 10_000;
+/** Максимальный размер персистентного снимка каталогов: 2.5 МБ */
+export const OFFLINE_SNAPSHOT_MAX_BYTES = 2_621_440;
+/** Таймаут открытия и транзакций IndexedDB: 1200 мс (защита от блокировки другой вкладкой) */
+export const OFFLINE_IDB_OPEN_TIMEOUT_MS = 1_200;
+/** Максимальное время ожидания гидратации стартового кэша: 1500 мс */
+export const RQ_HYDRATION_TIMEOUT_MS = 1_500;
 
 export const OFFLINE_CACHE_UPDATED_EVENT = 'crm-offline-cache-updated';
 
-/**
- * Разрешённые долгоживущие read-only справочники и каталоги для персистентного офлайн-кэша IndexedDB.
- * Эфемерные посимвольные поисковые запросы (`customerLookup`, `preorderCustomerSearch`), чеки, смены и мутации
- * сюда НЕ попадают, чтобы ввод телефона клиента на кассе не вызывал перезапись всего каталога.
- */
 const ALLOWED_READONLY_ROOTS = new Set<string>([
   'posCatalog',
   'stockList',
@@ -26,6 +30,14 @@ const ALLOWED_READONLY_ROOTS = new Set<string>([
   'preorderCatalogModels',
   'servicePriceCatalog',
   'serviceParts',
+]);
+
+const COMPACT_PRIORITY_ROOTS = new Set<string>([
+  'stores',
+  'shopSettings',
+  'servicePriceCatalog',
+  'preorderCatalogModels',
+  'posCatalog',
 ]);
 
 export interface PersistedQueryRecord {
@@ -74,6 +86,7 @@ const hydratedDataByKeyHash = new Map<string, unknown>();
 let currentStats: OfflineCacheStats = { ...EMPTY_STATS };
 let isHydratingSnapshot = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPersistExecutedAtMs = 0;
 let lastPersistedSignature = '';
 
 function openOfflineDb(): Promise<IDBDatabase | null> {
@@ -83,6 +96,19 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve(db);
+    };
+
+    const guardTimer = setTimeout(() => {
+      dbPromise = null;
+      finish(null);
+    }, OFFLINE_IDB_OPEN_TIMEOUT_MS);
+
     try {
       const request = window.indexedDB.open(OFFLINE_IDB_NAME, OFFLINE_IDB_VERSION);
 
@@ -107,23 +133,23 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
           }
           dbPromise = null;
         };
-        resolve(db);
+        finish(db);
       };
 
       request.onerror = () => {
         idbBlocked = true;
         dbPromise = null;
-        resolve(null);
+        finish(null);
       };
 
       request.onblocked = () => {
         dbPromise = null;
-        resolve(null);
+        finish(null);
       };
     } catch {
       idbBlocked = true;
       dbPromise = null;
-      resolve(null);
+      finish(null);
     }
   });
 
@@ -137,18 +163,33 @@ export async function idbGet<T = unknown>(key: string): Promise<T | undefined> {
   }
 
   return new Promise<T | undefined>((resolve) => {
+    let settled = false;
+    const finish = (val: T | undefined) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve(val);
+    };
+    const guardTimer = setTimeout(() => {
+      finish(memoryFallbackStore.get(key) as T | undefined);
+    }, OFFLINE_IDB_OPEN_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(OFFLINE_IDB_STORE, 'readonly');
       const store = tx.objectStore(OFFLINE_IDB_STORE);
       const req = store.get(key);
       req.onsuccess = () => {
-        resolve(req.result as T | undefined);
+        finish(req.result as T | undefined);
       };
       req.onerror = () => {
-        resolve(memoryFallbackStore.get(key) as T | undefined);
+        finish(memoryFallbackStore.get(key) as T | undefined);
+      };
+      tx.onabort = () => {
+        finish(memoryFallbackStore.get(key) as T | undefined);
       };
     } catch {
-      resolve(memoryFallbackStore.get(key) as T | undefined);
+      dbPromise = null;
+      finish(memoryFallbackStore.get(key) as T | undefined);
     }
   });
 }
@@ -159,15 +200,25 @@ export async function idbSet<T = unknown>(key: string, value: T): Promise<void> 
   if (!db) return;
 
   return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve();
+    };
+    const guardTimer = setTimeout(finish, OFFLINE_IDB_OPEN_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(OFFLINE_IDB_STORE, 'readwrite');
       const store = tx.objectStore(OFFLINE_IDB_STORE);
       store.put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      resolve();
+      dbPromise = null;
+      finish();
     }
   });
 }
@@ -178,15 +229,25 @@ export async function idbDel(key: string): Promise<void> {
   if (!db) return;
 
   return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve();
+    };
+    const guardTimer = setTimeout(finish, OFFLINE_IDB_OPEN_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(OFFLINE_IDB_STORE, 'readwrite');
       const store = tx.objectStore(OFFLINE_IDB_STORE);
       store.delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      resolve();
+      dbPromise = null;
+      finish();
     }
   });
 }
@@ -197,15 +258,25 @@ export async function idbClear(): Promise<void> {
   if (!db) return;
 
   return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve();
+    };
+    const guardTimer = setTimeout(finish, OFFLINE_IDB_OPEN_TIMEOUT_MS);
+
     try {
       const tx = db.transaction(OFFLINE_IDB_STORE, 'readwrite');
       const store = tx.objectStore(OFFLINE_IDB_STORE);
       store.clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      resolve();
+      dbPromise = null;
+      finish();
     }
   });
 }
@@ -342,10 +413,15 @@ function computeStatsFromRecords(
   const storesCount = maxStores;
   const clientsCount = maxClients;
   const totalItemsCount = Math.max(catalogProductsCount, stockRowsCount) + clientsCount;
-  // Быстрая O(1) оценка размера без блокирующего JSON.stringify многомегабайтного снимка на главном потоке
   const approxBytes =
     records.length > 0
-      ? Math.max(512, catalogProductsCount * 420 + stockRowsCount * 480 + clientsCount * 220 + storesCount * 180)
+      ? Math.max(
+          512,
+          catalogProductsCount * 420 +
+            stockRowsCount * 480 +
+            clientsCount * 220 +
+            storesCount * 180,
+        )
       : 0;
 
   return {
@@ -361,15 +437,33 @@ function computeStatsFromRecords(
   };
 }
 
-/**
- * Сохраняет текущие успешные read-only запросы из QueryClient в IndexedDB (без синхронного JSON.stringify).
- */
+function enforceSnapshotByteCap(records: PersistedQueryRecord[]): PersistedQueryRecord[] {
+  const initialStats = computeStatsFromRecords(records, null);
+  if (initialStats.approxBytes <= OFFLINE_SNAPSHOT_MAX_BYTES) {
+    return records;
+  }
+  // Если снимок превышает 2.5 МБ — оставляем только лёгкие приоритетные справочники (точки, прайс услуг, каталог POS)
+  const lightRecords = records.filter((rec) => {
+    const root = Array.isArray(rec.queryKey) ? String(rec.queryKey[0] ?? '') : '';
+    return COMPACT_PRIORITY_ROOTS.has(root) || (root === 'settings' && rec.queryKey[1] === 'points');
+  });
+  const lightStats = computeStatsFromRecords(lightRecords, null);
+  if (lightStats.approxBytes <= OFFLINE_SNAPSHOT_MAX_BYTES) {
+    return lightRecords;
+  }
+  // Экстремально большой каталог POS (> 6000 позиций) — оставляем точки и настройки
+  return lightRecords.filter((rec) => {
+    const root = Array.isArray(rec.queryKey) ? String(rec.queryKey[0] ?? '') : '';
+    return root !== 'posCatalog';
+  });
+}
+
 export async function persistOfflineQuerySnapshot(
   queryClient: QueryClient,
   options?: { updateSyncTimestamp?: boolean; force?: boolean },
 ): Promise<OfflineCacheStats> {
   const allQueries = queryClient.getQueryCache().getAll();
-  const records: PersistedQueryRecord[] = [];
+  const rawRecords: PersistedQueryRecord[] = [];
   const sigParts: string[] = [];
 
   for (const q of allQueries) {
@@ -380,7 +474,7 @@ export async function persistOfflineQuerySnapshot(
     sigParts.push(`${hash}@${updatedAt}`);
     const sanitizedData = stripHeavyInlineBase64(q.state.data);
     hydratedDataByKeyHash.set(hash, sanitizedData);
-    records.push({
+    rawRecords.push({
       queryHash: hash,
       queryKey: q.queryKey,
       data: sanitizedData,
@@ -392,7 +486,10 @@ export async function persistOfflineQuerySnapshot(
   if (!options?.force && !options?.updateSyncTimestamp && nextSignature === lastPersistedSignature) {
     return currentStats;
   }
+
+  const records = enforceSnapshotByteCap(rawRecords);
   lastPersistedSignature = nextSignature;
+  lastPersistExecutedAtMs = Date.now();
 
   const nextSyncedAt =
     options?.updateSyncTimestamp || (!currentStats.lastSyncedAt && records.length > 0)
@@ -424,6 +521,14 @@ export function scheduleOfflineSnapshotPersist(
   if (persistTimer) {
     clearTimeout(persistTimer);
   }
+
+  const elapsedSinceLast = Date.now() - lastPersistExecutedAtMs;
+  const minThrottleWait =
+    lastPersistExecutedAtMs > 0
+      ? Math.max(0, OFFLINE_PERSIST_MIN_INTERVAL_MS - elapsedSinceLast)
+      : 0;
+  const waitMs = Math.max(OFFLINE_PERSIST_DEBOUNCE_MS, minThrottleWait);
+
   persistTimer = setTimeout(() => {
     persistTimer = null;
     const runPersist = () => {
@@ -432,63 +537,113 @@ export function scheduleOfflineSnapshotPersist(
       });
     };
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
-        runPersist,
-        { timeout: 2000 },
-      );
+      (
+        window as Window & {
+          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+        }
+      ).requestIdleCallback(runPersist, { timeout: 2500 });
     } else {
       runPersist();
     }
-  }, OFFLINE_PERSIST_DEBOUNCE_MS);
+  }, waitMs);
 }
 
 /**
- * Гидратирует QueryClient из IndexedDB при старте приложения до рендера интерфейса,
- * чтобы в офлайн-режиме каталог, остатки, точки и клиенты открывались мгновенно без спиннера.
+ * Гидратирует QueryClient из IndexedDB при старте приложения со сторожевым таймером 1500 мс.
+ * При повреждённом снимке очищает только временный кэш запросов (НЕ затрагивая `crm_offline_outbox_v1`).
  */
 export async function hydrateOfflineQueryCache(
   queryClient: QueryClient,
 ): Promise<OfflineCacheStats> {
-  try {
-    const snapshot = await idbGet<PersistedQuerySnapshotV1>(SNAPSHOT_IDB_KEY);
-    if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.queries)) {
-      const savedStats = await idbGet<OfflineCacheStats>(STATS_IDB_KEY);
-      if (savedStats) {
-        emitOfflineCacheUpdated(savedStats);
-        return savedStats;
+  let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+
+  const hydrateWork = (async (): Promise<OfflineCacheStats> => {
+    try {
+      // Самоисцеление устаревшего/битого localStorage-ключа crm_rq_cache_v1, если он остался от старых сборок
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          const rawRq = window.localStorage.getItem(RQ_CACHE_STORAGE_KEY);
+          if (rawRq) {
+            if (rawRq.length > OFFLINE_SNAPSHOT_MAX_BYTES) {
+              window.localStorage.removeItem(RQ_CACHE_STORAGE_KEY);
+            } else {
+              JSON.parse(rawRq);
+            }
+          }
+        } catch {
+          try {
+            window.localStorage.removeItem(RQ_CACHE_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
       }
+
+      const snapshot = await idbGet<PersistedQuerySnapshotV1>(SNAPSHOT_IDB_KEY);
+      if (timedOut) return currentStats;
+
+      if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.queries)) {
+        if (snapshot !== undefined) {
+          // Снимок повреждён или имеет несовместимую схему — удаляем только временный снимок
+          void idbDel(SNAPSHOT_IDB_KEY);
+        }
+        const savedStats = await idbGet<OfflineCacheStats>(STATS_IDB_KEY);
+        if (savedStats && typeof savedStats === 'object') {
+          emitOfflineCacheUpdated(savedStats);
+          return savedStats;
+        }
+        return currentStats;
+      }
+
+      isHydratingSnapshot = true;
+      try {
+        for (const entry of snapshot.queries) {
+          if (
+            !entry ||
+            typeof entry !== 'object' ||
+            !isEligibleOfflineQueryKey(entry.queryKey) ||
+            entry.data === undefined
+          ) {
+            continue;
+          }
+          const hash = entry.queryHash || stableQueryKeyHash(entry.queryKey);
+          hydratedDataByKeyHash.set(hash, entry.data);
+          queryClient.setQueryData(entry.queryKey, entry.data, {
+            updatedAt: entry.dataUpdatedAt || Date.now(),
+          });
+        }
+      } finally {
+        isHydratingSnapshot = false;
+      }
+
+      const stats = computeStatsFromRecords(snapshot.queries, snapshot.lastSyncedAt ?? null);
+      emitOfflineCacheUpdated(stats);
+      return stats;
+    } catch {
+      isHydratingSnapshot = false;
+      void idbDel(SNAPSHOT_IDB_KEY);
       return currentStats;
     }
+  })();
 
-    isHydratingSnapshot = true;
-    try {
-      for (const entry of snapshot.queries) {
-        if (!entry || !isEligibleOfflineQueryKey(entry.queryKey) || entry.data === undefined) {
-          continue;
-        }
-        const hash = entry.queryHash || stableQueryKeyHash(entry.queryKey);
-        hydratedDataByKeyHash.set(hash, entry.data);
-        queryClient.setQueryData(entry.queryKey, entry.data, {
-          updatedAt: entry.dataUpdatedAt || Date.now(),
-        });
-      }
-    } finally {
+  const timeoutGuard = new Promise<OfflineCacheStats>((resolve) => {
+    watchdogTimer = setTimeout(() => {
+      timedOut = true;
       isHydratingSnapshot = false;
-    }
+      resolve(currentStats);
+    }, RQ_HYDRATION_TIMEOUT_MS);
+  });
 
-    const stats = computeStatsFromRecords(snapshot.queries, snapshot.lastSyncedAt ?? null);
-    emitOfflineCacheUpdated(stats);
-    return stats;
-  } catch {
-    isHydratingSnapshot = false;
-    return currentStats;
+  try {
+    return await Promise.race([hydrateWork, timeoutGuard]);
+  } finally {
+    if (watchdogTimer !== null) {
+      clearTimeout(watchdogTimer);
+    }
   }
 }
 
-/**
- * Подписывается на успешные обновления read-only запросов в QueryClient и с 4-секундным debounce
- * сохраняет свежий снимок в IndexedDB в idle-окне.
- */
 export function subscribeOfflineQueryCache(queryClient: QueryClient): () => void {
   return queryClient.getQueryCache().subscribe((event) => {
     if (isHydratingSnapshot) return;
@@ -517,7 +672,7 @@ export function isLikelyNetworkOfflineError(error: unknown): boolean {
       : typeof error === 'object' && error !== null && 'message' in error
         ? String((error as { message?: unknown }).message ?? '')
         : String(error ?? '');
-  return /failed to fetch|networkerror|network request failed|load failed|fetch failed|err_internet_disconnected|err_network|network error/i.test(
+  return /failed to fetch|networkerror|network request failed|load failed|fetch failed|err_internet_disconnected|err_network|network error|превышено время ожидания/i.test(
     msg,
   );
 }
@@ -592,10 +747,20 @@ export async function clearOfflineCatalogCache(
     persistTimer = null;
   }
   lastPersistedSignature = '';
+  lastPersistExecutedAtMs = 0;
   hydratedDataByKeyHash.clear();
-  await idbClear();
+  await idbDel(SNAPSHOT_IDB_KEY);
+  await idbDel(STATS_IDB_KEY);
 
-  if (queryClient && typeof navigator !== 'undefined' && navigator.onLine) {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(RQ_CACHE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (queryClient && (typeof navigator === 'undefined' || navigator.onLine)) {
     queryClient.removeQueries({
       predicate: (q) => isEligibleOfflineQueryKey(q.queryKey),
     });

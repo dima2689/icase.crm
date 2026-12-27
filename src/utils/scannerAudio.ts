@@ -1,12 +1,15 @@
 /**
- * Звуковая отбивка сканера штрихкодов / IMEI на чистом Web Audio API (без внешних аудиофайлов).
- * Безопасна в headless-окружениях (Vitest / Playwright), где `AudioContext` может отсутствовать.
+ * Единый синглтон звуковой отбивки сканера штрихкодов / IMEI на чистом Web Audio API.
+ * - Переиспользует строго ОДИН общий `AudioContext` на всё приложение (независимо от числа сканов в POS, приёмке и инвентаризации).
+ * - Автоматически отсоединяет (`disconnect()`) отработавшие узлы `OscillatorNode` и `GainNode` по событию `onended`.
+ * - Безопасна в headless-окружениях (Vitest / Playwright), где `AudioContext` может отсутствовать.
  */
 
 export const SCANNER_SOUND_STORAGE_KEY = 'crm_scanner_sound_enabled_v1';
 export const SCANNER_SOUND_UPDATED_EVENT = 'crm-scanner-sound-updated';
 
 let sharedAudioContext: AudioContext | null = null;
+let audioContextCreationCount = 0;
 
 export function isScannerSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -42,9 +45,11 @@ export function toggleScannerSound(): boolean {
   return setScannerSoundEnabled(next);
 }
 
-function resolveAudioContext(): AudioContext | null {
+export function getSharedScannerAudioContext(options?: {
+  ignoreGlobalMute?: boolean;
+}): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  if (!isScannerSoundEnabled()) return null;
+  if (!options?.ignoreGlobalMute && !isScannerSoundEnabled()) return null;
 
   try {
     const AudioCtxCtor =
@@ -54,6 +59,7 @@ function resolveAudioContext(): AudioContext | null {
 
     if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
       sharedAudioContext = new AudioCtxCtor();
+      audioContextCreationCount += 1;
     }
     if (sharedAudioContext.state === 'suspended') {
       void sharedAudioContext.resume().catch(() => undefined);
@@ -64,7 +70,7 @@ function resolveAudioContext(): AudioContext | null {
   }
 }
 
-function scheduleTone(
+export function scheduleSharedScannerTone(
   ctx: AudioContext,
   options: {
     type: OscillatorType;
@@ -93,6 +99,16 @@ function scheduleTone(
   osc.connect(gain);
   gain.connect(ctx.destination);
 
+  // Освобождаем ссылки аудиографа сразу после окончания сигнала, чтобы 1000+ сканов за смену не копили узлы в памяти
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      gain.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+  };
+
   osc.start(startTime);
   osc.stop(stopTime + 0.004);
 }
@@ -101,10 +117,10 @@ function scheduleTone(
  * Чистый короткий высокий «пик» (~1200 Гц, 80 мс, плавное затухание gain) — успешный скан.
  */
 export function playScanSuccess(): void {
-  const ctx = resolveAudioContext();
+  const ctx = getSharedScannerAudioContext();
   if (!ctx) return;
   try {
-    scheduleTone(ctx, {
+    scheduleSharedScannerTone(ctx, {
       type: 'sine',
       frequencyHz: 1200,
       startOffsetSec: 0,
@@ -120,17 +136,17 @@ export function playScanSuccess(): void {
  * Двойной низкий сигнал (~280 Гц, 120 мс + пауза 60 мс + ~220 Гц, 160 мс) — дубликат или ошибка скана.
  */
 export function playScanError(): void {
-  const ctx = resolveAudioContext();
+  const ctx = getSharedScannerAudioContext();
   if (!ctx) return;
   try {
-    scheduleTone(ctx, {
+    scheduleSharedScannerTone(ctx, {
       type: 'sawtooth',
       frequencyHz: 280,
       startOffsetSec: 0,
       durationSec: 0.12,
       peakGain: 0.085,
     });
-    scheduleTone(ctx, {
+    scheduleSharedScannerTone(ctx, {
       type: 'sawtooth',
       frequencyHz: 220,
       startOffsetSec: 0.18,
@@ -146,10 +162,10 @@ export function playScanError(): void {
  * Одиночный средний тон (~600 Гц, 120 мс) — предупреждение (например, несовпадение контрольной цифры Луна).
  */
 export function playScanWarning(): void {
-  const ctx = resolveAudioContext();
+  const ctx = getSharedScannerAudioContext();
   if (!ctx) return;
   try {
-    scheduleTone(ctx, {
+    scheduleSharedScannerTone(ctx, {
       type: 'triangle',
       frequencyHz: 600,
       startOffsetSec: 0,
@@ -161,9 +177,21 @@ export function playScanWarning(): void {
   }
 }
 
+export function getAudioContextCreationCountForTests(): number {
+  return audioContextCreationCount;
+}
+
 /**
  * Сброс закэшированного `AudioContext` для изолированных unit-тестов.
  */
 export function resetScannerAudioContextForTests(): void {
+  if (sharedAudioContext && typeof sharedAudioContext.close === 'function') {
+    try {
+      void sharedAudioContext.close().catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }
   sharedAudioContext = null;
+  audioContextCreationCount = 0;
 }

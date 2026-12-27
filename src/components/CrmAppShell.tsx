@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { SafeSelect } from '../core/ui';
 import {
   ActionIcon,
   AppShell,
@@ -13,7 +14,6 @@ import {
   Kbd,
   Modal,
   NavLink,
-  Select,
   Stack,
   Text,
   ThemeIcon,
@@ -256,7 +256,7 @@ export function CrmAppShell({
 
               <Divider orientation="vertical" h={28} visibleFrom="sm" />
 
-              <Select
+              <SafeSelect
                 aria-label="Текущая торговая точка"
                 placeholder="Точка"
                 size="sm"

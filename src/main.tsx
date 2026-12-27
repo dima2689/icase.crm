@@ -13,6 +13,10 @@ import 'mantine-react-table/styles.css';
 import './styles/app.css';
 import { App } from './App';
 import { hydratePrintTemplatesFromIdb } from './api/printTemplates';
+import {
+  BOOT_HYDRATION_WATCHDOG_MS,
+  hydrateBootCachesWithWatchdog,
+} from './core/boot/bootWatchdog';
 import { hydrateUsedPhotosMetaFromIdb } from './features/stock/stockPhotoStorage';
 import { crmTheme } from './theme';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
@@ -49,16 +53,17 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 async function bootstrapCrmApp(): Promise<void> {
-  await Promise.race([
-    Promise.allSettled([
+  await hydrateBootCachesWithWatchdog(
+    [
       hydrateOfflineQueryCache(queryClient),
       hydratePrintTemplatesFromIdb(),
       hydrateUsedPhotosMetaFromIdb(),
-    ]),
-    new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 450);
-    }),
-  ]);
+    ],
+    {
+      timeoutMs: BOOT_HYDRATION_WATCHDOG_MS,
+      queryClient,
+    },
+  );
 
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

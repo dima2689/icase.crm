@@ -1,4 +1,5 @@
 import { classifyWarehouseZone } from '../features/locations/useVisibleLocations';
+import { normalizeApiStockRow } from '../core/api';
 import {
   areColorsEquivalent,
   composeCanonicalDeviceProductName,
@@ -452,7 +453,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
   });
 
   return {
-    rows,
+    rows: rows.map((r) => normalizeApiStockRow(r)),
     warehouses,
     categories,
     suppliers,

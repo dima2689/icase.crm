@@ -90,6 +90,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
 
   const docs = docsQuery.data ?? [];
 
+  const [visibleDocsCount, setVisibleDocsCount] = useState(60);
   const filteredDocs = useMemo(() => {
     const q = effectiveDocSearch.trim().toLowerCase();
     return docs.filter((doc) => {
@@ -315,7 +316,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
         </Paper>
       ) : isMobile ? (
         <Stack gap="xs">
-          {filteredDocs.map((doc) => {
+          {filteredDocs.slice(0, visibleDocsCount).map((doc) => {
             const typeMeta = DOC_TYPE_META[doc.type] ?? DOC_TYPE_META.in;
             const statusMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.posted;
             const whSummary =
@@ -388,6 +389,18 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
               </Paper>
             );
           })}
+          {filteredDocs.length > visibleDocsCount && (
+            <Button
+              variant="light"
+              color="gray"
+              size="xs"
+              fullWidth
+              onClick={() => setVisibleDocsCount((prev) => prev + 60)}
+            >
+              Показать ещё ({Math.min(60, filteredDocs.length - visibleDocsCount)} из{' '}
+              {filteredDocs.length - visibleDocsCount})
+            </Button>
+          )}
         </Stack>
       ) : (
         <Paper withBorder radius="md" style={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0', overflow: 'hidden' }}>
@@ -405,7 +418,7 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredDocs.map((doc) => {
+                {filteredDocs.slice(0, visibleDocsCount).map((doc) => {
                   const typeMeta = DOC_TYPE_META[doc.type] ?? DOC_TYPE_META.in;
                   const statusMeta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.posted;
                   const whSummary =
@@ -553,6 +566,19 @@ export function StockDocumentsPanel({ staff, currentStore }: StockDocumentsPanel
               </Table.Tbody>
             </Table>
           </ScrollArea>
+          {filteredDocs.length > visibleDocsCount && (
+            <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+              <Button
+                variant="light"
+                color="blue"
+                size="xs"
+                onClick={() => setVisibleDocsCount((prev) => prev + 60)}
+              >
+                Показать ещё ({Math.min(60, filteredDocs.length - visibleDocsCount)} из{' '}
+                {filteredDocs.length - visibleDocsCount})
+              </Button>
+            </Group>
+          )}
         </Paper>
       )}
 

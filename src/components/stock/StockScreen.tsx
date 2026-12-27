@@ -1,4 +1,5 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { SafeSelect } from '../../core/ui';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
@@ -15,7 +16,6 @@ import {
   Menu,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -2000,7 +2000,7 @@ export function StockScreen({
               }
             />
 
-            <Select
+            <SafeSelect
               size={isMobile ? 'md' : 'sm'}
               data={warehouseSelectData}
               value={warehouseFilter}
@@ -2009,7 +2009,7 @@ export function StockScreen({
               aria-label="Фильтр по точке или складу"
             />
 
-            <Select
+            <SafeSelect
               size={isMobile ? 'md' : 'sm'}
               data={categorySelectData}
               value={categoryFilter}
@@ -2032,7 +2032,7 @@ export function StockScreen({
             </Box>
 
             <Group gap={6} wrap="nowrap">
-              <Select
+              <SafeSelect
                 size={isMobile ? 'md' : 'sm'}
                 style={{ flex: 1 }}
                 data={statusSelectData}

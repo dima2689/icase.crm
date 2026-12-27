@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -6,7 +7,6 @@ import {
   Button,
   Group,
   Paper,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -66,28 +66,29 @@ export function WorkstationSettingsTab({
       queryClient.clear();
 
       try {
-        const preservedPoint = localStorage.getItem(DEFAULT_POINT_STORAGE_KEY);
-        const preservedQz = localStorage.getItem('icase_qz_routing_v1');
+        const preservedKeys = new Set<string>([
+          DEFAULT_POINT_STORAGE_KEY,
+          'icase_qz_routing_v1',
+          'icase_qz_settings_v1',
+          'icase_print_templates_v1',
+          'icase_inventory_draft_v1',
+          'crm_offline_outbox_v1',
+        ]);
         const keysToRemove: string[] = [];
         for (let i = 0; i < localStorage.length; i += 1) {
           const key = localStorage.key(i);
+          if (!key || preservedKeys.has(key)) continue;
           if (
-            key &&
-            key.startsWith('icase_') &&
-            key !== DEFAULT_POINT_STORAGE_KEY &&
-            key !== 'icase_qz_routing_v1'
+            key.startsWith('crm_scroll_') ||
+            key.startsWith('crm_page_') ||
+            key.startsWith('crm_rq_cache') ||
+            (key.startsWith('icase_') && !key.startsWith('icase_pos_draft'))
           ) {
             keysToRemove.push(key);
           }
         }
         for (const key of keysToRemove) {
           localStorage.removeItem(key);
-        }
-        if (preservedPoint) {
-          localStorage.setItem(DEFAULT_POINT_STORAGE_KEY, preservedPoint);
-        }
-        if (preservedQz) {
-          localStorage.setItem('icase_qz_routing_v1', preservedQz);
         }
       } catch {
         // ignore storage restrictions
@@ -143,7 +144,7 @@ export function WorkstationSettingsTab({
                 <Text size="xs" c="dimmed">
                   Подставляется автоматически при запуске CRM на данном компьютере или планшете
                 </Text>
-                <Select
+                <SafeSelect
                   placeholder="Выберите торговую точку"
                   data={storeOptions}
                   value={selectedStoreId}

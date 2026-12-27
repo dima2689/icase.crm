@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { SafeSelect } from '../../core/ui';
 import {
   ActionIcon,
   Badge,
@@ -9,7 +10,6 @@ import {
   NumberInput,
   Paper,
   ScrollArea,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -309,7 +309,7 @@ export function TransferStockModal({
               control={control}
               name="fromWarehouseId"
               render={({ field }) => (
-                <Select
+                <SafeSelect
                   label="Откуда (склад-отправитель)"
                   placeholder="Выберите склад"
                   required
@@ -325,7 +325,7 @@ export function TransferStockModal({
               control={control}
               name="toWarehouseId"
               render={({ field }) => (
-                <Select
+                <SafeSelect
                   label="Куда (склад-получатель)"
                   placeholder="Выберите склад назначения"
                   required

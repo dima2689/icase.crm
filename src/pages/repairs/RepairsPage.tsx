@@ -264,6 +264,7 @@ export function RepairsPage({
     return tabs;
   }, [statusCounts.approve, statusCounts.cancel, statusTab]);
 
+  const [visibleMobileRepairsCount, setVisibleMobileRepairsCount] = useState(50);
   const filteredRows = useMemo(() => {
     if (statusTab === 'all') return searchedRepairs;
     return searchedRepairs.filter((r) => r.status === statusTab);
@@ -732,7 +733,8 @@ export function RepairsPage({
               </Stack>
             </Paper>
           ) : (
-            filteredRows.map((r) => {
+            <>
+              {filteredRows.slice(0, visibleMobileRepairsCount).map((r) => {
               const meta = REPAIR_STATUS_META[r.status];
               return (
                 <Paper
@@ -784,7 +786,20 @@ export function RepairsPage({
                   </Stack>
                 </Paper>
               );
-            })
+            })}
+              {filteredRows.length > visibleMobileRepairsCount && (
+                <Button
+                  variant="light"
+                  color="gray"
+                  size="xs"
+                  fullWidth
+                  onClick={() => setVisibleMobileRepairsCount((prev) => prev + 50)}
+                >
+                  Показать ещё ({Math.min(50, filteredRows.length - visibleMobileRepairsCount)} из{' '}
+                  {filteredRows.length - visibleMobileRepairsCount})
+                </Button>
+              )}
+            </>
           )}
         </Stack>
       ) : (

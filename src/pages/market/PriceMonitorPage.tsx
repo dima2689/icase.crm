@@ -509,6 +509,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
     };
   }, [enrichedRows]);
 
+  const [visibleRowsCount, setVisibleRowsCount] = useState(60);
   const { filteredRows, correctedQuery } = useMemo(() => {
     let list = enrichedRows;
 
@@ -1042,7 +1043,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
         </Paper>
       ) : isMobile ? (
         <Stack gap="sm">
-          {filteredRows.map((row) => {
+          {filteredRows.slice(0, visibleRowsCount).map((row) => {
             const isOverpriced =
               row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
             return (
@@ -1133,6 +1134,18 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
               </Paper>
             );
           })}
+          {filteredRows.length > visibleRowsCount && (
+            <Button
+              variant="light"
+              color="gray"
+              size="xs"
+              fullWidth
+              onClick={() => setVisibleRowsCount((prev) => prev + 60)}
+            >
+              Показать ещё ({Math.min(60, filteredRows.length - visibleRowsCount)} из{' '}
+              {filteredRows.length - visibleRowsCount})
+            </Button>
+          )}
         </Stack>
       ) : (
         <Paper style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
@@ -1149,7 +1162,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredRows.map((row) => {
+                {filteredRows.slice(0, visibleRowsCount).map((row) => {
                   const isOverpriced =
                     row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
                   return (
@@ -1221,6 +1234,19 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
               </Table.Tbody>
             </Table>
           </ScrollArea>
+          {filteredRows.length > visibleRowsCount && (
+            <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+              <Button
+                variant="light"
+                color="blue"
+                size="xs"
+                onClick={() => setVisibleRowsCount((prev) => prev + 60)}
+              >
+                Показать ещё ({Math.min(60, filteredRows.length - visibleRowsCount)} из{' '}
+                {filteredRows.length - visibleRowsCount})
+              </Button>
+            </Group>
+          )}
         </Paper>
       )}
 

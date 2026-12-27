@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "check:arch": "node scripts/arch-guard.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run check:arch && tsc --noEmit && vite build",
+    "verify": "npm run check:arch && tsc --noEmit && vitest run && vite build",
     "preview": "vite preview",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",

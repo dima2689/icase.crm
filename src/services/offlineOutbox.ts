@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
 import { supabase } from '../api/client';
+import { withScopedIdempotencyKey } from '../core/api/serverClock';
 import { generateUuid } from '../utils/format';
 import { isLikelyNetworkOfflineError } from '../utils/offlineCache';
 
@@ -16,6 +17,7 @@ export type OutboxItemStatus =
 
 export interface OutboxOperationRecord {
   id: string;
+  idempotencyKey: string;
   kind: string;
   title: string;
   payload: Record<string, unknown>;
@@ -70,8 +72,14 @@ function normalizeOutboxRecord(raw: unknown): OutboxOperationRecord | null {
       ? rawStatus
       : 'pending';
 
+  const idempotencyKey =
+    typeof rec.idempotencyKey === 'string' && rec.idempotencyKey.trim()
+      ? rec.idempotencyKey.trim()
+      : id;
+
   return {
     id,
+    idempotencyKey,
     kind,
     title:
       typeof rec.title === 'string' && rec.title.trim()
@@ -322,17 +330,27 @@ export function classifyOutboxServerError(error: unknown): ClassifiedOutboxError
 
 export function enqueueOutboxOperation(input: {
   id?: string;
+  idempotencyKey?: string;
   kind: string;
   title: string;
   payload: Record<string, unknown>;
 }): OutboxOperationRecord {
   ensureLoadedFromStorage();
   const now = new Date().toISOString();
+  const resolvedId = input.id?.trim() || generateUuid();
+  const resolvedIdempotencyKey = input.idempotencyKey?.trim() || generateUuid();
   const record: OutboxOperationRecord = {
-    id: input.id?.trim() || generateUuid(),
+    id: resolvedId,
+    idempotencyKey: resolvedIdempotencyKey,
     kind: input.kind.trim(),
     title: input.title.trim() || `Операция ${input.kind}`,
-    payload: { ...input.payload },
+    payload: {
+      ...input.payload,
+      idempotencyKey:
+        typeof input.payload.idempotencyKey === 'string' && input.payload.idempotencyKey.trim()
+          ? input.payload.idempotencyKey.trim()
+          : resolvedIdempotencyKey,
+    },
     status: isPausedAuth ? 'paused_auth' : 'pending',
     attempts: 0,
     createdAt: now,
@@ -419,7 +437,7 @@ export async function flushOutbox(
       emitOutboxChange();
 
       try {
-        await executor(outboxItems[idx]);
+        await withScopedIdempotencyKey(outboxItems[idx].idempotencyKey, () => executor(outboxItems[idx]));
         outboxItems = outboxItems.filter((it) => it.id !== targetId);
         sentCount += 1;
         persistOutboxToStorage();

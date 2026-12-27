@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SafeModal } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -7,7 +8,6 @@ import {
   Checkbox,
   Combobox,
   Group,
-  Modal,
   NumberInput,
   Paper,
   ScrollArea,
@@ -259,15 +259,20 @@ export function QuickPreorderModal({
   useEffect(() => {
     if (!isFullDepositMode) return;
     const safePrice = Math.max(0, Number(watchedPrice) || 0);
-    setValue('deposit', safePrice, { shouldValidate: true });
-  }, [isFullDepositMode, watchedPrice, setValue]);
+    if (Number(getValues('deposit')) !== safePrice) {
+      setValue('deposit', safePrice, { shouldValidate: true });
+    }
+  }, [isFullDepositMode, watchedPrice, getValues, setValue]);
 
   // Автоматическое включение чекбокса печати при предоплате > 0
   const depositKopeks = Math.max(0, toKopeks(watchedDeposit));
   useEffect(() => {
     if (userToggledPrintRef.current) return;
-    setValue('printImmediately', depositKopeks > 0, { shouldDirty: false });
-  }, [depositKopeks, setValue]);
+    const nextPrint = depositKopeks > 0;
+    if (Boolean(getValues('printImmediately')) !== nextPrint) {
+      setValue('printImmediately', nextPrint, { shouldDirty: false });
+    }
+  }, [depositKopeks, getValues, setValue]);
 
   const priceKopeks = Math.max(0, toKopeks(watchedPrice));
   const remainingKopeks = Math.max(0, priceKopeks - depositKopeks);
@@ -474,7 +479,8 @@ export function QuickPreorderModal({
   };
 
   return (
-    <Modal
+    <SafeModal
+      boundaryTitle="Оформление предзаказа"
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -1130,6 +1136,6 @@ export function QuickPreorderModal({
           </Box>
         </Stack>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }

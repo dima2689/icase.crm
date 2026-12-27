@@ -1,67 +1,15 @@
-const rubFormatterInt = new Intl.NumberFormat('ru-RU', {
-  maximumFractionDigits: 0,
-});
-
-const rubFormatterFrac = new Intl.NumberFormat('ru-RU', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-export function toKopeks(value: number | string | null | undefined): number {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? Math.round(value * 100) : 0;
-  }
-  const raw = String(value ?? '')
-    .trim()
-    .replace(/\s+/g, '')
-    .replace(',', '.');
-  if (!raw) return 0;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) : 0;
-}
-
-export function fromKopeks(kopeks: number): number {
-  if (!Number.isFinite(kopeks)) return 0;
-  return Math.round(kopeks) / 100;
-}
-
-export function formatMoney(value: number | null | undefined): string {
-  const kopeks = toKopeks(value ?? 0);
-  const formatted =
-    kopeks % 100 === 0
-      ? rubFormatterInt.format(kopeks / 100)
-      : rubFormatterFrac.format(kopeks / 100);
-  return `${formatted}\u00A0₽`;
-}
-
-export function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return '—';
-  return new Date(ts).toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-export function formatDateShort(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const trimmed = String(iso).trim();
-  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-  if (dateOnlyMatch) {
-    return `${dateOnlyMatch[3]}.${dateOnlyMatch[2]}.${dateOnlyMatch[1]}`;
-  }
-  const ts = Date.parse(trimmed);
-  if (Number.isNaN(ts)) return '—';
-  return new Date(ts).toLocaleDateString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
-}
+export {
+  dedupeSelectOptions,
+  formatDate,
+  formatDateShort,
+  formatDateTime,
+  formatMoney,
+  formatPercent,
+  fromKopeks,
+  isValidDateValue,
+  parseSafeDate,
+  toKopeks,
+} from '../core/format';
 
 export function extractPhone10(maskedOrRaw: string | null | undefined): string {
   const digits = String(maskedOrRaw ?? '').replace(/\D+/g, '');

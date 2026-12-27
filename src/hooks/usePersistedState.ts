@@ -1,17 +1,26 @@
-import { safeStorageSetItem } from '../utils/storageQuotaGuard';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
   type SetStateAction,
 } from 'react';
+import type { ZodType } from 'zod';
+import {
+  buildRuntimeShapeSchema,
+  createStorageSlot,
+  type StorageBackendKind,
+} from '../core/storage/createStorageSlot';
 
-export type PersistedStorageKind = 'session' | 'local';
+export type PersistedStorageKind = StorageBackendKind;
 
-export interface UsePersistedStateOptions {
+export interface UsePersistedStateOptions<T = unknown> {
   storage?: PersistedStorageKind;
+  version?: number;
+  schema?: ZodType<T>;
+  migrate?: (oldData: unknown, oldVersion: number) => T;
 }
 
 const PERSISTED_CLEAR_EVENT = 'crm:persisted-state-clear';
@@ -40,74 +49,36 @@ function safeSerialize(value: unknown): string | null {
   }
 }
 
-function isCompatiblePersistedShape<T>(parsed: unknown, fallback: T): parsed is T {
-  if (parsed === undefined) return false;
-  if (fallback === null || fallback === undefined) return true;
-
-  if (Array.isArray(fallback)) {
-    return Array.isArray(parsed);
-  }
-
-  const expectedType = typeof fallback;
-  if (expectedType === 'string') return typeof parsed === 'string';
-  if (expectedType === 'boolean') return typeof parsed === 'boolean';
-  if (expectedType === 'number') {
-    return typeof parsed === 'number' && Number.isFinite(parsed);
-  }
-  if (expectedType === 'object') {
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
-  }
-  return true;
-}
-
 export function readPersistedState<T>(
   key: string,
   defaultValue: T | (() => T),
   storageKind: PersistedStorageKind = 'session',
 ): T {
   const fallback = resolveDefaultValue(defaultValue);
-  const store = resolveWebStorage(storageKind);
-  if (!store || !key) return fallback;
-
-  try {
-    const raw = store.getItem(key);
-    if (raw === null) return fallback;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isCompatiblePersistedShape(parsed, fallback)) {
-      return fallback;
-    }
-    return parsed;
-  } catch {
-    return fallback;
-  }
+  const slot = createStorageSlot<T>({
+    key,
+    storage: storageKind,
+    schema: buildRuntimeShapeSchema(fallback),
+    fallback: () => fallback,
+  });
+  return slot.read();
 }
 
-/**
- * Безопасно записывает значение в Web Storage ТОЛЬКО при реальном изменении сериализованной строки.
- * Возвращает сериализованную строку (либо null при ошибке сериализации).
- */
 export function writePersistedState<T>(
   key: string,
   value: T,
   storageKind: PersistedStorageKind = 'session',
 ): string | null {
-  const serialized = safeSerialize(value);
-  if (serialized === null) return null;
-  const store = resolveWebStorage(storageKind);
-  if (!store || !key) return serialized;
-  try {
-    if (store.getItem(key) !== serialized) {
-      safeStorageSetItem(store, key, serialized);
-    }
-  } catch {
-    safeStorageSetItem(store, key, serialized);
-  }
-  return serialized;
+  const slot = createStorageSlot<T>({
+    key,
+    storage: storageKind,
+    schema: buildRuntimeShapeSchema(value),
+    fallback: () => value,
+  });
+  slot.write(value);
+  return slot.getLastSerialized() ?? safeSerialize(value);
 }
 
-/**
- * Ручной сброс сохранённого состояния по ключу (по умолчанию очищает и sessionStorage, и localStorage).
- */
 export function clearPersistedState(
   key: string,
   storage: PersistedStorageKind | 'both' = 'both',
@@ -142,98 +113,71 @@ export function clearPersistedState(
 }
 
 /**
- * Универсальный типизированный хук сохранения состояния в sessionStorage (по умолчанию) или localStorage.
- * - `defaultValue` хранится в ref и НИКОГДА не попадает в массив зависимостей `useEffect` / `useCallback`,
- *   поэтому передача inline `[]` или `{}` никогда не вызывает лишних ререндеров.
- * - Запись в storage и обновление React-состояния выполняются только при реальном изменении сериализованного JSON.
+ * Типизированный хук персистентного состояния на базе `createStorageSlot` (`src/core/storage/`).
+ * - `defaultValue` хранится строго в `useRef` и НИКОГДА не участвует в зависимостях `useEffect`/`useMemo`/`useCallback`,
+ *   поэтому передача inline `[]` или `{}` никогда не вызывает бесконечный цикл ререндеров.
+ * - Поддерживает `zod`-схему, `version` и `migrate` с защитой от `QuotaExceededError` и пинг-понг циклов вкладок.
  */
 export function usePersistedState<T>(
   key: string,
   defaultValue: T | (() => T),
-  options?: UsePersistedStateOptions,
+  options?: UsePersistedStateOptions<T>,
 ): [T, Dispatch<SetStateAction<T>>] {
   const storageKind: PersistedStorageKind = options?.storage ?? 'session';
+  const slotVersion = options?.version;
+
   const defaultValueRef = useRef(defaultValue);
   defaultValueRef.current = defaultValue;
 
-  const lastSerializedRef = useRef<string | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const slot = useMemo(() => {
+    const sample = resolveDefaultValue(defaultValueRef.current);
+    const activeSchema = optionsRef.current?.schema ?? buildRuntimeShapeSchema(sample);
+    return createStorageSlot<T>({
+      key,
+      storage: storageKind,
+      version: slotVersion,
+      schema: activeSchema,
+      fallback: () => resolveDefaultValue(defaultValueRef.current),
+      migrate: (oldData, oldVer) =>
+        optionsRef.current?.migrate
+          ? optionsRef.current.migrate(oldData, oldVer)
+          : resolveDefaultValue(defaultValueRef.current),
+    });
+  }, [key, storageKind, slotVersion]);
+
+  const lastStateSerializedRef = useRef<string | null>(null);
 
   const [state, setInternalState] = useState<T>(() => {
-    const initial = readPersistedState(key, defaultValue, storageKind);
-    lastSerializedRef.current = safeSerialize(initial);
+    const initial = slot.read();
+    lastStateSerializedRef.current = safeSerialize(initial);
     return initial;
   });
 
-  const prevKeyRef = useRef<string>(key);
-  const prevKindRef = useRef<PersistedStorageKind>(storageKind);
-
+  const prevSlotRef = useRef(slot);
   useEffect(() => {
-    if (prevKeyRef.current !== key || prevKindRef.current !== storageKind) {
-      prevKeyRef.current = key;
-      prevKindRef.current = storageKind;
-      const next = readPersistedState(key, defaultValueRef.current, storageKind);
-      const nextSerialized = safeSerialize(next);
-      if (nextSerialized !== lastSerializedRef.current) {
-        lastSerializedRef.current = nextSerialized;
+    if (prevSlotRef.current !== slot) {
+      prevSlotRef.current = slot;
+      const next = slot.read();
+      const nextSer = safeSerialize(next);
+      if (nextSer !== lastStateSerializedRef.current) {
+        lastStateSerializedRef.current = nextSer;
         setInternalState(next);
       }
     }
-  }, [key, storageKind]);
+  }, [slot]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-
-    const handleClear = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ key?: string; storage?: PersistedStorageKind | 'both' }>
-      ).detail;
-      if (!detail || detail.key !== key) return;
-      if (detail.storage && detail.storage !== 'both' && detail.storage !== storageKind) {
-        return;
-      }
-      const fallback = resolveDefaultValue(defaultValueRef.current);
-      const fallbackSerialized = safeSerialize(fallback);
-      if (fallbackSerialized === lastSerializedRef.current) {
-        return;
-      }
-      lastSerializedRef.current = fallbackSerialized;
-      setInternalState(fallback);
-    };
-
-    const handleCrossTabStorage = (event: StorageEvent) => {
-      if (storageKind !== 'local') return;
-      if (event.key !== key) return;
-      if (event.newValue === lastSerializedRef.current) return;
-
-      if (event.newValue === null) {
-        const fallback = resolveDefaultValue(defaultValueRef.current);
-        const fallbackSerialized = safeSerialize(fallback);
-        if (fallbackSerialized !== lastSerializedRef.current) {
-          lastSerializedRef.current = fallbackSerialized;
-          setInternalState(fallback);
-        }
-        return;
-      }
-
-      const next = readPersistedState(key, defaultValueRef.current, 'local');
-      const nextSerialized = safeSerialize(next);
-      if (nextSerialized !== lastSerializedRef.current) {
-        lastSerializedRef.current = nextSerialized;
-        setInternalState(next);
-      }
-    };
-
-    window.addEventListener(PERSISTED_CLEAR_EVENT, handleClear);
-    if (storageKind === 'local') {
-      window.addEventListener('storage', handleCrossTabStorage);
-    }
-    return () => {
-      window.removeEventListener(PERSISTED_CLEAR_EVENT, handleClear);
-      if (storageKind === 'local') {
-        window.removeEventListener('storage', handleCrossTabStorage);
-      }
-    };
-  }, [key, storageKind]);
+    return slot.subscribe((incomingValue, meta) => {
+      if (!meta.isExternalUpdate) return;
+      const incomingSer = safeSerialize(incomingValue);
+      if (incomingSer === lastStateSerializedRef.current) return;
+      lastStateSerializedRef.current = incomingSer;
+      setInternalState(incomingValue);
+    });
+  }, [slot]);
 
   const setState: Dispatch<SetStateAction<T>> = useCallback(
     (action: SetStateAction<T>) => {
@@ -245,38 +189,17 @@ export function usePersistedState<T>(
           return prev;
         }
 
-        const nextSerialized = safeSerialize(nextValue);
-        if (nextSerialized !== null && nextSerialized === lastSerializedRef.current) {
-          const store = resolveWebStorage(storageKind);
-          if (store && key) {
-            try {
-              if (store.getItem(key) !== nextSerialized) {
-                store.setItem(key, nextSerialized);
-              }
-            } catch {
-              // ignore quota errors
-            }
-          }
+        const nextSer = safeSerialize(nextValue);
+        if (nextSer !== null && nextSer === lastStateSerializedRef.current) {
           return prev;
         }
 
-        lastSerializedRef.current = nextSerialized;
-        if (nextSerialized !== null) {
-          const store = resolveWebStorage(storageKind);
-          if (store && key) {
-            try {
-              if (store.getItem(key) !== nextSerialized) {
-                store.setItem(key, nextSerialized);
-              }
-            } catch {
-              // Безопасно игнорируем QuotaExceededError
-            }
-          }
-        }
+        lastStateSerializedRef.current = nextSer;
+        slot.write(nextValue);
         return nextValue;
       });
     },
-    [key, storageKind],
+    [slot],
   );
 
   return [state, setState];

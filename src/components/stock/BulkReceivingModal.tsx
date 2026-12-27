@@ -1,4 +1,5 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import { SafeSelect } from '../../core/ui';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import {
   classifyWarehouseZone,
@@ -989,7 +990,7 @@ export function BulkReceivingModal({
     const justOpened = !wasOpenedRef.current;
     wasOpenedRef.current = true;
     const curWh = getValues('warehouseId');
-    if (!curWh || !warehouseOptionSet.has(String(curWh))) {
+    if ((!curWh || !warehouseOptionSet.has(String(curWh))) && String(curWh ?? '') !== String(initialWh)) {
       setValue('warehouseId', String(initialWh), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
     }
 
@@ -3793,7 +3794,7 @@ export function BulkReceivingModal({
                     control={control}
                     name="warehouseId"
                     render={({ field }) => (
-                      <Select
+                      <SafeSelect
                         size="xs"
                         aria-label="Точка приёмки"
                         placeholder="Выберите точку / склад"
@@ -3847,7 +3848,7 @@ export function BulkReceivingModal({
                       control={control}
                       name="warehouseId"
                       render={({ field }) => (
-                        <Select
+                        <SafeSelect
                           size="xs"
                           w={240}
                           aria-label="Точка приёмки"
@@ -4976,7 +4977,7 @@ export function BulkReceivingModal({
 
                       {/* Компактная строка: Поставщик + Комментарий */}
                       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                        <Select
+                        <SafeSelect
                           size="sm"
                           label="Поставщик"
                           placeholder="Не выбран (опционально)"

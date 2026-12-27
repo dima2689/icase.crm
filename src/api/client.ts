@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createTimedFetch } from '../core/api/serverClock';
 
 function resolveSupabaseConfig() {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
@@ -25,14 +26,56 @@ function resolveSupabaseConfig() {
   };
 }
 
-function createIndexedDbSessionStorage(dbNamespace: string) {
+const IDB_SESSION_GUARD_MS = 1_200;
+
+function readSessionMirror(mirrorKey: string): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(mirrorKey);
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionMirror(mirrorKey: string, value: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(mirrorKey, value);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function removeSessionMirror(mirrorKey: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(mirrorKey);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function createIndexedDbSessionStorage(dbNamespace: string) {
   const memoryFallback = new Map<string, string>();
   let dbPromise: Promise<IDBDatabase | null> | null = null;
+  const mirrorKeyFor = (key: string) => `icase_session_mirror:${dbNamespace}:${key}`;
 
   function openDb(): Promise<IDBDatabase | null> {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
     if (!dbPromise) {
       dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+        let settled = false;
+        const finish = (db: IDBDatabase | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(db);
+        };
+        const timer = setTimeout(() => {
+          dbPromise = null;
+          finish(null);
+        }, IDB_SESSION_GUARD_MS);
+
         try {
           const req = indexedDB.open(`icase-session-${dbNamespace}`, 1);
           req.onupgradeneeded = () => {
@@ -40,11 +83,29 @@ function createIndexedDbSessionStorage(dbNamespace: string) {
               req.result.createObjectStore('sessions');
             }
           };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-          req.onblocked = () => resolve(null);
+          req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => {
+              try {
+                db.close();
+              } catch {
+                // ignore
+              }
+              dbPromise = null;
+            };
+            finish(db);
+          };
+          req.onerror = () => {
+            dbPromise = null;
+            finish(null);
+          };
+          req.onblocked = () => {
+            dbPromise = null;
+            finish(null);
+          };
         } catch {
-          resolve(null);
+          dbPromise = null;
+          finish(null);
         }
       });
     }
@@ -53,46 +114,92 @@ function createIndexedDbSessionStorage(dbNamespace: string) {
 
   return {
     async getItem(key: string): Promise<string | null> {
+      const mKey = mirrorKeyFor(key);
       const db = await openDb();
-      if (!db) return memoryFallback.get(key) ?? null;
+      if (!db) {
+        return memoryFallback.get(key) ?? readSessionMirror(mKey);
+      }
       return new Promise((resolve) => {
+        let settled = false;
+        const finish = (val: string | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        };
+        const timer = setTimeout(() => {
+          finish(memoryFallback.get(key) ?? readSessionMirror(mKey));
+        }, IDB_SESSION_GUARD_MS);
+
         try {
           const tx = db.transaction('sessions', 'readonly');
           const req = tx.objectStore('sessions').get(key);
-          tx.oncomplete = () => resolve((req.result as string | undefined) ?? null);
-          tx.onerror = () => resolve(memoryFallback.get(key) ?? null);
+          tx.oncomplete = () => {
+            const hit = (req.result as string | undefined) ?? null;
+            if (hit !== null) {
+              memoryFallback.set(key, hit);
+              finish(hit);
+            } else {
+              finish(memoryFallback.get(key) ?? readSessionMirror(mKey));
+            }
+          };
+          tx.onerror = () => finish(memoryFallback.get(key) ?? readSessionMirror(mKey));
+          tx.onabort = () => finish(memoryFallback.get(key) ?? readSessionMirror(mKey));
         } catch {
-          resolve(memoryFallback.get(key) ?? null);
+          dbPromise = null;
+          finish(memoryFallback.get(key) ?? readSessionMirror(mKey));
         }
       });
     },
     async setItem(key: string, value: string): Promise<void> {
       memoryFallback.set(key, value);
+      writeSessionMirror(mirrorKeyFor(key), value);
       const db = await openDb();
       if (!db) return;
       await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, IDB_SESSION_GUARD_MS);
         try {
           const tx = db.transaction('sessions', 'readwrite');
           tx.objectStore('sessions').put(value, key);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
+          tx.oncomplete = finish;
+          tx.onerror = finish;
+          tx.onabort = finish;
         } catch {
-          resolve();
+          dbPromise = null;
+          finish();
         }
       });
     },
     async removeItem(key: string): Promise<void> {
       memoryFallback.delete(key);
+      removeSessionMirror(mirrorKeyFor(key));
       const db = await openDb();
       if (!db) return;
       await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, IDB_SESSION_GUARD_MS);
         try {
           const tx = db.transaction('sessions', 'readwrite');
           tx.objectStore('sessions').delete(key);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
+          tx.oncomplete = finish;
+          tx.onerror = finish;
+          tx.onabort = finish;
         } catch {
-          resolve();
+          dbPromise = null;
+          finish();
         }
       });
     },
@@ -109,6 +216,9 @@ export const supabase: SupabaseClient = createClient(
       persistSession: true,
       autoRefreshToken: true,
       storage: createIndexedDbSessionStorage(supabaseConfig.url || 'local'),
+    },
+    global: {
+      fetch: createTimedFetch(),
     },
   },
 );
@@ -164,7 +274,7 @@ export function mapBackendError(err: unknown, context?: string): Error {
   if (/duplicate key.*one_open_shift/i.test(msg)) {
     return new Error('На выбранной точке уже открыта смена');
   }
-  if (/Failed to fetch|NetworkError|Load failed|timed? ?out/i.test(msg)) {
+  if (/Failed to fetch|NetworkError|Load failed|timed? ?out|Превышено время ожидания/i.test(msg)) {
     return new Error('Нет связи с сервером базы данных. Проверьте интернет');
   }
   return new Error(msg);
@@ -175,10 +285,6 @@ export interface PostgrestPageResult {
   error: unknown;
 }
 
-/**
- * Загружает все строки таблицы PostgREST страницами по `pageSize = 1000` (`.range(from, to)`),
- * чтобы дефолтный лимит `PGRST_DB_MAX_ROWS=1000` никогда не обрезал номенклатуру (например, Samsung и кириллицу после Apple).
- */
 export async function fetchAllPostgrestRows<T = Record<string, unknown>>(
   fetchPage: (from: number, to: number) => PromiseLike<PostgrestPageResult>,
   options?: { pageSize?: number; maxRows?: number; context?: string },
@@ -203,9 +309,6 @@ export async function fetchAllPostgrestRows<T = Record<string, unknown>>(
   return allRows;
 }
 
-/**
- * Безопасный вариант пагинации PostgREST: при ошибке доступа или отсутствующей таблице возвращает `[]`.
- */
 export async function safeFetchAllPostgrestRows<T = Record<string, unknown>>(
   fetchPage: (from: number, to: number) => PromiseLike<PostgrestPageResult>,
   options?: { pageSize?: number; maxRows?: number; context?: string },

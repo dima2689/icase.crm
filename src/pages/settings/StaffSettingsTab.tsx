@@ -733,7 +733,7 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
   const filteredStaff = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allStaff.filter((member) => {
-      if (roleFilter !== 'all' && member.role !== roleFilter) return false;
+      if (roleFilter !== 'all' && normalizeUserRole(member) !== roleFilter) return false;
       if (!q) return true;
       return (
         member.fullName.toLowerCase().includes(q) ||

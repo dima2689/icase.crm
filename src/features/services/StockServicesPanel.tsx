@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { SafeSelect } from '../../core/ui';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
@@ -8,7 +9,6 @@ import {
   Group,
   Paper,
   SegmentedControl,
-  Select,
   Stack,
   Table,
   Text,
@@ -60,6 +60,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
   const [modalOpened, setModalOpened] = useState(false);
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
 
+  const [visibleServicesCount, setVisibleServicesCount] = useState(60);
   const filteredServices = useMemo(() => {
     const q = effectiveServiceSearch.trim().toLowerCase();
     return services.filter((svc) => {
@@ -175,7 +176,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
             />
 
             {isMobile ? (
-              <Select
+              <SafeSelect
                 size="sm"
                 style={{ width: '100%' }}
                 allowDeselect={false}
@@ -224,7 +225,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
         </Paper>
       ) : isMobile ? (
         <Stack gap="sm">
-          {filteredServices.map((svc) => (
+          {filteredServices.slice(0, visibleServicesCount).map((svc) => (
             <Paper
               key={svc.id}
               p="md"
@@ -299,6 +300,18 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
               </Stack>
             </Paper>
           ))}
+          {filteredServices.length > visibleServicesCount && (
+            <Button
+              variant="light"
+              color="gray"
+              size="xs"
+              fullWidth
+              onClick={() => setVisibleServicesCount((prev) => prev + 60)}
+            >
+              Показать ещё ({Math.min(60, filteredServices.length - visibleServicesCount)} из{' '}
+              {filteredServices.length - visibleServicesCount})
+            </Button>
+          )}
         </Stack>
       ) : (
         <Paper
@@ -320,7 +333,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {filteredServices.map((svc) => (
+              {filteredServices.slice(0, visibleServicesCount).map((svc) => (
                 <Table.Tr key={svc.id} style={{ opacity: svc.isActive ? 1 : 0.65 }}>
                   <Table.Td>
                     <Text size="sm" fw={600}>
@@ -414,6 +427,19 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
             </Table.Tbody>
           </Table>
           </Table.ScrollContainer>
+          {filteredServices.length > visibleServicesCount && (
+            <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+              <Button
+                variant="light"
+                color="blue"
+                size="xs"
+                onClick={() => setVisibleServicesCount((prev) => prev + 60)}
+              >
+                Показать ещё ({Math.min(60, filteredServices.length - visibleServicesCount)} из{' '}
+                {filteredServices.length - visibleServicesCount})
+              </Button>
+            </Group>
+          )}
         </Paper>
       )}
 

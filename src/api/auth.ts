@@ -1,5 +1,6 @@
 import type { User } from '@supabase/supabase-js';
-import { normalizeUserRole, type RawBackendUserRoleShape } from '../auth/permissions';
+import { AUTH_BOOT_TIMEOUT_MS, normalizeApiUser, withHardTimeout } from '../core/api';
+import { normalizeUserRole, type RawBackendUserRoleShape } from '../core/rbac/permissions';
 import {
   isLikelyNetworkOfflineError,
   loadCachedStartupAuthContext,
@@ -65,52 +66,17 @@ function buildRoleResolutionInput(
 }
 
 export function mapStaffRow(row: RawEmployeeRow, authUser: User): StaffProfile {
-  const normalizedRole = normalizeUserRole(buildRoleResolutionInput(row, authUser)) ?? 'seller';
-
-  return {
-    id: row.id,
-    email: row.email || authUser.email || '',
-    fullName: row.full_name || authUser.user_metadata?.full_name || authUser.email || 'Сотрудник',
-    role: normalizedRole,
-    pointId: row.point_id ?? null,
-    phone: row.phone ?? '',
-    isActive: row.is_active !== false,
-    mustChangePassword: Boolean(row.must_change_password),
-    deniedAccess:
-      normalizedRole === 'owner'
-        ? []
-        : Array.isArray(row.denied_access)
-          ? row.denied_access
-          : [],
-    roles: Array.isArray(row.roles) ? row.roles : undefined,
-    is_owner: normalizedRole === 'owner' ? true : row.is_owner === true || undefined,
-    is_admin: row.is_admin === true || undefined,
-    is_superuser: row.is_superuser === true || undefined,
-    permissions: Array.isArray(row.permissions) ? row.permissions : undefined,
-  };
+  return normalizeApiUser(row as unknown as Record<string, unknown>, authUser);
 }
 
 export function sanitizeHydratedStartupAuthContext(
   cached: StartupAuthContext,
   authUser: User,
 ): StartupAuthContext {
-  const normalizedRole =
-    normalizeUserRole(buildRoleResolutionInput(cached.staff, authUser)) ?? 'seller';
-
   return {
     ...cached,
-    staff: {
-      ...cached.staff,
-      role: normalizedRole,
-      isActive: cached.staff.isActive !== false,
-      deniedAccess:
-        normalizedRole === 'owner'
-          ? []
-          : Array.isArray(cached.staff.deniedAccess)
-            ? cached.staff.deniedAccess
-            : [],
-      is_owner: normalizedRole === 'owner' ? true : cached.staff.is_owner,
-    },
+    staff: normalizeApiUser(cached.staff, authUser),
+    points: Array.isArray(cached.points) ? cached.points : [],
   };
 }
 
@@ -141,68 +107,77 @@ export async function fetchStartupAuthContext(authUser: User): Promise<StartupAu
   }
 
   try {
-    const { data: ctxData, error: ctxErr } = await supabase.rpc('pos_startup_context');
+    return await withHardTimeout(
+      (async () => {
+        const { data: ctxData, error: ctxErr } = await supabase.rpc('pos_startup_context');
 
-    let employeeRow: RawEmployeeRow | null = null;
-    let pointRows: RawPointRow[] | null = null;
+        let employeeRow: RawEmployeeRow | null = null;
+        let pointRows: RawPointRow[] | null = null;
 
-    if (!ctxErr && ctxData && typeof ctxData === 'object') {
-      const typed = ctxData as { employee?: RawEmployeeRow | null; points?: RawPointRow[] | null };
-      employeeRow = typed.employee ?? null;
-      pointRows = Array.isArray(typed.points) ? typed.points : null;
-    }
+        if (!ctxErr && ctxData && typeof ctxData === 'object') {
+          const typed = ctxData as {
+            employee?: RawEmployeeRow | null;
+            points?: RawPointRow[] | null;
+          };
+          employeeRow = typed.employee ?? null;
+          pointRows = Array.isArray(typed.points) ? typed.points : null;
+        }
 
-    // Если pos_startup_context не вернул запись или в ней отсутствует распознаваемая роль —
-    // дочитываем полную строку из public.staff, чтобы владелец никогда не понизился до seller по ошибке
-    const hasRecognizedRole =
-      employeeRow != null &&
-      normalizeUserRole(buildRoleResolutionInput(employeeRow, authUser)) !== null;
+        const hasRecognizedRole =
+          employeeRow != null &&
+          normalizeUserRole(buildRoleResolutionInput(employeeRow, authUser)) !== null;
 
-    if (!employeeRow || !hasRecognizedRole) {
-      const { data: st, error: stErr } = await supabase
-        .from('staff')
-        .select('*')
-        .eq('id', authUser.id)
-        .maybeSingle();
-      if (stErr && !employeeRow) throw mapBackendError(stErr, 'staff');
-      if (st && typeof st === 'object') {
-        employeeRow = {
-          ...(employeeRow ?? {}),
-          ...(st as RawEmployeeRow),
+        if (!employeeRow || !hasRecognizedRole) {
+          const { data: st, error: stErr } = await supabase
+            .from('staff')
+            .select('*')
+            .eq('id', authUser.id)
+            .maybeSingle();
+          if (stErr && !employeeRow) throw mapBackendError(stErr, 'staff');
+          if (st && typeof st === 'object') {
+            employeeRow = {
+              ...(employeeRow ?? {}),
+              ...(st as RawEmployeeRow),
+            };
+          }
+        }
+
+        if (!employeeRow || employeeRow.is_active === false) {
+          throw new Error(
+            'Учётная запись сотрудника не активна или ожидает подтверждения владельцем',
+          );
+        }
+
+        if (!pointRows) {
+          const { data: pts, error: ptErr } = await supabase
+            .from('points')
+            .select('*')
+            .order('sort', { ascending: true });
+          if (ptErr) throw mapBackendError(ptErr, 'points');
+          pointRows = (pts as RawPointRow[]) ?? [];
+        }
+
+        void supabase.rpc('staff_touch').then(
+          () => undefined,
+          () => undefined,
+        );
+
+        const activePoints = pointRows
+          .map(mapPointRow)
+          .filter((pt) => pt.isActive)
+          .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'ru'));
+
+        const resolved: StartupAuthContext = {
+          staff: mapStaffRow(employeeRow, authUser),
+          points: activePoints,
         };
-      }
-    }
 
-    if (!employeeRow || employeeRow.is_active === false) {
-      throw new Error('Учётная запись сотрудника не активна или ожидает подтверждения владельцем');
-    }
-
-    if (!pointRows) {
-      const { data: pts, error: ptErr } = await supabase
-        .from('points')
-        .select('*')
-        .order('sort', { ascending: true });
-      if (ptErr) throw mapBackendError(ptErr, 'points');
-      pointRows = (pts as RawPointRow[]) ?? [];
-    }
-
-    void supabase.rpc('staff_touch').then(
-      () => undefined,
-      () => undefined,
+        void saveCachedStartupAuthContext(authUser.id, resolved);
+        return resolved;
+      })(),
+      AUTH_BOOT_TIMEOUT_MS,
+      'startup-auth-context',
     );
-
-    const activePoints = pointRows
-      .map(mapPointRow)
-      .filter((pt) => pt.isActive)
-      .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'ru'));
-
-    const resolved: StartupAuthContext = {
-      staff: mapStaffRow(employeeRow, authUser),
-      points: activePoints,
-    };
-
-    void saveCachedStartupAuthContext(authUser.id, resolved);
-    return resolved;
   } catch (err) {
     const isExplicitInactive =
       err instanceof Error && /не активна или ожидает подтверждения/i.test(err.message);

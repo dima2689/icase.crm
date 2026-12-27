@@ -203,6 +203,7 @@ export function ClientsPage({
     };
   }, [searchedWithMatches.list]);
 
+  const [visibleMobileClientsCount, setVisibleMobileClientsCount] = useState(50);
   const filteredClients = useMemo(() => {
     return searchedWithMatches.list.filter((c) => {
       if (segment === 'with_purchases') return c.purchasesCount > 0;
@@ -742,7 +743,8 @@ export function ClientsPage({
                 </Stack>
               </Paper>
             ) : (
-              filteredClients.map((c) => (
+              <>
+                {filteredClients.slice(0, visibleMobileClientsCount).map((c) => (
                 <Paper
                   key={c.id}
                   p="sm"
@@ -775,7 +777,20 @@ export function ClientsPage({
                     </Group>
                   </Stack>
                 </Paper>
-              ))
+                ))}
+                {filteredClients.length > visibleMobileClientsCount && (
+                  <Button
+                    variant="light"
+                    color="gray"
+                    size="xs"
+                    fullWidth
+                    onClick={() => setVisibleMobileClientsCount((prev) => prev + 50)}
+                  >
+                    Показать ещё ({Math.min(50, filteredClients.length - visibleMobileClientsCount)} из{' '}
+                    {filteredClients.length - visibleMobileClientsCount})
+                  </Button>
+                )}
+              </>
             )}
           </Stack>
         ) : (

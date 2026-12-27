@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -12,7 +13,6 @@ import {
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -387,7 +387,9 @@ export function TradeInCalculatorModal({
 
   const watchedWarehouseId = watch('warehouseId');
   const watchedModel = watch('model');
+  const watchedColor = watch('color');
   const watchedStorage = watch('storage');
+  const officialModelSpecs = useMemo(() => getOfficialModelSpecs(watchedModel), [watchedModel]);
   const watchedImeiOrSerial = watch('imeiOrSerial');
   const watchedBattery = watch('batteryPercent');
   const watchedUsedComment = watch('usedComment');
@@ -448,14 +450,14 @@ export function TradeInCalculatorModal({
   // Автоматическое обновление рекомендуемой розничной цены витрины Б/У, пока кассир не ввёл свою
   useEffect(() => {
     if (!opened || retailTouched) return;
-    if (calculation.finalRub > 0) {
-      setValue('retailPrice', suggestUsedRetailPrice(calculation.finalRub), {
+    const nextRetail =
+      calculation.finalRub > 0 ? suggestUsedRetailPrice(calculation.finalRub) : '';
+    if (getValues('retailPrice') !== nextRetail) {
+      setValue('retailPrice', nextRetail, {
         shouldValidate: false,
       });
-    } else {
-      setValue('retailPrice', '', { shouldValidate: false });
     }
-  }, [opened, retailTouched, calculation.finalRub, setValue]);
+  }, [opened, retailTouched, calculation.finalRub, getValues, setValue]);
 
   const tryRecognizeDeviceCode = useCallback(
     (rawInput: string) => {
@@ -1071,7 +1073,7 @@ export function TradeInCalculatorModal({
               />
 
               {warehouseOptions.length > 0 && (
-                <Select
+                <SafeSelect
                   size="xs"
                   label="Склад оприходования Б/У"
                   data={warehouseOptions}
@@ -1106,10 +1108,10 @@ export function TradeInCalculatorModal({
                   data-testid="tradein-color-input"
                   {...register('color')}
                 />
-                {(getOfficialModelSpecs(watchedModel)?.colors ?? []).length > 0 && (
+                {(officialModelSpecs?.colors ?? []).length > 0 && (
                   <Group gap={4} mt={5} wrap="wrap" data-testid="tradein-official-color-chips">
-                    {(getOfficialModelSpecs(watchedModel)?.colors ?? []).map((col) => {
-                      const active = areColorsEquivalent(watch('color'), col);
+                    {(officialModelSpecs?.colors ?? []).map((col) => {
+                      const active = areColorsEquivalent(watchedColor, col);
                       return (
                         <Button
                           key={col}
@@ -1137,12 +1139,10 @@ export function TradeInCalculatorModal({
                 Память
               </Text>
               <Group gap={5} wrap="wrap">
-                {(() => {
-                  const specs = getOfficialModelSpecs(watchedModel);
-                  return specs && specs.memories.length > 0
-                    ? STORAGE_CHIP_OPTIONS.filter((c) => specs.memories.includes(c.value))
-                    : STORAGE_CHIP_OPTIONS;
-                })().map((chip) => {
+                {(officialModelSpecs && officialModelSpecs.memories.length > 0
+                  ? STORAGE_CHIP_OPTIONS.filter((c) => officialModelSpecs.memories.includes(c.value))
+                  : STORAGE_CHIP_OPTIONS
+                ).map((chip) => {
                   const active =
                     (watchedStorage ?? '').trim().toLowerCase() === chip.value.toLowerCase();
                   return (

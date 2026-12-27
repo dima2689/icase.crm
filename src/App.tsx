@@ -1,7 +1,7 @@
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { syncServicesCatalogFromSupabase } from './features/services/servicesCatalog';
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { Center, Loader, Stack, Text } from '@mantine/core';
+import { Button, Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
@@ -41,6 +41,13 @@ import { LoginScreen } from './components/LoginScreen';
 import type { DeadStockAgeFilter } from './components/stock/StockScreen';
 import type { OpenWarrantyReceiptTarget } from './features/warranty/WarrantyCheckerModal';
 import { GlobalSpotlight, openGlobalSpotlight } from './features/spotlight/GlobalSpotlight';
+import { AUTH_BOOT_TIMEOUT_MS, withHardTimeout } from './core/api';
+import {
+  BOOT_EMERGENCY_BUTTON_DELAY_MS,
+  resetTemporaryCachesPreservingOutbox,
+  ZoneErrorBoundary,
+} from './core/boot';
+import { useLastRouteRestoration } from './hooks/useLastRouteRestoration';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
 import { resumeOutboxAfterAuth } from './services/offlineOutbox';
 import {
@@ -294,6 +301,8 @@ function RedirectToDefaultSection({
 export function App() {
   const queryClient = useQueryClient();
   const [bootstrapping, setBootstrapping] = useState(true);
+  const [showEmergencyBootRecovery, setShowEmergencyBootRecovery] = useState(false);
+  const [recoveringBoot, setRecoveringBoot] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [initialStores, setInitialStores] = useState<StorePoint[]>([]);
@@ -306,11 +315,12 @@ export function App() {
   const [stockSubView, setStockSubView] = useState<'list' | 'inventory'>(
     () => readRouteFromUrl()?.stockSubView ?? 'list',
   );
-  useScrollRestoration(
+  const currentRouteKey =
     activeSection === 'stock' && stockSubView === 'inventory'
       ? '/stock/inventory'
-      : `/${activeSection}`,
-  );
+      : `/${activeSection}`;
+  useScrollRestoration(currentRouteKey);
+  useLastRouteRestoration(currentRouteKey);
   const [pendingStockAgeFilter, setPendingStockAgeFilter] =
     useState<DeadStockAgeFilter | null>(null);
   const [pendingPosItem, setPendingPosItem] = useState<PendingPosCartItem | null>(null);
@@ -456,7 +466,11 @@ export function App() {
   const hydrateSession = useCallback(async () => {
     setBootstrapping(true);
     try {
-      const { data, error } = await supabase.auth.getSession();
+      const { data, error } = await withHardTimeout(
+        supabase.auth.getSession(),
+        AUTH_BOOT_TIMEOUT_MS,
+        'auth-get-session',
+      );
       if (error || !data.session?.user) {
         setStaff(null);
         setInitialStores([]);
@@ -632,6 +646,19 @@ export function App() {
     });
   }, [staff, queryClient]);
 
+  useEffect(() => {
+    if (!bootstrapping) {
+      setShowEmergencyBootRecovery(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowEmergencyBootRecovery(true);
+    }, BOOT_EMERGENCY_BUTTON_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [bootstrapping]);
+
   if (isCustomerDisplayRoute()) {
     return (
       <CrmErrorBoundary sectionTitle="Экран покупателя">
@@ -650,12 +677,37 @@ export function App() {
 
   if (bootstrapping) {
     return (
-      <Center mih="100vh" style={{ backgroundColor: '#F8FAFC' }}>
-        <Stack align="center" gap="xs">
+      <Center mih="100vh" px="md" style={{ backgroundColor: '#F8FAFC' }}>
+        <Stack align="center" gap="sm" maw={420}>
           <Loader color="blue" size="md" />
-          <Text size="sm" c="dimmed">
+          <Text size="sm" c="dimmed" ta="center">
             Проверяем сессию и загружаем рабочее место…
           </Text>
+          {showEmergencyBootRecovery && (
+            <Stack align="center" gap={6} mt="xs">
+              <Text size="xs" c="dimmed" ta="center">
+                Запуск занимает дольше обычного (возможна блокировка локального кэша браузера).
+              </Text>
+              <Button
+                size="xs"
+                variant="light"
+                color="orange"
+                loading={recoveringBoot}
+                onClick={() => {
+                  setRecoveringBoot(true);
+                  void resetTemporaryCachesPreservingOutbox({ queryClient })
+                    .finally(() => {
+                      setRecoveringBoot(false);
+                      setShowEmergencyBootRecovery(false);
+                      setBootstrapping(false);
+                      void hydrateSession();
+                    });
+                }}
+              >
+                Восстановить запуск (сбросить временный кэш)
+              </Button>
+            </Stack>
+          )}
         </Stack>
       </Center>
     );
@@ -870,14 +922,15 @@ export function App() {
       >
         {({ currentStore, currentShift, onRequestOpenShift }) => {
           const wrapRouteView = (node: React.ReactNode, title: string = SECTION_LABELS[effectiveSection]) => (
-            <CrmErrorBoundary
+            <ZoneErrorBoundary
+              zoneKey={effectiveSection}
               resetKey={`${effectiveSection}:${effectiveStockSubView}:${selectedStoreId ?? ''}`}
               sectionTitle={title}
             >
               <Suspense fallback={<RouteLoadingSkeleton title={title} />}>
                 {node}
               </Suspense>
-            </CrmErrorBoundary>
+            </ZoneErrorBoundary>
           );
 
           if (effectiveSection === 'summary' && staffPerms.canAccessSection('summary')) {

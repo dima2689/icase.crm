@@ -20,6 +20,24 @@ const INITIAL_PREVIEW_STATE: QuickPrintPreviewState = {
 
 let previewState: QuickPrintPreviewState = INITIAL_PREVIEW_STATE;
 const previewListeners = new Set<() => void>();
+const activePrintCleanupFns = new Set<() => void>();
+let unloadHookInstalled = false;
+
+function installPrintUnloadCleanupOnce(): void {
+  if (unloadHookInstalled || typeof window === 'undefined') return;
+  unloadHookInstalled = true;
+  const disposeAll = () => {
+    for (const fn of Array.from(activePrintCleanupFns)) {
+      fn();
+    }
+    if (previewState.blobUrl && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(previewState.blobUrl);
+      previewState = INITIAL_PREVIEW_STATE;
+    }
+  };
+  window.addEventListener('pagehide', disposeAll);
+  window.addEventListener('beforeunload', disposeAll);
+}
 
 function emitPreviewChange(): void {
   for (const listener of previewListeners) {
@@ -68,7 +86,6 @@ export function isMobilePrintEnvironment(): boolean {
   if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) {
     return true;
   }
-  // iPadOS 13+ маскируется под Macintosh, но имеет мультитач
   if (
     /Macintosh/i.test(ua) &&
     typeof navigator !== 'undefined' &&
@@ -87,6 +104,7 @@ export function isMobilePrintEnvironment(): boolean {
 
 export function openQuickPdfPreviewInPlace(pdfBytes: Uint8Array, title?: string): void {
   if (typeof window === 'undefined') return;
+  installPrintUnloadCleanupOnce();
   if (previewState.blobUrl) {
     if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(previewState.blobUrl);
   }
@@ -117,7 +135,7 @@ export function closeQuickPdfPreview(): void {
 
 /**
  * Печать PDF на ПК через невидимый iframe без навигации и без закрытия открытых карточек/шторок.
- * Автоматически очищает DOM-элемент iframe и освобождает ObjectURL.
+ * Гарантирует удаление DOM-элемента `<iframe>`, очистку всех страховочных таймеров и `URL.revokeObjectURL`.
  */
 export function printPdfBytesViaDesktopIframe(
   pdfBytes: Uint8Array,
@@ -128,6 +146,8 @@ export function printPdfBytesViaDesktopIframe(
       resolve();
       return;
     }
+
+    installPrintUnloadCleanupOnce();
 
     const cleanupDelayMs = options?.cleanupDelayMs ?? 1500;
     const blob = pdfBytesToBlob(pdfBytes);
@@ -147,7 +167,43 @@ export function printPdfBytesViaDesktopIframe(
     iframe.src = url;
 
     let cleaned = false;
+    let disposedNow = false;
     let resolved = false;
+    let onloadTimerId: number | null = null;
+    let safetyTimerId: number | null = null;
+    let delayedDisposeTimerId: number | null = null;
+
+    const clearPendingTimers = () => {
+      if (onloadTimerId !== null) {
+        window.clearTimeout(onloadTimerId);
+        onloadTimerId = null;
+      }
+      if (safetyTimerId !== null) {
+        window.clearTimeout(safetyTimerId);
+        safetyTimerId = null;
+      }
+      if (delayedDisposeTimerId !== null) {
+        window.clearTimeout(delayedDisposeTimerId);
+        delayedDisposeTimerId = null;
+      }
+    };
+
+    const disposeNow = () => {
+      if (disposedNow) return;
+      disposedNow = true;
+      clearPendingTimers();
+      activePrintCleanupFns.delete(disposeNow);
+      iframe.onload = null;
+      iframe.onerror = null;
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    };
+
+    activePrintCleanupFns.add(disposeNow);
 
     const finishResolve = () => {
       if (resolved) return;
@@ -155,15 +211,18 @@ export function printPdfBytesViaDesktopIframe(
       resolve();
     };
 
-    const cleanup = () => {
+    const scheduleCleanup = () => {
       if (cleaned) return;
       cleaned = true;
-      window.setTimeout(() => {
-        if (iframe.parentNode) {
-          iframe.parentNode.removeChild(iframe);
-        }
-        if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-      }, cleanupDelayMs);
+      if (onloadTimerId !== null) {
+        window.clearTimeout(onloadTimerId);
+        onloadTimerId = null;
+      }
+      if (safetyTimerId !== null) {
+        window.clearTimeout(safetyTimerId);
+        safetyTimerId = null;
+      }
+      delayedDisposeTimerId = window.setTimeout(disposeNow, cleanupDelayMs);
     };
 
     iframe.onload = () => {
@@ -174,7 +233,7 @@ export function printPdfBytesViaDesktopIframe(
         }
         const onAfterPrint = () => {
           contentWin.removeEventListener('afterprint', onAfterPrint);
-          cleanup();
+          scheduleCleanup();
           finishResolve();
         };
         contentWin.addEventListener('afterprint', onAfterPrint);
@@ -183,35 +242,27 @@ export function printPdfBytesViaDesktopIframe(
       } catch {
         options?.onPrintErrorFallback?.();
       }
-      // Безопасное завершение промиса, чтобы UI-кнопки не зависали в состоянии loading
-      window.setTimeout(() => {
-        cleanup();
+      onloadTimerId = window.setTimeout(() => {
+        scheduleCleanup();
         finishResolve();
       }, 1000);
     };
 
     iframe.onerror = () => {
       options?.onPrintErrorFallback?.();
-      cleanup();
+      scheduleCleanup();
       finishResolve();
     };
 
     document.body.appendChild(iframe);
 
-    // Страховочный таймер очистки на случай блокировки onload PDF-плагином браузера
-    window.setTimeout(() => {
-      cleanup();
+    safetyTimerId = window.setTimeout(() => {
+      scheduleCleanup();
       finishResolve();
     }, 30_000);
   });
 }
 
-/**
- * Единый сервис печати PDF «на месте» (in-place) без ухода со страницы и без закрытия шторок/модалок:
- * - На ПК: печатает через скрытый <iframe> с автоочисткой DOM и URL.revokeObjectURL;
- * - На мобильном (iOS / Android / узкий экран): открывает компактную QuickPrintPreviewModal
- *   поверх текущей карточки с кнопками «Открыть PDF / Печать» и «Скачать PDF».
- */
 export async function printPdfBlobInPlace(pdfBytes: Uint8Array, title?: string): Promise<void> {
   if (typeof window === 'undefined') return;
 

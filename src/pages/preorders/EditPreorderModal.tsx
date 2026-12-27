@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { MoneyInput, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -10,7 +11,6 @@ import {
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -490,7 +490,7 @@ export function EditPreorderModal({
 
           {/* 3. Точка, Статус, Ожидаемая дата */}
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-            <Select
+            <SafeSelect
               label="Торговая точка"
               size="sm"
               allowDeselect={false}
@@ -502,7 +502,7 @@ export function EditPreorderModal({
               }}
             />
 
-            <Select
+            <SafeSelect
               label="Статус предзаказа"
               size="sm"
               allowDeselect={false}
@@ -526,18 +526,18 @@ export function EditPreorderModal({
 
           {/* 4. Цена и предоплата */}
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
-            <NumberInput
+            <MoneyInput
               label="Цена (₽)"
               size="sm"
               min={0}
-              thousandSeparator=" "
+              decimalScale={0}
               suffix=" ₽"
               hideControls
               disabled={!canEditPrice}
               description={!perms.isOwnerOrAdmin ? 'Меняет управляющий/владелец' : undefined}
               classNames={{ input: 'tabular-nums' }}
               value={price}
-              onChange={(val) => setPrice(Math.max(0, Number(val) || 0))}
+              onChange={(safeVal) => setPrice(safeVal)}
             />
 
             <NumberInput

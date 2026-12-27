@@ -1,4 +1,5 @@
 import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
+import { normalizeApiShift } from '../core/api';
 import { getRecordedPosSaleSerialsMap } from '../features/pos/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -278,11 +279,11 @@ export async function fetchActiveShift(
 
   const openedBy = row.opened_by ? String(row.opened_by) : null;
 
-  return {
+  return normalizeApiShift({
     id: shiftId,
     num: String(row.num ?? ''),
     pointId: String(row.point_id),
-    status: 'open',
+    status: 'open' as const,
     openedAt: String(row.opened_at ?? ''),
     openedBy,
     openedByName: (openedBy && staffMap.get(openedBy)) || staff?.fullName || 'Кассир',
@@ -290,7 +291,7 @@ export async function fetchActiveShift(
     expectedCash: metrics.expectedCashInDrawer,
     metrics,
     manualOps,
-  };
+  });
 }
 
 export async function fetchShiftsHistory(
@@ -388,12 +389,12 @@ export async function fetchShiftsHistory(
     const openedBy = row.opened_by ? String(row.opened_by) : null;
     const closedBy = row.closed_by ? String(row.closed_by) : null;
 
-    return {
+    return normalizeApiShift({
       id,
       num: String(row.num ?? ''),
       pointId: String(row.point_id),
       pointName,
-      status: row.status === 'open' ? 'open' : 'closed',
+      status: (row.status === 'open' ? 'open' : 'closed') as 'open' | 'closed',
       openedAt: String(row.opened_at ?? ''),
       openedBy,
       openedByName: (openedBy && staffMap.get(openedBy)) || 'Сотрудник',
@@ -407,7 +408,7 @@ export async function fetchShiftsHistory(
       closeNote: String(row.close_note ?? ''),
       metrics,
       manualOps: shiftOps.filter((op) => op.type === 'cashin' || op.type === 'cashout'),
-    };
+    });
   });
 }
 

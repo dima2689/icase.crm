@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { dedupeSelectOptions } from '../../core/format';
+import { SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -14,7 +16,6 @@ import {
   Progress,
   ScrollArea,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Stepper,
@@ -148,10 +149,12 @@ export function ImportPriceListModal({
 
   const headerOptions = useMemo(
     () =>
-      (parsed?.headers ?? []).map((h) => ({
-        value: String(h),
-        label: String(h),
-      })),
+      dedupeSelectOptions(
+        (parsed?.headers ?? []).map((h) => ({
+          value: String(h ?? '').trim(),
+          label: String(h ?? '').trim(),
+        })),
+      ),
     [parsed?.headers],
   );
 
@@ -439,7 +442,7 @@ export function ImportPriceListModal({
                 1. Колонки из прайс-листа
               </Text>
               <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="sm">
-                <Select
+                <SafeSelect
                   label="SKU / Артикул (точный поиск)"
                   placeholder="Не выбрано"
                   clearable
@@ -449,7 +452,7 @@ export function ImportPriceListModal({
                   value={mapping.sku}
                   onChange={(v) => setMapping((prev) => ({ ...prev, sku: v }))}
                 />
-                <Select
+                <SafeSelect
                   label="Модель / Наименование (нечёткий поиск)"
                   placeholder="Не выбрано"
                   clearable
@@ -459,7 +462,7 @@ export function ImportPriceListModal({
                   value={mapping.model}
                   onChange={(v) => setMapping((prev) => ({ ...prev, model: v }))}
                 />
-                <Select
+                <SafeSelect
                   label="Цена закупки / Опт"
                   placeholder="Не выбрано"
                   clearable
@@ -469,7 +472,7 @@ export function ImportPriceListModal({
                   value={mapping.purchasePrice}
                   onChange={(v) => setMapping((prev) => ({ ...prev, purchasePrice: v }))}
                 />
-                <Select
+                <SafeSelect
                   label="Розничная цена / РРЦ"
                   placeholder="Не выбрано"
                   clearable
@@ -479,7 +482,7 @@ export function ImportPriceListModal({
                   value={mapping.retailPrice}
                   onChange={(v) => setMapping((prev) => ({ ...prev, retailPrice: v }))}
                 />
-                <Select
+                <SafeSelect
                   label="Цена со скидкой / Акция"
                   placeholder="Не выбрано"
                   clearable

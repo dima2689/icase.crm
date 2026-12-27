@@ -31,6 +31,8 @@ export function notifySpaUrlChanged(): void {
 
 export function pushSpaHistoryUrl(targetUrl: string): void {
   if (typeof window === 'undefined') return;
+  const currentFull = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (targetUrl === currentFull) return;
   const prevState =
     window.history.state && typeof window.history.state === 'object'
       ? (window.history.state as SpaHistoryState)
@@ -42,6 +44,8 @@ export function pushSpaHistoryUrl(targetUrl: string): void {
 
 export function replaceSpaHistoryUrl(targetUrl: string): void {
   if (typeof window === 'undefined') return;
+  const currentFull = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (targetUrl === currentFull) return;
   const prevState =
     window.history.state && typeof window.history.state === 'object'
       ? (window.history.state as SpaHistoryState)
@@ -135,11 +139,18 @@ export function useSearchParams(): readonly [
   const setSearchParams = useCallback(
     (updater: SetSearchParamsUpdater, options?: { replace?: boolean }) => {
       if (typeof window === 'undefined') return;
-      const current = new URLSearchParams(readMergedSearchString());
+      const currentMergedStr = readMergedSearchString();
+      const current = new URLSearchParams(currentMergedStr);
       const next =
         typeof updater === 'function'
-          ? updater(new URLSearchParams(current.toString()))
+          ? updater(new URLSearchParams(currentMergedStr))
           : new URLSearchParams(updater.toString());
+
+      const hasHashEmbeddedQuery = (window.location.hash || '').includes('?');
+      if (!hasHashEmbeddedQuery && next.toString() === current.toString()) {
+        return;
+      }
+
       const targetUrl = buildUrlWithSearchParams(next);
       const currentFull = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (targetUrl === currentFull) return;
@@ -158,10 +169,9 @@ export function useSearchParams(): readonly [
 
 /**
  * Единый хук синхронизации открытых карточек / шторок / модалок редактирования с URL.
- * - Открытие карточки добавляет `?{paramName}={id}`, не затирая соседние query-параметры;
- * - Закрытие удаляет только `{paramName}`, сохраняя остальные параметры фильтрации и hash-роут;
- * - Кнопка «Назад» браузера и перезагрузка страницы (F5 / возврат из мессенджера на смартфоне)
- *   автоматически восстанавливают или закрывают карточку.
+ * - `openEntity` и `closeEntity` стабилизированы через `useCallback` и проверяют текущее значение параметра
+ *   в URL ДО вызова `setSearchParams` (полный разрыв циклов `URL -> state -> URL`).
+ * - Автоочистка/закрытие выполняется строго через `{ replace: true }`, не засоряя стек истории браузера.
  */
 export function useUrlEntityId(
   paramName: string,
@@ -175,6 +185,10 @@ export function useUrlEntityId(
     (id: string) => {
       const normalized = String(id ?? '').trim();
       if (!normalized) return;
+      const liveParams = new URLSearchParams(readMergedSearchString());
+      const liveVal = liveParams.get(paramName)?.trim() ?? null;
+      if (liveVal === normalized) return;
+
       setSearchParams(
         (prev) => {
           prev.set(paramName, normalized);
@@ -187,6 +201,10 @@ export function useUrlEntityId(
   );
 
   const closeEntity = useCallback(() => {
+    const liveParams = new URLSearchParams(readMergedSearchString());
+    const hasHashParam = (window.location.hash || '').includes(`${paramName}=`);
+    if (!liveParams.has(paramName) && !hasHashParam) return;
+
     setSearchParams(
       (prev) => {
         prev.delete(paramName);

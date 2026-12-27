@@ -5,6 +5,7 @@ export const TAB_SYNC_CHANNEL_NAME = 'crm_tab_sync_v1';
 const TAB_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 const POS_HEARTBEAT_INTERVAL_MS = 4_000;
 const POS_PEER_STALE_MS = 12_000;
+const POS_PONG_MIN_INTERVAL_MS = 1_000;
 
 export type TabSyncMessage =
   | {
@@ -58,9 +59,14 @@ function ensureTabSyncChannel(): BroadcastChannel | null {
       const data = event.data;
       if (!data || typeof data !== 'object') return;
       const msg = data as TabSyncMessage;
+      // Строго игнорируем собственные сообщения вкладки и сообщения без senderTabId
       if (!msg.senderTabId || msg.senderTabId === TAB_ID) return;
-      for (const listener of listeners) {
-        listener(msg);
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener(msg);
+        } catch {
+          // Изолируем слушателей друг от друга
+        }
       }
     };
     sharedChannel = channel;
@@ -97,7 +103,7 @@ export function postTabSyncMessage(
     } as TabSyncMessage;
     channel.postMessage(message);
   } catch {
-    // ignore closed channel errors
+    sharedChannel = null;
   }
 }
 
@@ -122,6 +128,14 @@ export function subscribeTabSyncMessages(listener: TabSyncListener): () => void 
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0 && sharedChannel) {
+      try {
+        sharedChannel.close();
+      } catch {
+        // ignore
+      }
+      sharedChannel = null;
+    }
   };
 }
 
@@ -137,11 +151,12 @@ export function useDuplicatePosTabGuard(isPosActive: boolean): {
 
   useEffect(() => {
     if (!isPosActive || typeof window === 'undefined') {
-      setOtherPosTabsCount(0);
+      setOtherPosTabsCount((prev) => (prev === 0 ? prev : 0));
       return undefined;
     }
 
     const activePeers = new Map<string, number>();
+    let lastPongSentAt = 0;
 
     const recomputePeers = () => {
       const now = Date.now();
@@ -150,14 +165,20 @@ export function useDuplicatePosTabGuard(isPosActive: boolean): {
           activePeers.delete(peerId);
         }
       }
-      setOtherPosTabsCount(activePeers.size);
+      const nextSize = activePeers.size;
+      setOtherPosTabsCount((prev) => (prev === nextSize ? prev : nextSize));
     };
 
     const unsub = subscribeTabSyncMessages((msg) => {
+      if (!msg.senderTabId || msg.senderTabId === TAB_ID) return;
       if (msg.type === 'pos_ping') {
-        activePeers.set(msg.senderTabId, Date.now());
+        const now = Date.now();
+        activePeers.set(msg.senderTabId, now);
         recomputePeers();
-        postTabSyncMessage({ type: 'pos_pong' });
+        if (now - lastPongSentAt >= POS_PONG_MIN_INTERVAL_MS) {
+          lastPongSentAt = now;
+          postTabSyncMessage({ type: 'pos_pong' });
+        }
         return;
       }
       if (msg.type === 'pos_pong') {
@@ -171,7 +192,6 @@ export function useDuplicatePosTabGuard(isPosActive: boolean): {
       }
     });
 
-    // Немедленно опрашиваем соседние вкладки при входе в /pos
     postTabSyncMessage({ type: 'pos_ping' });
 
     const intervalId = window.setInterval(() => {

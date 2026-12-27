@@ -1,6 +1,8 @@
 import { safeStorageSetItem } from '../utils/storageQuotaGuard';
 import { useEffect, useRef } from 'react';
 
+const SCROLL_STORAGE_THROTTLE_MS = 200;
+
 function normalizeRouteKey(rawPath?: string): string {
   if (rawPath && rawPath.trim()) {
     const clean = rawPath.trim().replace(/^#\/?/, '').replace(/^\/+/, '');
@@ -37,7 +39,10 @@ function applyScrollTop(pathname: string, targetTop: number): boolean {
     const posEl = document.querySelector<HTMLElement>('.pos-catalog-scroll');
     if (!posEl) return targetTop === 0;
     posEl.scrollTop = targetTop;
-    return Math.abs(posEl.scrollTop - targetTop) <= 4 || posEl.scrollHeight <= posEl.clientHeight + targetTop;
+    return (
+      Math.abs(posEl.scrollTop - targetTop) <= 4 ||
+      posEl.scrollHeight <= posEl.clientHeight + targetTop
+    );
   }
 
   window.scrollTo({ top: targetTop, behavior: 'auto' });
@@ -47,13 +52,20 @@ function applyScrollTop(pathname: string, targetTop: number): boolean {
       window.innerHeight,
   );
   const current = window.scrollY || document.documentElement?.scrollTop || 0;
-  return Math.abs(current - targetTop) <= 4 || (maxReachable > 0 && targetTop <= maxReachable && Math.abs(current - maxReachable) <= 4);
+  return (
+    Math.abs(current - targetTop) <= 4 ||
+    (maxReachable > 0 && targetTop <= maxReachable && Math.abs(current - maxReachable) <= 4)
+  );
 }
 
 function saveScrollOffsetSafe(pathname: string, scrollTop: number): void {
   if (typeof window === 'undefined') return;
   try {
-    safeStorageSetItem(window.sessionStorage, getStorageScrollKey(pathname), String(Math.max(0, Math.round(scrollTop))));
+    const key = getStorageScrollKey(pathname);
+    const nextVal = String(Math.max(0, Math.round(scrollTop)));
+    if (window.sessionStorage.getItem(key) !== nextVal) {
+      safeStorageSetItem(window.sessionStorage, key, nextVal);
+    }
   } catch {
     // Безопасно игнорируем ошибки sessionStorage
   }
@@ -72,8 +84,8 @@ function loadScrollOffsetSafe(pathname: string): number {
 }
 
 /**
- * Сохраняет позицию прокрутки в sessionStorage (`crm_scroll_${pathname}`) при уходе с экрана
- * и восстанавливает её при возврате после рендера данных (включая внутренний скролл каталога POS).
+ * Сохраняет позицию прокрутки в sessionStorage (`crm_scroll_${pathname}`) строго с throttle (200 мс)
+ * и `{ passive: true }` без синхронных `setState` на каждое событие прокрутки.
  */
 export function useScrollRestoration(routePath?: string): void {
   const normalizedPath = normalizeRouteKey(routePath);
@@ -81,17 +93,18 @@ export function useScrollRestoration(routePath?: string): void {
   const latestScrollByPathRef = useRef<Map<string, number>>(new Map());
   const restoringRef = useRef<boolean>(false);
 
-  // Отслеживаем живую прокрутку окна и вложенного контейнера каталога POS
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
-    let rafId: number | null = null;
-    const recordScroll = () => {
-      rafId = null;
+    let throttleTimerId: number | null = null;
+    let lastFlushedAt = 0;
+
+    const flushScrollToStorage = () => {
+      throttleTimerId = null;
       if (restoringRef.current) return;
+      lastFlushedAt = Date.now();
       const curPath = activePathRef.current;
-      const top = readCurrentScrollTop(curPath);
-      latestScrollByPathRef.current.set(curPath, top);
+      const top = latestScrollByPathRef.current.get(curPath) ?? readCurrentScrollTop(curPath);
       saveScrollOffsetSafe(curPath, top);
     };
 
@@ -106,19 +119,29 @@ export function useScrollRestoration(routePath?: string): void {
       ) {
         return;
       }
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(recordScroll);
+      const curPath = activePathRef.current;
+      latestScrollByPathRef.current.set(curPath, readCurrentScrollTop(curPath));
+
+      const elapsed = Date.now() - lastFlushedAt;
+      if (elapsed >= SCROLL_STORAGE_THROTTLE_MS) {
+        flushScrollToStorage();
+      } else if (throttleTimerId === null) {
+        throttleTimerId = window.setTimeout(
+          flushScrollToStorage,
+          SCROLL_STORAGE_THROTTLE_MS - elapsed,
+        );
       }
     };
 
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (throttleTimerId !== null) {
+        window.clearTimeout(throttleTimerId);
+      }
       window.removeEventListener('scroll', onScroll, { capture: true });
     };
   }, []);
 
-  // При смене роута сохраняем позицию предыдущего экрана и восстанавливаем позицию нового
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 

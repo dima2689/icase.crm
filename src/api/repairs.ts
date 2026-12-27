@@ -1,4 +1,5 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
+import { normalizeApiRepair } from '../core/api';
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { normalizeUserRole } from '../auth/permissions';
@@ -253,7 +254,7 @@ export async function fetchRepairsList(params: {
     const services = servicesByRepair.get(id) ?? [];
     const parts = partsByRepair.get(id) ?? [];
 
-    return {
+    return normalizeApiRepair({
       id,
       num: String(r.num ?? id.slice(0, 8).toUpperCase()),
       pointId: ptId,
@@ -292,7 +293,7 @@ export async function fetchRepairsList(params: {
       createdAt: String(r.created_at ?? ''),
       services,
       parts,
-    };
+    });
   });
 }
 
@@ -431,7 +432,7 @@ export async function fetchRepairDetails(
   const approvedSum = r.approved_sum != null ? Number(r.approved_sum) : null;
   const finalPrice = Number(r.final_price ?? 0);
 
-  return {
+  return normalizeApiRepair({
     id: repairId,
     num: String(r.num ?? repairId.slice(0, 8).toUpperCase()),
     pointId: ptId,
@@ -471,7 +472,7 @@ export async function fetchRepairDetails(
     services,
     parts,
     photos,
-  };
+  });
 }
 
 export async function createRepairOrder(

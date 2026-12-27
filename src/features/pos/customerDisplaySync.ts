@@ -1,3 +1,6 @@
+import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
+import { getCurrentTabInstanceId } from '../../utils/tabSyncChannel';
+
 export const CUSTOMER_DISPLAY_CHANNEL = 'icase_customer_display';
 export const CUSTOMER_DISPLAY_STORAGE_KEY = 'icase_customer_display_state_v1';
 
@@ -23,6 +26,7 @@ export interface CustomerDisplayState {
   tradeInKopeks: number;
   totalKopeks: number;
   paymentMode?: 'cash' | 'card' | 'sbp' | 'split';
+  senderTabId?: string;
 }
 
 export const DEFAULT_CUSTOMER_DISPLAY_STATE: CustomerDisplayState = {
@@ -56,8 +60,9 @@ function getPublisherChannel(): BroadcastChannel | null {
 }
 
 function buildStateSignature(state: CustomerDisplayState): string {
-  const { updatedAt: _ignoredUpdatedAt, ...comparable } = state;
+  const { updatedAt: _ignoredUpdatedAt, senderTabId: _ignoredTab, ...comparable } = state;
   void _ignoredUpdatedAt;
+  void _ignoredTab;
   return JSON.stringify(comparable);
 }
 
@@ -88,15 +93,24 @@ export function publishCustomerDisplayState(state: CustomerDisplayState): void {
   }
   lastPublishedSignature = nextSignature;
 
+  const payloadWithTab: CustomerDisplayState = {
+    ...state,
+    senderTabId: getCurrentTabInstanceId(),
+  };
+
   try {
-    window.localStorage.setItem(CUSTOMER_DISPLAY_STORAGE_KEY, JSON.stringify(state));
+    safeStorageSetItem(
+      window.localStorage,
+      CUSTOMER_DISPLAY_STORAGE_KEY,
+      JSON.stringify(payloadWithTab),
+    );
   } catch {
     // ignore quota / private mode storage errors
   }
 
   try {
     const ch = getPublisherChannel();
-    ch?.postMessage(state);
+    ch?.postMessage(payloadWithTab);
   } catch {
     sharedPublisherChannel = null;
   }
@@ -107,15 +121,25 @@ export function subscribeCustomerDisplayState(
 ): () => void {
   if (typeof window === 'undefined') return () => undefined;
 
+  const myTabId = getCurrentTabInstanceId();
+  let lastReceivedSig = '';
   let ch: BroadcastChannel | null = null;
+
+  const deliverIfChanged = (candidate: CustomerDisplayState) => {
+    const sig = buildStateSignature(candidate);
+    if (sig === lastReceivedSig && candidate.status !== 'paid') return;
+    lastReceivedSig = sig;
+    onUpdate(candidate);
+  };
+
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       ch = new BroadcastChannel(CUSTOMER_DISPLAY_CHANNEL);
       ch.onmessage = (event: MessageEvent<unknown>) => {
         const data = event.data as Partial<CustomerDisplayState> | null;
-        if (data && typeof data === 'object' && Array.isArray(data.items)) {
-          onUpdate({ ...DEFAULT_CUSTOMER_DISPLAY_STATE, ...data });
-        }
+        if (!data || typeof data !== 'object' || !Array.isArray(data.items)) return;
+        if (data.senderTabId && data.senderTabId === myTabId) return;
+        deliverIfChanged({ ...DEFAULT_CUSTOMER_DISPLAY_STATE, ...data });
       };
     }
   } catch {
@@ -124,7 +148,7 @@ export function subscribeCustomerDisplayState(
 
   const handleStorage = (event: StorageEvent) => {
     if (event.key !== CUSTOMER_DISPLAY_STORAGE_KEY) return;
-    onUpdate(readCustomerDisplayState());
+    deliverIfChanged(readCustomerDisplayState());
   };
   window.addEventListener('storage', handleStorage);
 

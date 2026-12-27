@@ -1,4 +1,5 @@
 import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
+import { SafeMultiSelect, SafeNumberInput, SafeSelect } from '../../core/ui';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
@@ -14,7 +15,6 @@ import {
   Image,
   Loader,
   Modal,
-  MultiSelect,
   NumberInput,
   Paper,
   ScrollArea,
@@ -674,7 +674,7 @@ export function RepairDetailsDrawer({
                     {!isClosed && (
                       <Stack gap={6}>
                         <Group gap={6} align="flex-end" wrap="wrap">
-                          <MultiSelect
+                          <SafeMultiSelect
                             size="xs"
                             style={{ flex: '1 1 220px', minWidth: 0 }}
                             label="Добавить работы из справочника услуг"
@@ -717,16 +717,15 @@ export function RepairDetailsDrawer({
                               }
                             }}
                           />
-                        <NumberInput
+                        <SafeNumberInput
                           size="xs"
                           w={105}
                           placeholder="Цена ₽"
                           thousandSeparator=" "
-                          allowNegative={false}
                           min={0}
                           hideControls
                           value={workPrice === 0 ? '' : workPrice}
-                          onChange={(v) => setWorkPrice(v === '' ? 0 : Number(v))}
+                          onChange={(safeNum) => setWorkPrice(safeNum)}
                         />
                         <Button
                           size="xs"
@@ -818,15 +817,31 @@ export function RepairDetailsDrawer({
                           </Text>
                         ) : (
                           <Stack gap={6}>
-                            <Select
+                            <SafeSelect
                               size="xs"
                               searchable
                               clearable
                               placeholder="Поиск запчасти в наличии на складе сервиса…"
                               value={selectedPartProductId}
                               onChange={setSelectedPartProductId}
-                              data={(availablePartsQuery.data ?? []).map((p) => ({
-                                value: String(p.productId),
+                              data={Array.from(
+                                (availablePartsQuery.data ?? []).reduce((acc, p) => {
+                                  const key = String(p.productId);
+                                  const prev = acc.get(key);
+                                  if (prev) {
+                                    prev.qty += Number(p.qty) || 0;
+                                  } else {
+                                    acc.set(key, {
+                                      productId: key,
+                                      name: p.name,
+                                      qty: Number(p.qty) || 0,
+                                      price: Number(p.price) || 0,
+                                    });
+                                  }
+                                  return acc;
+                                }, new Map<string, { productId: string; name: string; qty: number; price: number }>()).values(),
+                              ).map((p) => ({
+                                value: p.productId,
                                 label: `${p.name} — ${p.qty} шт. (${formatMoney(p.price)})`,
                               }))}
                             />

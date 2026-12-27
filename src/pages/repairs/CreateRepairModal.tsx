@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SafeMultiSelect } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -11,7 +12,6 @@ import {
   Group,
   Image,
   Modal,
-  MultiSelect,
   NumberInput,
   Paper,
   SimpleGrid,
@@ -301,7 +301,7 @@ export function CreateRepairModal({
         !currentDevice ||
         currentDevice === autoRecognizedDeviceRef.current ||
         historyModel.toLowerCase().startsWith(currentDevice.toLowerCase());
-      if (canUpgradeDevice) {
+      if (canUpgradeDevice && currentDevice !== historyModel) {
         autoRecognizedDeviceRef.current = historyModel;
         setValue('device', historyModel, { shouldDirty: true, shouldValidate: true });
       }
@@ -363,7 +363,7 @@ export function CreateRepairModal({
     const localTacHit = lookupTacModel(digits);
     if (localTacHit && !isAccessoryOrSparePartName(localTacHit.model)) {
       const cleanName = formatSuggestedTacProductName(localTacHit);
-      if (cleanName && canAutoSetModel) {
+      if (cleanName && canAutoSetModel && currentDevice !== cleanName) {
         autoRecognizedDeviceRef.current = cleanName;
         setValue('device', cleanName, { shouldDirty: true, shouldValidate: true });
         setRecognizedHint((prev) => prev ?? `Модель определена по TAC ${digits.slice(0, 8)}: ${cleanName}`);
@@ -383,7 +383,7 @@ export function CreateRepairModal({
         .trim();
       if (!serverModel || isAccessoryOrSparePartName(serverModel)) return;
       const latestDevice = getValues('device').trim();
-      if (!latestDevice || latestDevice === autoRecognizedDeviceRef.current) {
+      if ((!latestDevice || latestDevice === autoRecognizedDeviceRef.current) && latestDevice !== serverModel) {
         autoRecognizedDeviceRef.current = serverModel;
         setValue('device', serverModel, { shouldDirty: true, shouldValidate: true });
         setRecognizedHint((prev) => prev ?? `Модель определена по базе IMEI: ${serverModel}`);
@@ -434,6 +434,18 @@ export function CreateRepairModal({
     }
   };
 
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  useEffect(() => {
+    return () => {
+      for (const photo of photosRef.current) {
+        if (photo.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(photo.previewUrl);
+        }
+      }
+    };
+  }, []);
+
   const handleRemovePhoto = (id: string) => {
     setPhotos((prev) => {
       const found = prev.find((p) => p.id === id);
@@ -444,7 +456,7 @@ export function CreateRepairModal({
     });
   };
 
-  const availableRepairServices = (() => {
+  const availableRepairServices = useMemo(() => {
     const map = new Map<string, { id: string; name: string; category: string; price: number }>();
     for (const svc of localCatalogServices) {
       map.set(`local:${svc.id}`, {
@@ -465,7 +477,7 @@ export function CreateRepairModal({
       });
     }
     return Array.from(map.values());
-  })();
+  }, [localCatalogServices, dbServicesQuery.data]);
 
   const handleSelectCatalogServices = (nextIds: string[]) => {
     const prevSum = selectedServiceIds.reduce((acc, id) => {
@@ -721,7 +733,7 @@ export function CreateRepairModal({
                 2. Устройство и комплектность
               </Text>
 
-              <MultiSelect
+              <SafeMultiSelect
                 label="Добавить работы из справочника услуг"
                 placeholder="Выберите одну или несколько услуг — сумма посчитается автоматически"
                 searchable

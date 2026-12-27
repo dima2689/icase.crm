@@ -199,6 +199,7 @@ export function PreordersPage({
     return counts;
   }, [orders]);
 
+  const [visibleOrdersCount, setVisibleOrdersCount] = useState(60);
   const filteredOrders = useMemo(() => {
     const q = effectivePreorderQuery.trim();
     return orders.filter((o) => {
@@ -660,7 +661,7 @@ export function PreordersPage({
         </Paper>
       ) : isMobile ? (
         <Stack gap="xs">
-          {filteredOrders.map((order) => {
+          {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
             const statusMeta = PREORDER_STATUS_META[order.status];
             const dueMeta = formatDueDateBadge(order.dueDate);
 
@@ -776,6 +777,18 @@ export function PreordersPage({
               </Paper>
             );
           })}
+          {filteredOrders.length > visibleOrdersCount && (
+            <Button
+              variant="light"
+              color="gray"
+              size="xs"
+              fullWidth
+              onClick={() => setVisibleOrdersCount((prev) => prev + 60)}
+            >
+              Показать ещё ({Math.min(60, filteredOrders.length - visibleOrdersCount)} из{' '}
+              {filteredOrders.length - visibleOrdersCount})
+            </Button>
+          )}
         </Stack>
       ) : (
         <Paper style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
@@ -794,7 +807,7 @@ export function PreordersPage({
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredOrders.map((order) => {
+                {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
                   const statusMeta = PREORDER_STATUS_META[order.status];
                   const dueMeta = formatDueDateBadge(order.dueDate);
 
@@ -898,6 +911,19 @@ export function PreordersPage({
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+          {filteredOrders.length > visibleOrdersCount && (
+            <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+              <Button
+                variant="light"
+                color="blue"
+                size="xs"
+                onClick={() => setVisibleOrdersCount((prev) => prev + 60)}
+              >
+                Показать ещё ({Math.min(60, filteredOrders.length - visibleOrdersCount)} из{' '}
+                {filteredOrders.length - visibleOrdersCount})
+              </Button>
+            </Group>
+          )}
         </Paper>
       )}
 

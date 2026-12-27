@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SafeSelect } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -8,7 +9,6 @@ import {
   Group,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Skeleton,
   Stack,
@@ -307,6 +307,8 @@ export function ShiftsScreen({
     closeShiftEntityInUrl,
   ]);
 
+  const [visibleMobileReceiptsCount, setVisibleMobileReceiptsCount] = useState(50);
+  const [visibleMobileShiftsCount, setVisibleMobileShiftsCount] = useState(30);
   const filteredReceipts = useMemo(() => {
     const rawTrimmed = debouncedSearch.trim();
     const q = rawTrimmed.toLowerCase();
@@ -1138,6 +1140,17 @@ export function ShiftsScreen({
                     </Paper>
                   );
                 })}
+                {(shiftsHistoryQuery.data ?? []).length > visibleMobileShiftsCount && (
+                  <Button
+                    variant="light"
+                    color="gray"
+                    size="xs"
+                    fullWidth
+                    onClick={() => setVisibleMobileShiftsCount((prev) => prev + 30)}
+                  >
+                    Показать ещё
+                  </Button>
+                )}
               </Stack>
             ) : (
               <Box style={{ overflowX: 'auto' }}>
@@ -1295,7 +1308,7 @@ export function ShiftsScreen({
                   />
                 </Box>
 
-                <Select
+                <SafeSelect
                   size="sm"
                   w={{ base: '100%', xs: 165 }}
                   allowDeselect={false}
@@ -1369,7 +1382,8 @@ export function ShiftsScreen({
                     </Stack>
                   </Paper>
                 ) : (
-                  filteredReceipts.map((rec) => {
+                  <>
+                    {filteredReceipts.slice(0, visibleMobileReceiptsCount).map((rec) => {
                     const payMeta = PAYMENT_BADGE_META[rec.paymentSummaryMode];
                     const stMeta = STATUS_BADGE_META[rec.status];
                     return (
@@ -1421,7 +1435,20 @@ export function ShiftsScreen({
                         </Stack>
                       </Paper>
                     );
-                  })
+                  })}
+                    {filteredReceipts.length > visibleMobileReceiptsCount && (
+                      <Button
+                        variant="light"
+                        color="gray"
+                        size="xs"
+                        fullWidth
+                        onClick={() => setVisibleMobileReceiptsCount((prev) => prev + 50)}
+                      >
+                        Показать ещё ({Math.min(50, filteredReceipts.length - visibleMobileReceiptsCount)} из{' '}
+                        {filteredReceipts.length - visibleMobileReceiptsCount})
+                      </Button>
+                    )}
+                  </>
                 )}
               </Stack>
             ) : (
@@ -1434,7 +1461,7 @@ export function ShiftsScreen({
           <Tabs.Panel value="shifts">
             {isMobile ? (
               <Stack gap="xs">
-                {(shiftsHistoryQuery.data ?? []).map((sh) => {
+                {(shiftsHistoryQuery.data ?? []).slice(0, visibleMobileShiftsCount).map((sh) => {
                   const m = sh.metrics ?? EMPTY_SHIFT_METRICS;
                   const opsCount = sh.manualOps?.length ?? 0;
                   return (
