@@ -37,7 +37,13 @@ import {
   Tooltip,
   useCombobox,
 } from '@mantine/core';
-import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
+import { Dropzone } from '@mantine/dropzone';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
+import { IOS_SAFE_IMAGE_ACCEPT_MIMES } from '../../utils/imageCompression';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm, type FieldErrors } from 'react-hook-form';
@@ -2354,6 +2360,13 @@ export function BulkReceivingModal({
   };
 
   const justSavedCleanRef = useRef<boolean>(false);
+  const receivingOperationIdRef = useRef<string>(createOperationId());
+
+  useEffect(() => {
+    if (opened) {
+      receivingOperationIdRef.current = createOperationId();
+    }
+  }, [opened]);
 
   const finalizeAcceptedLines = (
     warehouseId: string,
@@ -2363,6 +2376,7 @@ export function BulkReceivingModal({
   ) => {
     if (acceptedLines.length === 0) return;
     justSavedCleanRef.current = true;
+    receivingOperationIdRef.current = createOperationId();
     clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
 
     setInvoiceLines([]);
@@ -2487,17 +2501,31 @@ export function BulkReceivingModal({
     }
 
     const photoPaths = uploadedPhotos.map((p) => p.storagePath);
-    const res = await receiveMutation.mutateAsync({
-      requestId: generateUuid(),
-      warehouseId,
-      sourceKind,
-      supplierId,
-      comment,
-      uploadedPhotoPaths: photoPaths,
-      lines: linesToPost,
-    });
+    const opId = receivingOperationIdRef.current;
+    try {
+      const res = await executeIdempotentOperation(
+        opId,
+        () =>
+          receiveMutation.mutateAsync({
+            requestId: opId,
+            warehouseId,
+            sourceKind,
+            supplierId,
+            comment,
+            uploadedPhotoPaths: photoPaths,
+            lines: linesToPost,
+          }),
+        { kind: 'stock_receive', onDuplicate: 'return-cached' },
+      );
 
-    finalizeAcceptedLines(warehouseId, res.docNum, linesToPost);
+      finalizeAcceptedLines(warehouseId, res.docNum, linesToPost);
+    } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        receivingOperationIdRef.current = createOperationId();
+        return;
+      }
+      throw err;
+    }
   };
 
   const handleSaveBatchStream = async () => {
@@ -2621,20 +2649,31 @@ export function BulkReceivingModal({
       : sourceKind;
     setBatchSaveProgress({ done: 0, total: allLinesToPost.length });
 
+    const batchOpId = receivingOperationIdRef.current;
     try {
-      const res = await receiveMutation.mutateAsync({
-        requestId: generateUuid(),
-        warehouseId,
-        sourceKind: effectiveSourceKind,
-        supplierId,
-        comment,
-        uploadedPhotoPaths: photoPaths,
-        lines: allLinesToPost,
-      });
+      const res = await executeIdempotentOperation(
+        batchOpId,
+        () =>
+          receiveMutation.mutateAsync({
+            requestId: batchOpId,
+            warehouseId,
+            sourceKind: effectiveSourceKind,
+            supplierId,
+            comment,
+            uploadedPhotoPaths: photoPaths,
+            lines: allLinesToPost,
+          }),
+        { kind: 'stock_receive_batch', onDuplicate: 'return-cached' },
+      );
       setBatchSaveProgress({ done: allLinesToPost.length, total: allLinesToPost.length });
       setBatchQueue([]);
       finalizeAcceptedLines(warehouseId, res.docNum, allLinesToPost, { keepBatchLock: true });
     } catch (batchErr) {
+      if (isDuplicateOperationError(batchErr)) {
+        receivingOperationIdRef.current = createOperationId();
+        setBatchSaveProgress(null);
+        return;
+      }
       if (queueSnapshot.length <= 1) {
         playScanError();
         notifications.show({
@@ -5363,7 +5402,14 @@ export function BulkReceivingModal({
                         <Stack gap={8}>
                           <Dropzone
                             onDrop={(files) => void handleDropPhotos(files)}
-                            accept={IMAGE_MIME_TYPE}
+                            onReject={() => {
+                              notifications.show({
+                                color: 'orange',
+                                title: 'Формат файла не поддерживается',
+                                message: 'Выберите фотографию в формате JPEG, PNG или WebP (до 15 МБ).',
+                              });
+                            }}
+                            accept={[...IOS_SAFE_IMAGE_ACCEPT_MIMES]}
                             maxSize={15 * 1024 * 1024}
                             loading={uploadPhotoMutation.isPending}
                             radius="md"

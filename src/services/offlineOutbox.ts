@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
 import { supabase } from '../api/client';
+import {
+  isOperationCompleted,
+  markOperationCompleted,
+} from '../core/api/idempotencyGuard';
 import { withScopedIdempotencyKey } from '../core/api/serverClock';
 import { generateUuid } from '../utils/format';
 import { isLikelyNetworkOfflineError } from '../utils/offlineCache';
@@ -339,6 +343,13 @@ export function enqueueOutboxOperation(input: {
   const now = new Date().toISOString();
   const resolvedId = input.id?.trim() || generateUuid();
   const resolvedIdempotencyKey = input.idempotencyKey?.trim() || generateUuid();
+
+  // Дедупликация при повторной постановке той же операции в очередь
+  const existing = outboxItems.find((it) => it.idempotencyKey === resolvedIdempotencyKey);
+  if (existing) {
+    return existing;
+  }
+
   const record: OutboxOperationRecord = {
     id: resolvedId,
     idempotencyKey: resolvedIdempotencyKey,
@@ -379,9 +390,10 @@ export interface FlushOutboxResult {
 
 /**
  * Последовательно отправляет накопленную очередь `offlineOutbox`:
- * - `401` / `403`: НЕ помечает запись `failed` и НЕ удаляет — ставит очередь на паузу (`paused_auth`)
- *   и показывает уведомление о необходимости повторного входа;
- * - `409` / `400`: переводит запись в `conflict`, сохраняет ответ сервера и отображает предупреждение в `OfflineSyncBadge`.
+ * - проверяет локальный реестр `idempotencyGuard` (последние 200 операций), чтобы никогда не выполнить
+ *   уже завершённую операцию повторно при моргании сети или перезагрузке вкладки;
+ * - `401` / `403`: НЕ помечает запись `failed` и НЕ удаляет — ставит очередь на паузу (`paused_auth`);
+ * - `409` / `400`: переводит запись в `conflict`, сохраняет ответ сервера и отображает предупреждение.
  */
 export async function flushOutbox(
   options?: FlushOutboxOptions,
@@ -422,6 +434,15 @@ export async function flushOutbox(
       if (idx < 0) continue;
       const current = outboxItems[idx];
 
+      // Если эта операция уже успешно проведена и зафиксирована в реестре последних 200 operationId —
+      // тихо снимаем запись из очереди без повторной отправки на сервер!
+      if (isOperationCompleted(current.idempotencyKey)) {
+        outboxItems = outboxItems.filter((it) => it.id !== targetId);
+        persistOutboxToStorage();
+        emitOutboxChange();
+        continue;
+      }
+
       const executor =
         options?.customExecutor ?? executorsByKind.get(current.kind);
       if (!executor) {
@@ -437,7 +458,14 @@ export async function flushOutbox(
       emitOutboxChange();
 
       try {
-        await withScopedIdempotencyKey(outboxItems[idx].idempotencyKey, () => executor(outboxItems[idx]));
+        const result = await withScopedIdempotencyKey(
+          outboxItems[idx].idempotencyKey,
+          () => executor(outboxItems[idx]),
+        );
+        markOperationCompleted(outboxItems[idx].idempotencyKey, {
+          kind: current.kind,
+          result,
+        });
         outboxItems = outboxItems.filter((it) => it.id !== targetId);
         sentCount += 1;
         persistOutboxToStorage();

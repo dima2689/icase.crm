@@ -28,6 +28,7 @@ import {
   HardDriveDownload,
   KeyRound,
   RefreshCw,
+  Send,
   ShieldCheck,
   Trash2,
   Upload,
@@ -38,14 +39,18 @@ import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import {
   applyCrmBackup,
+  countTotalLearnedScannerRecords,
   CRM_CONFIG_BACKUP_APPLIED_EVENT,
   exportCrmBackup,
   getCurrentLocalSettingsOverview,
+  isOwnerTelegramBackupConfigured,
   parseAndValidateBackup,
+  sendCrmBackupToOwnerTelegram,
   type BackupRestoreMode,
   type LocalSettingsOverview,
   type ParsedBackupValidationResult,
 } from '../../features/settings/configBackupService';
+import { TELEGRAM_ALERTS_UPDATED_EVENT } from '../../features/notifications/telegramBotService';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime } from '../../utils/format';
 import {
@@ -94,24 +99,79 @@ export function BackupAndOfflineCacheTab({
   } | null>(null);
   const [restoreMode, setRestoreMode] = useState<BackupRestoreMode>('merge');
   const [applyingRestore, setApplyingRestore] = useState<boolean>(false);
+  const [sendingTelegramBackup, setSendingTelegramBackup] = useState<boolean>(false);
+  const [tgBackupConfigured, setTgBackupConfigured] = useState<boolean>(() =>
+    isOwnerTelegramBackupConfigured(),
+  );
+  const [learnedScannerTotal, setLearnedScannerTotal] = useState<number>(() =>
+    countTotalLearnedScannerRecords(),
+  );
   const [refreshingCache, setRefreshingCache] = useState<boolean>(false);
   const [clearingCache, setClearingCache] = useState<boolean>(false);
 
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
 
   useEffect(() => {
-    const syncOverview = () => setLocalOverview(getCurrentLocalSettingsOverview());
+    const syncOverview = () => {
+      setLocalOverview(getCurrentLocalSettingsOverview());
+      setTgBackupConfigured(isOwnerTelegramBackupConfigured());
+      setLearnedScannerTotal(countTotalLearnedScannerRecords());
+    };
     window.addEventListener('storage', syncOverview);
     window.addEventListener(CRM_CONFIG_BACKUP_APPLIED_EVENT, syncOverview);
+    window.addEventListener(TELEGRAM_ALERTS_UPDATED_EVENT, syncOverview);
     return () => {
       window.removeEventListener('storage', syncOverview);
       window.removeEventListener(CRM_CONFIG_BACKUP_APPLIED_EVENT, syncOverview);
+      window.removeEventListener(TELEGRAM_ALERTS_UPDATED_EVENT, syncOverview);
     };
   }, []);
 
   if (!perms.canManageSettings) {
     return null;
   }
+
+  const handleSendBackupToTelegram = async () => {
+    if (!perms.isOwnerOrAdmin || sendingTelegramBackup) return;
+    if (!online) {
+      notifications.show({
+        color: 'orange',
+        title: 'Нет подключения к интернету',
+        message: 'Отправка облачного бэкапа в Telegram требует активного интернет-соединения.',
+      });
+      return;
+    }
+    setSendingTelegramBackup(true);
+    try {
+      const res = await sendCrmBackupToOwnerTelegram({
+        includeSecrets,
+        storeName: currentStore?.name,
+      });
+      if (!res.ok) {
+        notifications.show({
+          color: 'red',
+          title: 'Не удалось отправить бэкап в Telegram',
+          message: res.error || 'Проверьте настройки бота и Chat ID владельца.',
+        });
+        return;
+      }
+      setLocalOverview(getCurrentLocalSettingsOverview());
+      setLearnedScannerTotal(countTotalLearnedScannerRecords());
+      notifications.show({
+        color: 'teal',
+        title: 'Облачный бэкап отправлен в Telegram',
+        message: `Файл ${res.filename} доставлен владельцу в Telegram (обученная база сканера: ${learnedScannerTotal} зап.).`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка отправки в Telegram',
+        message: err instanceof Error ? err.message : 'Не удалось передать документ',
+      });
+    } finally {
+      setSendingTelegramBackup(false);
+    }
+  };
 
   const handleDownloadBackup = () => {
     try {
@@ -343,6 +403,40 @@ export function BackupAndOfflineCacheTab({
               >
                 Скачать резервную копию (.json)
               </Button>
+
+              {perms.isOwnerOrAdmin && (
+                <Tooltip
+                  disabled={tgBackupConfigured && online}
+                  label={
+                    !online
+                      ? 'Нет подключения к интернету'
+                      : 'Сначала укажите Bot Token и Chat ID владельца во вкладке «Telegram»'
+                  }
+                  withArrow
+                >
+                  <Box
+                    component="span"
+                    style={{
+                      display: 'inline-flex',
+                      flex: isMobile ? '1 1 100%' : undefined,
+                    }}
+                  >
+                    <Button
+                      color="cyan"
+                      variant="light"
+                      fullWidth={isMobile}
+                      className="crm-touch-btn"
+                      leftSection={<Send size={16} />}
+                      loading={sendingTelegramBackup}
+                      disabled={!tgBackupConfigured || !online}
+                      data-testid="send-backup-telegram-btn"
+                      onClick={() => void handleSendBackupToTelegram()}
+                    >
+                      Отправить бэкап настроек в Telegram
+                    </Button>
+                  </Box>
+                </Tooltip>
+              )}
 
               <FileButton
                 accept="application/json,.json"

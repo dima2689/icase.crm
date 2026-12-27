@@ -326,6 +326,15 @@ export function StockDevicePhotosBlock({
       ) {
         await runSiteSync(updatedList);
       }
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка обработки фото',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Не удалось обработать выбранное изображение',
+      });
     } finally {
       setCompressing(null);
     }
@@ -388,7 +397,7 @@ export function StockDevicePhotosBlock({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp"
           multiple
           style={{ display: 'none' }}
           aria-label="Добавить фото Б/У товара"
@@ -400,7 +409,7 @@ export function StockDevicePhotosBlock({
         <input
           ref={cameraInputRef}
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp"
           capture="environment"
           style={{ display: 'none' }}
           aria-label="Сфотографировать Б/У устройство камерой"

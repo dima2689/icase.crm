@@ -6,7 +6,16 @@ import {
   type ShiftRecord,
   type StaffProfile,
 } from '../../api/types';
-import { fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+} from '../../core/api/idempotencyGuard';
+import {
+  computeExactShiftDrawerBalanceKopeks,
+  kopeksToMoneyExact,
+  moneyToKopeksExact,
+} from '../../core/money/cashMath';
+import { generateUuid } from '../../utils/format';
 
 export const CASH_OUT_OPS_STORAGE_KEY = 'crm_cash_out_ops_v1';
 export const CASH_OUT_OPS_UPDATED_EVENT = 'icase-cash-out-ops-updated';
@@ -113,7 +122,7 @@ export function normalizeCashOutOperations(raw: unknown): CashOutOperationRecord
       type,
       category,
       categoryLabel,
-      amount: fromKopeks(toKopeks(amountNum)),
+      amount: kopeksToMoneyExact(moneyToKopeksExact(amountNum)),
       comment: String(rec.comment ?? '').trim(),
       staffId: String(rec.staffId ?? ''),
       staffName: String(rec.staffName ?? 'Сотрудник').trim() || 'Сотрудник',
@@ -193,7 +202,7 @@ function parseServerCashOutFallback(op: CashOperationRecord, locationId: string)
     type: isExpense ? 'expense' : 'encashment',
     category: isExpense ? 'other' : 'encashment',
     categoryLabel,
-    amount: fromKopeks(Math.abs(toKopeks(op.amount))),
+    amount: kopeksToMoneyExact(Math.abs(moneyToKopeksExact(op.amount))),
     comment: comment || (isExpense ? 'Расход из кассы' : 'В сейф'),
     staffId: op.staffId || '',
     staffName: op.staffName || 'Сотрудник',
@@ -231,12 +240,11 @@ export function computeShiftDrawerSummary(
 
   const serverManualOuts = (shift.manualOps ?? []).filter((op) => op.type === 'cashout');
 
-  // Подхватываем серверные выемки, если они были проведены на другом ПК или через старую модалку
   const extraServerOps: CashOutOperationRecord[] = [];
   let serverCashOutTotalK = 0;
 
   for (const srvOp of serverManualOuts) {
-    const absK = Math.abs(toKopeks(srvOp.amount));
+    const absK = Math.abs(moneyToKopeksExact(srvOp.amount));
     serverCashOutTotalK += absK;
     const code = extractOpCodeFromServerNote(srvOp.note);
     if (code && localOpCodes.has(code)) {
@@ -252,7 +260,7 @@ export function computeShiftDrawerSummary(
   let encashmentK = 0;
   let expensesK = 0;
   for (const op of mergedOperations) {
-    const amtK = toKopeks(op.amount);
+    const amtK = moneyToKopeksExact(op.amount);
     if (op.type === 'encashment') {
       encashmentK += amtK;
     } else {
@@ -265,33 +273,34 @@ export function computeShiftDrawerSummary(
   const cashInTotal = shift.metrics?.cashInTotal ?? 0;
   const cashRefundsTotal = shift.metrics?.cashRefundsTotal ?? 0;
 
-  // База наличных ДО выемок/инкассаций/расходов
-  const formulaPreOutK =
-    toKopeks(openCash) + toKopeks(cashSales) + toKopeks(cashInTotal) - toKopeks(cashRefundsTotal);
-
   const rawExpected = shift.metrics?.expectedCashInDrawer ?? shift.expectedCash ?? openCash;
-  const serverPreOutK = toKopeks(rawExpected) + serverCashOutTotalK;
-
-  // Берём максимум между серверной базой (учитывающей нал по ремонтам/предоплатам) и формулой по чекам
-  const effectivePreOutK = Math.max(formulaPreOutK, serverPreOutK);
-  const totalOutK = encashmentK + expensesK;
-  const currentDrawerK = effectivePreOutK - totalOutK;
+  const exactDrawer = computeExactShiftDrawerBalanceKopeks({
+    openCashRub: openCash,
+    cashSalesRub: cashSales,
+    cashInRub: cashInTotal,
+    cashRefundsRub: cashRefundsTotal,
+    encashmentRub: kopeksToMoneyExact(encashmentK),
+    expensesRub: kopeksToMoneyExact(expensesK),
+    serverExpectedRub: rawExpected,
+    serverManualCashOutRub: kopeksToMoneyExact(serverCashOutTotalK),
+  });
 
   return {
     openCash,
     cashSales,
     cashInTotal,
     cashRefundsTotal,
-    encashmentTotal: fromKopeks(encashmentK),
-    expensesTotal: fromKopeks(expensesK),
+    encashmentTotal: kopeksToMoneyExact(encashmentK),
+    expensesTotal: kopeksToMoneyExact(expensesK),
     legacyOutTotal: 0,
-    totalCashOut: fromKopeks(totalOutK),
-    currentCashInDrawer: fromKopeks(currentDrawerK),
+    totalCashOut: kopeksToMoneyExact(exactDrawer.totalOutKopeks),
+    currentCashInDrawer: exactDrawer.currentDrawerRub,
     operations: mergedOperations,
   };
 }
 
 export interface CreateCashOutOperationInput {
+  operationId?: string;
   shift: ShiftRecord;
   locationId: string;
   staff: StaffProfile;
@@ -304,60 +313,66 @@ export interface CreateCashOutOperationInput {
 export async function recordCashOutOperation(
   input: CreateCashOutOperationInput,
 ): Promise<CashOutOperationRecord> {
-  const id = generateUuid();
-  const opCode = `CO-${id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`;
-  const cleanAmount = fromKopeks(Math.max(1, toKopeks(input.amount)));
-  const categoryLabel =
-    input.type === 'encashment'
-      ? 'Инкассация'
-      : getExpenseCategoryLabel(input.category);
-  const cleanComment =
-    input.comment.trim() || (input.type === 'encashment' ? 'В сейф' : categoryLabel);
+  const id = input.operationId?.trim() || createOperationId();
 
-  let syncedToServer = false;
-
-  // Если у роли есть серверное право p_kind='out' (owner/manager), синхронизируем с таблицей cash_ops БД
-  if (canPerformCashOut(input.staff)) {
-    try {
-      await performCashOperationAction({
-        pointId: input.locationId,
-        shiftId: input.shift.id,
-        kind: 'out',
-        amount: cleanAmount,
-        note: buildServerCashOpNote({
-          opCode,
-          type: input.type,
-          categoryLabel,
-          comment: cleanComment,
-        }),
-        requestId: id,
-      });
-      syncedToServer = true;
-    } catch {
-      // Безопасный локальный fallback (например, при офлайне или тестовом стенде)
-      syncedToServer = false;
-    }
-  }
-
-  const created: CashOutOperationRecord = {
+  return executeIdempotentOperation(
     id,
-    opCode,
-    shiftId: input.shift.id,
-    locationId: input.locationId,
-    type: input.type,
-    category: input.type === 'encashment' ? 'encashment' : input.category,
-    categoryLabel,
-    amount: cleanAmount,
-    comment: cleanComment,
-    staffId: input.staff.id,
-    staffName: input.staff.fullName || 'Сотрудник',
-    createdAt: new Date().toISOString(),
-    syncedToServer,
-  };
+    async () => {
+      const opCode = `CO-${id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`;
+      const cleanAmount = kopeksToMoneyExact(Math.max(1, moneyToKopeksExact(input.amount)));
+      const categoryLabel =
+        input.type === 'encashment'
+          ? 'Инкассация'
+          : getExpenseCategoryLabel(input.category);
+      const cleanComment =
+        input.comment.trim() || (input.type === 'encashment' ? 'В сейф' : categoryLabel);
 
-  const current = loadCashOutOperations();
-  persistCashOutOperations([created, ...current]);
-  return created;
+      let syncedToServer = false;
+
+      if (canPerformCashOut(input.staff)) {
+        try {
+          await performCashOperationAction({
+            pointId: input.locationId,
+            shiftId: input.shift.id,
+            kind: 'out',
+            amount: cleanAmount,
+            note: buildServerCashOpNote({
+              opCode,
+              type: input.type,
+              categoryLabel,
+              comment: cleanComment,
+            }),
+            requestId: id,
+          });
+          syncedToServer = true;
+        } catch {
+          // Безопасный локальный fallback (например, при офлайне или тестовом стенде)
+          syncedToServer = false;
+        }
+      }
+
+      const created: CashOutOperationRecord = {
+        id,
+        opCode,
+        shiftId: input.shift.id,
+        locationId: input.locationId,
+        type: input.type,
+        category: input.type === 'encashment' ? 'encashment' : input.category,
+        categoryLabel,
+        amount: cleanAmount,
+        comment: cleanComment,
+        staffId: input.staff.id,
+        staffName: input.staff.fullName || 'Сотрудник',
+        createdAt: new Date().toISOString(),
+        syncedToServer,
+      };
+
+      const current = loadCashOutOperations();
+      persistCashOutOperations([created, ...current]);
+      return created;
+    },
+    { kind: 'cash_out', onDuplicate: 'return-cached' },
+  );
 }
 
 export async function cancelCashOutOperation(params: {
@@ -367,7 +382,6 @@ export async function cancelCashOutOperation(params: {
 }): Promise<void> {
   const { record, shift, staff } = params;
 
-  // Если операция была синхронизирована в серверный cash_ops и смена ещё открыта — возвращаем сумму в ящик БД
   if (
     record.syncedToServer &&
     shift &&

@@ -130,21 +130,34 @@ body,
   border-top: 1px solid #E2E8F0;
   margin-top: auto;
   padding-top: 12px;
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Гарантия прокручиваемого тела и закреплённого внизу футера для fullScreen-модалок на мобильных */
+/* Мобильная адаптация под iOS Safari: запрет принудительного авто-зума (16px), 100dvh и safe-area */
 @media (max-width: 48em) {
-  .mantine-Modal-content[data-full-screen] {
+  input,
+  textarea,
+  select,
+  .mantine-Input-input {
+    font-size: 16px !important;
+  }
+
+  .mantine-Modal-content[data-full-screen],
+  .mantine-Drawer-content {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    min-height: 100dvh !important;
     display: flex;
     flex-direction: column;
   }
 
-  .mantine-Modal-content[data-full-screen] > .mantine-Modal-body {
+  .mantine-Modal-content[data-full-screen] > .mantine-Modal-body,
+  .mantine-Drawer-content > .mantine-Drawer-body {
     flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     min-width: 0;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .mantine-Modal-content[data-full-screen] > .mantine-Modal-body > form,
@@ -317,7 +330,7 @@ body,
   background: #FFFFFF;
   border-top: 1px solid #E2E8F0;
   box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
 @keyframes posCartBump {

@@ -20,8 +20,13 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { AlertTriangle, Banknote, Receipt, Wallet } from 'lucide-react';
 import type { ShiftRecord, StaffProfile, StorePoint } from '../../api/types';
+import {
+  createOperationId,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
+import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
 import { useResponsive } from '../../hooks/useResponsive';
-import { formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import { formatMoney } from '../../utils/format';
 import { notifyTelegramCashOut } from '../notifications/telegramBotService';
 import {
   CASH_EXPENSE_CATEGORIES,
@@ -83,6 +88,7 @@ export function CashOutModal({
 }: CashOutModalProps) {
   const { isMobile } = useResponsive();
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const operationIdRef = useRef<string>(createOperationId());
   const queryClient = useQueryClient();
   const { summary } = useShiftCashOutSummary(shift, store?.id);
   const currentCash = summary.currentCashInDrawer;
@@ -107,6 +113,7 @@ export function CashOutModal({
 
   useEffect(() => {
     if (opened) {
+      operationIdRef.current = createOperationId();
       reset({
         type: initialType,
         category: 'consumables',
@@ -125,17 +132,17 @@ export function CashOutModal({
   const watchedAmount = Number(watch('amount') || 0);
   const watchedComment = watch('comment');
 
-  const currentCashK = toKopeks(currentCash);
-  const amountK = toKopeks(watchedAmount);
+  const currentCashK = moneyToKopeksExact(currentCash);
+  const amountK = moneyToKopeksExact(watchedAmount);
   const exceedsDrawer = amountK > 0 && amountK > currentCashK;
   const remainingAfterOp = useMemo(
-    () => fromKopeks(Math.max(0, currentCashK - Math.max(0, amountK))),
+    () => kopeksToMoneyExact(Math.max(0, currentCashK - Math.max(0, amountK))),
     [currentCashK, amountK],
   );
 
   const leaveChangeAmount = useMemo(() => {
-    const diffK = currentCashK - toKopeks(DEFAULT_FLOAT_RUB);
-    return diffK > 0 ? fromKopeks(diffK) : 0;
+    const diffK = currentCashK - moneyToKopeksExact(DEFAULT_FLOAT_RUB);
+    return diffK > 0 ? kopeksToMoneyExact(diffK) : 0;
   }, [currentCashK]);
 
   const handleTypeSwitch = (nextType: CashOutOperationType) => {
@@ -152,7 +159,7 @@ export function CashOutModal({
 
   const onSubmit = async (values: CashOutFormValues) => {
     if (!store || !shift) return;
-    if (toKopeks(values.amount) > toKopeks(currentCash)) {
+    if (moneyToKopeksExact(values.amount) > moneyToKopeksExact(currentCash)) {
       notifications.show({
         color: 'red',
         title: 'Недостаточно наличных в кассе',
@@ -163,6 +170,7 @@ export function CashOutModal({
 
     try {
       const record = await recordCashOutOperation({
+        operationId: operationIdRef.current,
         shift,
         locationId: store.id,
         staff,
@@ -172,9 +180,12 @@ export function CashOutModal({
         comment: values.comment,
       });
 
-      const nextBalance = fromKopeks(Math.max(0, toKopeks(currentCash) - toKopeks(record.amount)));
+      operationIdRef.current = createOperationId();
 
-      // Асинхронный fire-and-forget алерт владельцу в Telegram
+      const nextBalance = kopeksToMoneyExact(
+        Math.max(0, moneyToKopeksExact(currentCash) - moneyToKopeksExact(record.amount)),
+      );
+
       notifyTelegramCashOut({
         type: record.type,
         storeName: store.name,
@@ -204,6 +215,11 @@ export function CashOutModal({
 
       onClose();
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        operationIdRef.current = createOperationId();
+        onClose();
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Не удалось провести операцию',

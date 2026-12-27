@@ -1,4 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { notifications } from '@mantine/notifications';
+import { useQueryClient } from '@tanstack/react-query';
+import { useLongRunningSessionGuard } from '../core/boot/useLongRunningSessionGuard';
+import {
+  evaluateWeeklyBackupReminder,
+  markWeeklyBackupReminderShown,
+} from '../features/settings/configBackupService';
 import { SafeSelect } from '../core/ui';
 import {
   ActionIcon,
@@ -167,10 +174,32 @@ export function CrmAppShell({
   const [signingOut, setSigningOut] = useState(false);
   const [logoutWarningCount, setLogoutWarningCount] = useState<number | null>(null);
 
+  const queryClient = useQueryClient();
   const currentStore = stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
   const shiftQuery = useCurrentShift(currentStore?.id ?? null, staff);
+  const sessionGuard = useLongRunningSessionGuard({
+    queryClient,
+    currentShift: shiftQuery.data ?? null,
+  });
 
   const perms = usePermissions(staff);
+
+  useEffect(() => {
+    if (!perms.isOwnerOrAdmin) return undefined;
+    const timerId = window.setTimeout(() => {
+      const check = evaluateWeeklyBackupReminder();
+      if (!check.shouldRemind) return;
+      markWeeklyBackupReminderShown();
+      notifications.show({
+        id: 'crm-weekly-backup-reminder',
+        color: 'blue',
+        autoClose: 10_000,
+        title: 'Резервная копия настроек и базы сканера',
+        message: `База обученных штрихкодов выросла (+${check.addedLearnedCount} зап.). Рекомендуем отправить облачный бэкап в «Настройки → Бэкап».`,
+      });
+    }, 3000);
+    return () => window.clearTimeout(timerId);
+  }, [perms.isOwnerOrAdmin]);
   const canSeePreorders = perms.canAccessSection('preorders');
   const preordersNavQuery = usePreorders(
     canSeePreorders ? (currentStore?.id ?? null) : null,
@@ -520,6 +549,33 @@ export function CrmAppShell({
             currentStore={currentStore}
             compactFlush={activeSection === 'pos'}
           />
+          {sessionGuard.isYesterdayShiftOpen && sessionGuard.bannerMessage && (
+            <Alert
+              color="orange"
+              variant="filled"
+              radius={activeSection === 'pos' ? 0 : 'md'}
+              mb={activeSection === 'pos' ? 0 : 'sm'}
+              py="xs"
+              icon={<AlertTriangle size={18} />}
+              data-testid="yesterday-open-shift-banner"
+            >
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Text size="xs" fw={700} c="white">
+                  {sessionGuard.bannerMessage}
+                </Text>
+                {canManageShift && activeSection !== 'shifts' && (
+                  <Button
+                    size="compact-xs"
+                    variant="white"
+                    color="orange"
+                    onClick={() => onSelectSection('shifts')}
+                  >
+                    Закрыть смену
+                  </Button>
+                )}
+              </Group>
+            </Alert>
+          )}
           {children({
             currentStore,
             currentShift: shiftQuery.data ?? null,

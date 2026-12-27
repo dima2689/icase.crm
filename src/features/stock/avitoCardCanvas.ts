@@ -437,45 +437,68 @@ export function drawWrappedText(
  * - если передан локальный `Blob` / `File` (из IndexedDB или FileButton) — грузит через `URL.createObjectURL`;
  * - если передан внешний HTTP(S) URL — обязательно включает `img.crossOrigin = 'anonymous'`.
  */
-export function loadCorsSafeImage(source: Blob | string): Promise<HTMLImageElement> {
+function loadImageFromBlobOrUrl(
+  resolvedSrc: string,
+  useAnonymousCors: boolean,
+  tempObjectUrlToRevoke?: string | null,
+): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    let tempObjectUrl: string | null = null;
-
     const cleanup = () => {
-      if (tempObjectUrl) {
-        URL.revokeObjectURL(tempObjectUrl);
-        tempObjectUrl = null;
+      if (tempObjectUrlToRevoke) {
+        URL.revokeObjectURL(tempObjectUrlToRevoke);
       }
     };
-
     img.onload = () => {
       cleanup();
       resolve(img);
     };
-
     img.onerror = () => {
       cleanup();
       reject(new Error('Не удалось загрузить фотографию для отрисовки карточки'));
     };
-
-    if (source instanceof Blob) {
-      tempObjectUrl = URL.createObjectURL(source);
-      img.src = tempObjectUrl;
-      return;
-    }
-
-    const cleanUrl = String(source ?? '').trim();
-    if (!cleanUrl) {
-      reject(new Error('Пустой адрес фотографии'));
-      return;
-    }
-
-    if (!cleanUrl.startsWith('data:') && !cleanUrl.startsWith('blob:')) {
+    if (useAnonymousCors) {
       img.crossOrigin = 'anonymous';
     }
-    img.src = cleanUrl;
+    img.src = resolvedSrc;
   });
+}
+
+export async function loadCorsSafeImage(source: Blob | string): Promise<HTMLImageElement> {
+  if (source instanceof Blob) {
+    const tempObjectUrl = URL.createObjectURL(source);
+    return loadImageFromBlobOrUrl(tempObjectUrl, false, tempObjectUrl);
+  }
+
+  const cleanUrl = String(source ?? '').trim();
+  if (!cleanUrl) {
+    throw new Error('Пустой адрес фотографии');
+  }
+
+  if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:')) {
+    return loadImageFromBlobOrUrl(cleanUrl, false, null);
+  }
+
+  // Для внешних HTTP(S) ссылок сначала скачиваем Blob по CORS, исключая Tainted Canvas SecurityError
+  if (/^https?:\/\//i.test(cleanUrl) && typeof globalThis.fetch === 'function') {
+    try {
+      const response = await globalThis.fetch(cleanUrl, {
+        mode: 'cors',
+        credentials: 'omit',
+      });
+      if (response.ok) {
+        const fetchedBlob = await response.blob();
+        if (fetchedBlob.size > 0) {
+          const blobUrl = URL.createObjectURL(fetchedBlob);
+          return await loadImageFromBlobOrUrl(blobUrl, false, blobUrl);
+        }
+      }
+    } catch {
+      // Переходим к прямой загрузке с crossOrigin = 'anonymous'
+    }
+  }
+
+  return loadImageFromBlobOrUrl(cleanUrl, true, null);
 }
 
 function drawPhotoPlaceholder(
@@ -891,16 +914,60 @@ export async function renderAvitoCardToCanvas(
 }
 
 /**
- * Экспортирует текущий `<canvas>` в `Blob` (`image/png`).
+ * Освобождает видеопамять и буфер HTML5 `<canvas>` при закрытии модалки.
  */
-export function exportCanvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+export function releaseCanvasMemory(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (ctx && canvas.width > 0 && canvas.height > 0) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // Игнорируем ошибки освобождения холста в headless окружениях
+  }
+}
+
+function canvasToBlobRaw(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        resolve(blob);
-      } else {
-        reject(new Error('Не удалось сформировать PNG-изображение из Canvas'));
-      }
-    }, 'image/png');
+    try {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Не удалось сформировать PNG-изображение из Canvas'));
+        }
+      }, 'image/png');
+    } catch (err) {
+      reject(err);
+    }
   });
+}
+
+/**
+ * Экспортирует текущий `<canvas>` в `Blob` (`image/png`) с защитой от `SecurityError` (Tainted Canvas):
+ * если внешнее изображение вызвало CORS-блокировку чтения пикселей, автоматически перерисовывает
+ * карточку в чистый fallback-макет без внешнего фото и возвращает валидный PNG без падения.
+ */
+export async function exportCanvasToPngBlob(
+  canvas: HTMLCanvasElement,
+  fallbackOptions?: AvitoCardRenderOptions,
+): Promise<Blob> {
+  try {
+    return await canvasToBlobRaw(canvas);
+  } catch (err) {
+    const isSecurityErr =
+      err instanceof Error &&
+      (err.name === 'SecurityError' || /tainted|security|cross-origin/i.test(err.message));
+    if (isSecurityErr && fallbackOptions) {
+      await renderAvitoCardToCanvas(canvas, {
+        ...fallbackOptions,
+        image: null,
+      });
+      return canvasToBlobRaw(canvas);
+    }
+    throw err;
+  }
 }

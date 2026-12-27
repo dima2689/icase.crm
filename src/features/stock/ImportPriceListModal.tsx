@@ -27,6 +27,7 @@ import { Dropzone } from '@mantine/dropzone';
 import { notifications } from '@mantine/notifications';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
@@ -93,6 +94,7 @@ export function ImportPriceListModal({
 
   const [previewTab, setPreviewTab] = useState<'changed' | 'all' | 'unmatched'>('changed');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmDangerousPriceDrop, setConfirmDangerousPriceDrop] = useState<boolean>(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   // Сброс состояния при закрытии модалки
@@ -107,6 +109,7 @@ export function ImportPriceListModal({
       setMapping(EMPTY_MAPPING);
       setPreviewTab('changed');
       setSelectedIds(new Set());
+      setConfirmDangerousPriceDrop(false);
       setProgress(null);
     }
   }, [opened]);
@@ -127,6 +130,9 @@ export function ImportPriceListModal({
       .then((res) => {
         if (cancelled) return;
         setParsed(res);
+        if (res.detectedEncoding && res.detectedEncoding !== encoding) {
+          setEncoding(res.detectedEncoding);
+        }
         if (res.headers.length === 0 || res.rows.length === 0) {
           setParseError('Файл не содержит распознанных заголовков или строк с данными.');
         } else {
@@ -161,7 +167,7 @@ export function ImportPriceListModal({
   // Расчёт сопоставления и диффа цен
   const matchResult = useMemo(() => {
     if (!parsed || parsed.rows.length === 0) {
-      return { matched: [], unmatched: [], changedCount: 0 };
+      return { matched: [], unmatched: [], changedCount: 0, dangerousCount: 0 };
     }
     return matchAndCalculatePriceImport(parsed.rows, mapping, stockRows, {
       mode,
@@ -172,15 +178,16 @@ export function ImportPriceListModal({
     });
   }, [parsed, mapping, stockRows, mode, preferDiscountPrice, markupType, markupValue, rounding]);
 
-  // При переходе на шаг 3 или изменении правил выставляем галочки только у строк, где цена изменилась
+  // По умолчанию выбираем ТОЛЬКО безопасные изменённые строки (без падения > 40% и без цены 0 ₽)
   useEffect(() => {
     const next = new Set<string>();
     for (const row of matchResult.matched) {
-      if (row.hasChanged) {
+      if (row.selected) {
         next.add(row.product.productId);
       }
     }
     setSelectedIds(next);
+    setConfirmDangerousPriceDrop(false);
   }, [matchResult.matched]);
 
   const visibleMatchedRows = useMemo(() => {
@@ -195,6 +202,14 @@ export function ImportPriceListModal({
     [matchResult.matched, selectedIds],
   );
 
+  const selectedDangerousEntries = useMemo(
+    () => selectedEntries.filter((m) => m.isDangerousPriceDrop),
+    [selectedEntries],
+  );
+
+  const isBlockedByDangerousDrop =
+    selectedDangerousEntries.length > 0 && !confirmDangerousPriceDrop;
+
   const toggleRowSelection = (productId: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -208,21 +223,26 @@ export function ImportPriceListModal({
   };
 
   const toggleAllVisible = () => {
+    const selectableRows = confirmDangerousPriceDrop
+      ? visibleMatchedRows
+      : visibleMatchedRows.filter((r) => !r.isDangerousPriceDrop);
     const allSelected =
-      visibleMatchedRows.length > 0 &&
-      visibleMatchedRows.every((r) => selectedIds.has(r.product.productId));
+      selectableRows.length > 0 &&
+      selectableRows.every((r) => selectedIds.has(r.product.productId));
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (allSelected) {
         for (const r of visibleMatchedRows) next.delete(r.product.productId);
       } else {
-        for (const r of visibleMatchedRows) next.add(r.product.productId);
+        for (const r of selectableRows) next.add(r.product.productId);
       }
       return next;
     });
   };
 
-  const canProceedToStep2 = Boolean(file && parsed && parsed.headers.length > 0 && parsed.rows.length > 0 && !parsing);
+  const canProceedToStep2 = Boolean(
+    file && parsed && parsed.headers.length > 0 && parsed.rows.length > 0 && !parsing,
+  );
   const canProceedToStep3 = Boolean(
     canProceedToStep2 &&
       (mapping.sku || mapping.model) &&
@@ -234,7 +254,7 @@ export function ImportPriceListModal({
   );
 
   const handleApply = async () => {
-    if (selectedEntries.length === 0) return;
+    if (selectedEntries.length === 0 || isBlockedByDangerousDrop) return;
     setProgress({ done: 0, total: selectedEntries.length });
 
     try {
@@ -395,7 +415,10 @@ export function ImportPriceListModal({
                   </Text>
                   <Badge size="xs" variant="light" color="teal">
                     {parsed.fileType.toUpperCase()}
-                    {parsed.detectedDelimiter ? ` · разделитель «${parsed.detectedDelimiter === '\t' ? 'TAB' : parsed.detectedDelimiter}»` : ''}
+                    {parsed.detectedEncoding ? ` · ${parsed.detectedEncoding}` : ''}
+                    {parsed.detectedDelimiter
+                      ? ` · разделитель «${parsed.detectedDelimiter === '\t' ? 'TAB' : parsed.detectedDelimiter}»`
+                      : ''}
                   </Badge>
                 </Group>
                 <ScrollArea type="auto">
@@ -413,7 +436,15 @@ export function ImportPriceListModal({
                       {previewRows.map((row, idx) => (
                         <Table.Tr key={idx}>
                           {previewHeaders.map((h) => (
-                            <Table.Td key={h} style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <Table.Td
+                              key={h}
+                              style={{
+                                maxWidth: 220,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
                               {row[h] || '—'}
                             </Table.Td>
                           ))}
@@ -424,7 +455,7 @@ export function ImportPriceListModal({
                 </ScrollArea>
                 {isCsvOrTxt && (
                   <Text size="xs" c="dimmed" mt="xs">
-                    Если вместо русских букв отображаются «кракозябры», переключите кодировку на «Windows-1251 (1С / Excel)» выше — файл перечитается мгновенно.
+                    Кодировка UTF-8 и Windows-1251 (1С / Excel) распознаётся автоматически; при необходимости можно переключить вручную выше.
                   </Text>
                 )}
               </Paper>
@@ -592,6 +623,31 @@ export function ImportPriceListModal({
         {/* ================================================================= */}
         {activeStep === 2 && (
           <Stack gap="sm">
+            {matchResult.dangerousCount > 0 && (
+              <Alert
+                color="orange"
+                variant="light"
+                icon={<AlertTriangle size={16} />}
+                title={`Защита от опечатки в прайсе: обнаружено подозрительных цен (${matchResult.dangerousCount} поз.)`}
+                data-testid="dangerous-price-drop-alert"
+              >
+                <Stack gap={6}>
+                  <Text size="xs">
+                    У {matchResult.dangerousCount} поз. новая розничная цена упала более чем на 40%
+                    или равна 0 ₽. Чтобы исключить случайную продажу в убыток, галочки с этих строк
+                    сняты автоматически.
+                  </Text>
+                  <Checkbox
+                    size="xs"
+                    checked={confirmDangerousPriceDrop}
+                    onChange={(e) => setConfirmDangerousPriceDrop(e.currentTarget.checked)}
+                    data-testid="confirm-dangerous-price-drop-checkbox"
+                    label="Подтверждаю перезапись выбранных позиций со снижением цены > 40% или ценой 0 ₽"
+                  />
+                </Stack>
+              </Alert>
+            )}
+
             <Tabs
               value={previewTab}
               onChange={(v) => setPreviewTab((v as 'changed' | 'all' | 'unmatched') || 'changed')}
@@ -651,12 +707,26 @@ export function ImportPriceListModal({
                       ) : (
                         visibleMatchedRows.map((row) => {
                           const isChecked = selectedIds.has(row.product.productId);
-                          const deltaToShow = mode === 'cost_only' ? (row.purchaseDelta ?? 0) : row.retailDelta;
-                          const deltaColor = deltaToShow > 0 ? 'red' : deltaToShow < 0 ? 'teal' : 'gray';
+                          const deltaToShow =
+                            mode === 'cost_only' ? (row.purchaseDelta ?? 0) : row.retailDelta;
+                          const deltaColor = row.isDangerousPriceDrop
+                            ? 'orange'
+                            : deltaToShow > 0
+                              ? 'red'
+                              : deltaToShow < 0
+                                ? 'teal'
+                                : 'gray';
                           const deltaSign = deltaToShow > 0 ? '+' : '';
 
                           return (
-                            <Table.Tr key={row.product.productId}>
+                            <Table.Tr
+                              key={row.product.productId}
+                              style={
+                                row.isDangerousPriceDrop
+                                  ? { backgroundColor: '#FFFBEB' }
+                                  : undefined
+                              }
+                            >
                               <Table.Td>
                                 <Checkbox
                                   checked={isChecked}
@@ -690,11 +760,15 @@ export function ImportPriceListModal({
                               <Table.Td style={{ whiteSpace: 'nowrap' }} className="tabular-nums">
                                 <Group gap={4} wrap="nowrap">
                                   <Text size="xs" c="dimmed">
-                                    {row.oldPurchasePrice != null ? formatMoney(row.oldPurchasePrice) : '—'}
+                                    {row.oldPurchasePrice != null
+                                      ? formatMoney(row.oldPurchasePrice)
+                                      : '—'}
                                   </Text>
                                   <ArrowRight size={12} color="#94A3B8" />
                                   <Text size="xs" fw={600}>
-                                    {row.newPurchasePrice != null ? formatMoney(row.newPurchasePrice) : '—'}
+                                    {row.newPurchasePrice != null
+                                      ? formatMoney(row.newPurchasePrice)
+                                      : '—'}
                                   </Text>
                                 </Group>
                               </Table.Td>
@@ -704,19 +778,42 @@ export function ImportPriceListModal({
                                     {formatMoney(row.oldRetailPrice)}
                                   </Text>
                                   <ArrowRight size={12} color="#94A3B8" />
-                                  <Text size="xs" fw={700}>
+                                  <Text
+                                    size="xs"
+                                    fw={700}
+                                    c={row.isDangerousPriceDrop ? 'red.7' : undefined}
+                                  >
                                     {formatMoney(row.newRetailPrice)}
                                   </Text>
                                 </Group>
-                                {row.usedDiscountPrice && (
-                                  <Badge size="xs" variant="light" color="violet" mt={2}>
-                                    Акция
-                                  </Badge>
-                                )}
+                                <Group gap={4} mt={2} wrap="wrap">
+                                  {row.usedDiscountPrice && (
+                                    <Badge size="xs" variant="light" color="violet">
+                                      Акция
+                                    </Badge>
+                                  )}
+                                  {row.isDangerousPriceDrop && (
+                                    <Badge
+                                      size="xs"
+                                      variant="filled"
+                                      color="orange"
+                                      data-testid="dangerous-drop-row-badge"
+                                    >
+                                      {row.dangerousDropReason === 'zero_price'
+                                        ? 'Цена 0 ₽ — проверьте'
+                                        : `Падение −${Math.round(row.dangerousDropPercent)}% (>40%)`}
+                                    </Badge>
+                                  )}
+                                </Group>
                               </Table.Td>
                               <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                                <Badge size="sm" variant="light" color={deltaColor} className="tabular-nums">
-                                  {Math.abs(deltaToShow) < 0.01
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color={deltaColor}
+                                  className="tabular-nums"
+                                >
+                                  {Math.abs(deltaToShow) < 0.01 && !row.isDangerousPriceDrop
                                     ? 'Без изм.'
                                     : `${deltaSign}${formatMoney(deltaToShow)}`}
                                 </Badge>
@@ -758,10 +855,14 @@ export function ImportPriceListModal({
                             <Table.Td>{u.sourceSku || '—'}</Table.Td>
                             <Table.Td>{u.sourceModel || '—'}</Table.Td>
                             <Table.Td className="tabular-nums">
-                              {u.parsedPurchasePrice != null ? formatMoney(u.parsedPurchasePrice) : '—'}
+                              {u.parsedPurchasePrice != null
+                                ? formatMoney(u.parsedPurchasePrice)
+                                : '—'}
                             </Table.Td>
                             <Table.Td className="tabular-nums">
-                              {u.parsedRetailPrice != null ? formatMoney(u.parsedRetailPrice) : '—'}
+                              {u.parsedRetailPrice != null
+                                ? formatMoney(u.parsedRetailPrice)
+                                : '—'}
                             </Table.Td>
                           </Table.Tr>
                         ))
@@ -822,7 +923,7 @@ export function ImportPriceListModal({
                 size={isMobile ? 'md' : 'sm'}
                 leftSection={<CheckCircle2 size={16} />}
                 loading={importMutation.isPending}
-                disabled={selectedEntries.length === 0}
+                disabled={selectedEntries.length === 0 || isBlockedByDangerousDrop}
                 onClick={() => void handleApply()}
               >
                 Обновить цены ({selectedEntries.length})

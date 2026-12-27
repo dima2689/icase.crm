@@ -35,6 +35,7 @@ import {
   extractAvitoConditionBadge,
   extractAvitoSubtitleFromRow,
   loadCorsSafeImage,
+  releaseCanvasMemory,
   renderAvitoCardToCanvas,
   type AvitoCardFormat,
 } from './avitoCardCanvas';
@@ -115,8 +116,21 @@ export function AvitoCardGeneratorModal({
   }, []);
 
   useEffect(() => {
+    if (!opened) {
+      if (photoOptionsRef.current.length > 0) {
+        revokePhotoThumbs(photoOptionsRef.current);
+        setPhotoOptions([]);
+      }
+      setLoadedImage(null);
+      releaseCanvasMemory(canvasRef.current);
+    }
+  }, [opened, revokePhotoThumbs]);
+
+  useEffect(() => {
+    const canvasEl = canvasRef.current;
     return () => {
       revokePhotoThumbs(photoOptionsRef.current);
+      releaseCanvasMemory(canvasEl);
     };
   }, [revokePhotoThumbs]);
 
@@ -320,7 +334,20 @@ export function AvitoCardGeneratorModal({
       throw new Error('Холст предпросмотра ещё не инициализирован');
     }
     await redrawCanvas();
-    return exportCanvasToPngBlob(canvas);
+    return exportCanvasToPngBlob(canvas, {
+      format,
+      title,
+      priceRub,
+      batteryPercent,
+      conditionBadge,
+      subtitle,
+      image: null,
+      showWarranty,
+      showDataTransfer,
+      showAddress,
+      showBatteryBadge,
+      addressText: storeAddressLabel,
+    });
   };
 
   const handleDownloadPng = async () => {
@@ -525,7 +552,7 @@ export function AvitoCardGeneratorModal({
 
                     <FileButton
                       onChange={handleUploadLocalFile}
-                      accept="image/png,image/jpeg,image/webp"
+                      accept="image/jpeg,image/png,image/webp"
                     >
                       {(props) => (
                         <Button

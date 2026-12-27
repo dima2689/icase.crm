@@ -3,6 +3,13 @@ import { supabase } from '../api/client';
 import type { UploadedDevicePhoto } from '../api/types';
 import { generateUuid } from './format';
 
+export const IOS_SAFE_IMAGE_ACCEPT_STRING = 'image/jpeg,image/png,image/webp';
+export const IOS_SAFE_IMAGE_ACCEPT_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
 export type ImageCompressionPreset = 'stock' | 'telegram';
 
 export interface CompressionPresetConfig {
@@ -78,9 +85,15 @@ function isJpegFile(file: File): boolean {
   return /\.(jpe?g)$/i.test(file.name || '');
 }
 
+export function isHeicOrHeifFile(file: Pick<File, 'name' | 'type'>): boolean {
+  const type = (file.type || '').toLowerCase();
+  if (type === 'image/heic' || type === 'image/heif') return true;
+  return /\.(hei[cf])$/i.test(file.name || '');
+}
+
 /**
  * Сжимает одно фото устройства в JPEG с сохранением корректной EXIF-ориентации.
- * При сбое сжатия (например, нестандартный формат) безопасно возвращает исходный файл до 10 МБ.
+ * При передаче неподдерживаемого HEIC/HEIF без автоконвертации iOS выбрасывает понятную ошибку без зависания формы.
  */
 export async function compressDevicePhoto(
   file: File,
@@ -123,6 +136,11 @@ export async function compressDevicePhoto(
   }
 
   if (!compressedBlob) {
+    if (isHeicOrHeifFile(file)) {
+      throw new Error(
+        `Файл «${file.name}» в формате HEIC/HEIF не поддерживается напрямую. Выберите фото через кнопку загрузки (iOS сконвертирует его в JPEG) или сохраните снимок в JPEG/PNG.`,
+      );
+    }
     if (originalSize <= FALLBACK_MAX_ORIGINAL_BYTES) {
       return {
         file,

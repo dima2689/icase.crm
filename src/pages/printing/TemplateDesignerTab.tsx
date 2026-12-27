@@ -724,7 +724,6 @@ export function TemplateDesignerTab({
   useEffect(() => {
     if (editorMode !== 'preview' || !isActive) return;
     let cancelled = false;
-    let createdUrl: string | null = null;
 
     const buildPreview = async () => {
       setPreviewGenerating(true);
@@ -735,10 +734,14 @@ export function TemplateDesignerTab({
           fillA4Sheet: true,
         });
         if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
+        const nextUrl = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
         setPreviewPdfUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return createdUrl;
+          if (prev && prev !== nextUrl) URL.revokeObjectURL(prev);
+          return nextUrl;
         });
       } catch (err) {
         if (!cancelled) {

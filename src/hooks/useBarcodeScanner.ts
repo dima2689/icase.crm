@@ -1,5 +1,13 @@
 import { useEffect, useRef } from 'react';
 import type { ReceivingTrackingType } from '../api/types';
+import {
+  cleanHardwareScan,
+  isFocusedInteractiveButton,
+  stripScannerControlChars,
+  suppressGhostButtonClick,
+} from '../core/scanner/cleanHardwareScan';
+import { playScanError, playScanSuccess, playScanWarning } from '../utils/scannerAudio';
+import { SCANNER_MAX_INTER_KEY_MS } from '../utils/scannerNormalizer';
 
 export interface BarcodeLookupProduct {
   id: string;
@@ -13,12 +21,6 @@ export interface ClassifiedScanResult<T extends BarcodeLookupProduct = BarcodeLo
   cleanCode: string;
   matchedProduct: T | null;
 }
-
-import { playScanError, playScanSuccess, playScanWarning } from '../utils/scannerAudio';
-import {
-  normalizeScannerCode,
-  SCANNER_MAX_INTER_KEY_MS,
-} from '../utils/scannerNormalizer';
 
 /**
  * Короткий звуковой отклик сканера на базе Web Audio API (с учётом настройки вкл/выкл звука).
@@ -50,6 +52,12 @@ export function decodePhysicalScannerChar(
   const { key, code, shiftKey } = event;
   if (!key || key.length !== 1) return null;
 
+  // Управляющие ASCII-коды (GS1 \x1D, \x1E, \t, \r, \n) отфильтровываются без сброса буфера
+  const charCode = key.charCodeAt(0);
+  if (charCode <= 0x1f || charCode === 0x7f) {
+    return '';
+  }
+
   // Сохраняем '/' (включая Shift+Digit7 на русской раскладке ОС) и '-'/'_' без искажения в цифру
   if (key === '/' || key === '-' || key === '_') {
     return key;
@@ -75,16 +83,14 @@ export function decodePhysicalScannerChar(
  * Очищает отсканированную строку от пробелов, переносов и невидимых символов сканера.
  */
 export function sanitizeScannedRawCode(raw: string): string {
-  return String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
-    .trim();
+  return stripScannerControlChars(raw);
 }
 
 /**
  * Авто-определение режима приёмки по отсканированному коду:
  * 1) Точное совпадение со штрихкодом (EAN-13 / EAN-8 / UPC / внутренний штрихкод) товара в каталоге -> 'quantity'
  * 2) Ровно 15 цифр -> 'imei'
- * 3) Буквенно-цифровой код 6–20 символов -> 'serial' (S/N Apple, Dyson, MacBook и т.д.)
+ * 3) Буквенно-цифровой код 6–24 символов -> 'serial' (S/N Apple, Dyson, MacBook и т.д. со срезанием префиксов S / 1P)
  */
 export function classifyScannedCode<T extends BarcodeLookupProduct>(
   rawCode: string,
@@ -93,7 +99,11 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
   const sanitized = sanitizeScannedRawCode(rawCode);
   if (!sanitized) return null;
 
-  const compactUpper = normalizeScannerCode(sanitized.replace(/\s+/g, ''), { strictLatinField: true });
+  const compactUpper = cleanHardwareScan(sanitized.replace(/\s+/g, ''), {
+    field: 'auto',
+    strictLatinField: true,
+  });
+  if (!compactUpper) return null;
 
   const digitsOnly = compactUpper.replace(/\D+/g, '');
   const onlyDigitsAndHyphens = /^[\d\-]+$/.test(compactUpper);
@@ -101,7 +111,10 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
   // 1. Проверяем совпадение по штрихкоду аксессуара / товара в каталоге (EAN-13, EAN-8, UPC-A и др.)
   const barcodeMatch = products.find((p) => {
     if (!p.barcode) return false;
-    const normBarcode = p.barcode.replace(/\s+/g, '').toUpperCase();
+    const normBarcode = cleanHardwareScan(p.barcode.replace(/\s+/g, ''), {
+      field: 'auto',
+      strictLatinField: true,
+    });
     return normBarcode.length > 0 && normBarcode === compactUpper;
   });
   if (barcodeMatch && !barcodeMatch.trackSerial) {
@@ -121,7 +134,7 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
     };
   }
 
-  // 3. Штрихкод EAN-13 / EAN-8 / UPC-A (8, 12, 13, 14 цифр), если совпал с любым товаром или выглядит как EAN-13 (460..., 190..., 194..., 693...)
+  // 3. Штрихкод EAN-13 / EAN-8 / UPC-A (8, 12, 13, 14 цифр), если совпал с любым товаром или выглядит как EAN-13
   if (barcodeMatch) {
     return {
       mode: 'quantity',
@@ -137,8 +150,11 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
     };
   }
 
-  // 4. Буквенно-цифровой серийный номер S/N (6–20 символов, также допускаем до 30 для длинных S/N)
-  const cleanSerial = compactUpper.replace(/^1P(?=[A-Z0-9]{8,})/, '');
+  // 4. Буквенно-цифровой серийный номер S/N (6–24 символов) со срезанием заводского S / 1P
+  const cleanSerial = cleanHardwareScan(compactUpper, {
+    field: 'serial',
+    strictLatinField: true,
+  });
   if (
     cleanSerial.length >= 6 &&
     cleanSerial.length <= 24 &&
@@ -157,7 +173,7 @@ export function classifyScannedCode<T extends BarcodeLookupProduct>(
 export interface UseBarcodeScannerOptions {
   enabled: boolean;
   onScan: (code: string) => void;
-  /** Максимальный интервал между нажатиями аппаратного сканера (мс), по умолчанию 50мс */
+  /** Максимальный интервал между нажатиями аппаратного сканера (мс), по умолчанию 45мс */
   maxInterKeyMs?: number;
   /** Минимальная длина штрихкода / S/N / IMEI, по умолчанию 6 символов */
   minLength?: number;
@@ -190,8 +206,9 @@ function rollbackLeakedInputSuffix(el: Element | null, leakedRaw: string): void 
 
 /**
  * Глобальный перехватчик USB / Bluetooth HID-сканера штрихкодов.
- * Активен при `enabled = true`, перехватывает серии быстрых нажатий (< 50мс) + Enter
- * независимо от того, где находится фокус, не мешая обычному ручному вводу в полях.
+ * Активен при `enabled = true`, перехватывает серии быстрых нажатий (< 45мс) + Enter
+ * независимо от того, где находится фокус, и гарантированно защищает сфокусированные
+ * кнопки (`<button>`, «Оплатить», «Пробить чек», «Списать») от случайного нажатия.
  */
 export function useBarcodeScanner({
   enabled,
@@ -221,19 +238,55 @@ export function useBarcodeScanner({
         return;
       }
 
-      const now = typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : performance.now();
+      const now =
+        typeof event.timeStamp === 'number' && event.timeStamp > 0
+          ? event.timeStamp
+          : performance.now();
 
       if (event.key === 'Shift' || event.key === 'CapsLock') {
         return;
       }
 
+      // Игнорируем управляющие GS1-символы (FNC1 / GS \x1D / RS \x1E) без сброса накопленного буфера
+      if (
+        event.key === 'GroupSeparator' ||
+        (event.key.length === 1 &&
+          (event.key.charCodeAt(0) <= 0x1f || event.key.charCodeAt(0) === 0x7f))
+      ) {
+        return;
+      }
+
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const focusedOnButton = isFocusedInteractiveButton(activeEl);
+
       if (event.key === 'Enter' || event.key === 'Tab') {
         const delta = lastTs > 0 ? now - lastTs : Infinity;
-        const candidate = normalizeScannerCode(decodedBuffer, { interKeyMs: 10, strictLatinField: true });
+        const burstLen = decodedBuffer.length;
+        const candidate = cleanHardwareScan(decodedBuffer, {
+          field: 'auto',
+          interKeyMs: 10,
+          strictLatinField: true,
+        });
         const leakedRaw = rawTypedBuffer;
         resetBuffer();
 
-        const activeEl = document.activeElement;
+        const isRapidBurst = burstLen >= 2 && delta <= Math.max(maxInterKeyMs * 2.2, 95);
+
+        // Защита от случайного нажатия кнопок («Оплатить», «Пробить чек», «Списать»):
+        // любой быстрый пакет символов со сканера + завершающий Enter перехватывается до клика кнопки!
+        if (focusedOnButton && isRapidBurst) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (typeof event.stopImmediatePropagation === 'function') {
+            event.stopImmediatePropagation();
+          }
+          suppressGhostButtonClick(activeEl);
+          if (candidate.length >= minLength) {
+            onScanRef.current(candidate);
+          }
+          return;
+        }
+
         // Если фокус уже в специализированном поле сканера — оно само обрабатывает полный код без обрезки буфера
         if (
           activeEl &&
@@ -245,6 +298,7 @@ export function useBarcodeScanner({
         // Защита от отсечения начала кода при быстром вводе в текстовое поле
         if (
           activeEl instanceof HTMLInputElement &&
+          !focusedOnButton &&
           activeEl.value.trim().length > candidate.length
         ) {
           return;
@@ -260,6 +314,9 @@ export function useBarcodeScanner({
       }
 
       const ch = decodePhysicalScannerChar(event);
+      if (ch === '') {
+        return;
+      }
       if (!ch) {
         resetBuffer();
         return;
@@ -270,6 +327,11 @@ export function useBarcodeScanner({
         decodedBuffer += ch;
         rawTypedBuffer += event.key;
         lastTs = now;
+        // Если во время быстрого скана пришёл пробел на сфокусированной кнопке — блокируем активацию кнопки пробелом
+        if (focusedOnButton && ch === ' ' && decodedBuffer.length >= 2) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
       } else {
         decodedBuffer = ch;
         rawTypedBuffer = event.key;

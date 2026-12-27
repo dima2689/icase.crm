@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
 import { SafeSelect } from '../../core/ui';
 import {
   Alert,
@@ -268,8 +273,18 @@ export function TradeInCalculatorModal({
     return warehouseOptions[0]?.value ?? '';
   }, [currentStore, operationalWarehouses, warehouseOptionSet, warehouseOptions]);
 
+  const buyoutOperationIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : generateUuid(),
+  );
+
   useEffect(() => {
     if (!opened) return;
+    buyoutOperationIdRef.current =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : generateUuid();
     void preloadGsmaTacDatabase();
     void syncServerDeviceHints();
   }, [opened]);
@@ -882,10 +897,14 @@ export function TradeInCalculatorModal({
     const resolvedCategoryId = resolveUsedCategoryId(fullDeviceTitle);
 
     setSubmittingMode(mode);
+    const currentBuyoutOpId = buyoutOperationIdRef.current;
     try {
-      const receiveRes = await receiveMutation.mutateAsync({
-        requestId: generateUuid(),
-        warehouseId: targetWarehouseId,
+      const receiveRes = await executeIdempotentOperation(
+        currentBuyoutOpId,
+        () =>
+          receiveMutation.mutateAsync({
+            requestId: currentBuyoutOpId,
+            warehouseId: targetWarehouseId,
         sourceKind: 'buyout',
         supplierId: null,
         comment: `Trade-In ${docNumber}${values.sellerName.trim() ? ` · ${values.sellerName.trim()}` : ''}`,
@@ -907,7 +926,11 @@ export function TradeInCalculatorModal({
             retailPrice: effectiveRetailRub,
           },
         ],
-      });
+      }),
+        { kind: 'tradein_buyout', onDuplicate: 'return-cached' },
+      );
+
+      buyoutOperationIdRef.current = createOperationId();
 
       learnDeviceFromReceipt({
         imei: trackingType === 'imei' ? normalizedCode : undefined,
@@ -986,6 +1009,11 @@ export function TradeInCalculatorModal({
         void printTradeInContractA4([printData], { silentNotifications: true });
       }
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        buyoutOperationIdRef.current = createOperationId();
+        onClose();
+        return;
+      }
       playScanError();
       notifications.show({
         color: 'red',

@@ -1,4 +1,9 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import {
+  createOperationId,
+  executeIdempotentOperation,
+  isDuplicateOperationError,
+} from '../../core/api/idempotencyGuard';
 import { SafeSelect } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
@@ -379,7 +384,7 @@ export function PosScreen({
   const [isCartBumping, setIsCartBumping] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
-  const requestIdRef = useRef<string>(generateUuid());
+  const requestIdRef = useRef<string>(createOperationId());
   const lastDraftSignatureRef = useRef<string>('');
 
   const { online } = useCrmNetworkStatus();
@@ -463,7 +468,7 @@ export function PosScreen({
 
   if (draftSignature !== lastDraftSignatureRef.current && !createSaleMutation.isPending) {
     lastDraftSignatureRef.current = draftSignature;
-    requestIdRef.current = generateUuid();
+    requestIdRef.current = createOperationId();
   }
 
   useEffect(() => {
@@ -1803,9 +1808,13 @@ export function PosScreen({
       ];
     }
 
+    const currentSaleOpId = requestIdRef.current;
     try {
-      const receipt = await createSaleMutation.mutateAsync({
-        requestId: requestIdRef.current,
+      const receipt = await executeIdempotentOperation(
+        currentSaleOpId,
+        () =>
+          createSaleMutation.mutateAsync({
+            requestId: currentSaleOpId,
         point: currentStore,
         shiftId: currentShift?.id ?? null,
         requireShift,
@@ -1862,7 +1871,11 @@ export function PosScreen({
             : null,
         changeAmount: fromKopeks(computed.changeKopeks),
         preorderCheckout: activePreorderCheckout,
-      });
+      }),
+        { kind: 'pos_sale', onDuplicate: 'return-cached' },
+      );
+
+      requestIdRef.current = createOperationId();
 
       notifications.show({
         color: 'teal',
@@ -1927,6 +1940,15 @@ export function PosScreen({
       setMobileCartOpen(false);
       setCompletedReceipt(receipt);
     } catch (err) {
+      if (isDuplicateOperationError(err)) {
+        requestIdRef.current = createOperationId();
+        notifications.show({
+          color: 'blue',
+          title: 'Чек уже был проведён',
+          message: 'Повторное списание заблокировано защитой идемпотентности.',
+        });
+        return;
+      }
       notifications.show({
         color: 'red',
         title: 'Ошибка проведения продажи',
@@ -1976,7 +1998,7 @@ export function PosScreen({
     setEditingItemIndex(null);
     setClientOpen(false);
     setTradeInOpen(false);
-    requestIdRef.current = generateUuid();
+    requestIdRef.current = createOperationId();
   };
 
   const handleStartNewReceipt = () => {
@@ -3142,6 +3164,19 @@ export function PosScreen({
               </Text>
             </Group>
           </Stack>
+
+          {isSplitBlocked && totals.splitBlockHint && (
+            <Text
+              size="11px"
+              fw={600}
+              c="red.7"
+              ta="center"
+              className="tabular-nums"
+              data-testid="pos-split-block-hint"
+            >
+              {totals.splitBlockHint}
+            </Text>
+          )}
 
           <Tooltip disabled={online} label="Нет подключения к интернету" withArrow>
             <Box component="span" style={{ display: 'block', width: '100%' }}>

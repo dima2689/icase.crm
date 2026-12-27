@@ -47,10 +47,17 @@ import {
   type MarketingExportConfig,
 } from '../marketing/marketingConfig';
 import {
+  getExtProxyAuthHeaders,
+  isServerExtProxyPreferred,
+} from '../../utils/extProxyAuth';
+import {
+  escapeTelegramHtml,
+  EXT_TELEGRAM_PROXY_BASE,
   loadTelegramAlertsConfig,
   saveTelegramAlertsConfig,
   TELEGRAM_ALERTS_STORAGE_KEY,
   TELEGRAM_ALERTS_UPDATED_EVENT,
+  validateTelegramChatTargets,
   type TelegramAlertsConfig,
 } from '../notifications/telegramBotService';
 import type { PrintTemplateRecord, QzRoutingSettings } from '../printing/types';
@@ -612,6 +619,7 @@ export function exportCrmBackup(options?: { includeSecrets?: boolean }): {
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
+  recordCrmBackupCompleted();
   return { backup, filename };
 }
 
@@ -1709,4 +1717,301 @@ export function applyCrmBackup(
   }
 
   return { appliedSectionsCount };
+}
+
+export const CRM_BACKUP_REMINDER_STORAGE_KEY = 'crm_backup_reminder_state_v1';
+export const BACKUP_REMINDER_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface CrmBackupReminderStateV1 {
+  lastBackupAt: string | null;
+  lastBackedUpLearnedCount: number;
+  lastReminderAt: string | null;
+}
+
+/**
+ * Подсчитывает общее число обученных записей сканера (EAN/MPN + TAC + память быстрой приёмки).
+ */
+export function countTotalLearnedScannerRecords(): number {
+  const learnedEan = normalizeLearnedEanMap(
+    readJsonFromLocalStorage<unknown>(LEARNED_EAN_STORAGE_KEY),
+  );
+  const learnedTac = normalizeLearnedTacMap(
+    readJsonFromLocalStorage<unknown>(LEARNED_TAC_STORAGE_KEY),
+  );
+  const customTac = readJsonFromLocalStorage<Record<string, CustomTacEntry>>(
+    CUSTOM_TAC_STORAGE_KEY,
+  );
+  const quickMem = readJsonFromLocalStorage<Record<string, QuickReceiveMemoryRecord>>(
+    QUICK_RECEIVE_MEMORY_KEY,
+  );
+
+  const eanCount = Object.keys(learnedEan).length;
+  const tacCount = Object.keys(learnedTac).length;
+  const customCount = customTac && isPlainRecord(customTac) ? Object.keys(customTac).length : 0;
+  const quickCount = quickMem && isPlainRecord(quickMem) ? Object.keys(quickMem).length : 0;
+
+  return eanCount + tacCount + customCount + quickCount;
+}
+
+export function loadBackupReminderState(): CrmBackupReminderStateV1 {
+  const raw = readJsonFromLocalStorage<Partial<CrmBackupReminderStateV1>>(
+    CRM_BACKUP_REMINDER_STORAGE_KEY,
+  );
+  return {
+    lastBackupAt: typeof raw?.lastBackupAt === 'string' ? raw.lastBackupAt : null,
+    lastBackedUpLearnedCount: Math.max(0, Number(raw?.lastBackedUpLearnedCount) || 0),
+    lastReminderAt: typeof raw?.lastReminderAt === 'string' ? raw.lastReminderAt : null,
+  };
+}
+
+export function recordCrmBackupCompleted(nowMs: number = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  const nowIso = new Date(nowMs).toISOString();
+  const nextState: CrmBackupReminderStateV1 = {
+    lastBackupAt: nowIso,
+    lastBackedUpLearnedCount: countTotalLearnedScannerRecords(),
+    lastReminderAt: nowIso,
+  };
+  try {
+    window.localStorage.setItem(CRM_BACKUP_REMINDER_STORAGE_KEY, JSON.stringify(nextState));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export interface WeeklyBackupReminderEvaluation {
+  shouldRemind: boolean;
+  currentLearnedCount: number;
+  addedLearnedCount: number;
+  daysSinceLastBackup: number | null;
+}
+
+/**
+ * Тихое напоминание раз в 7 дней о необходимости сделать резервную копию,
+ * если база обученных штрихкодов / TAC выросла с момента последнего бэкапа.
+ */
+export function evaluateWeeklyBackupReminder(
+  nowMs: number = Date.now(),
+): WeeklyBackupReminderEvaluation {
+  const state = loadBackupReminderState();
+  const currentLearnedCount = countTotalLearnedScannerRecords();
+  const addedLearnedCount = Math.max(0, currentLearnedCount - state.lastBackedUpLearnedCount);
+
+  const lastBackupMs = state.lastBackupAt ? Date.parse(state.lastBackupAt) : NaN;
+  const lastReminderMs = state.lastReminderAt ? Date.parse(state.lastReminderAt) : NaN;
+
+  const daysSinceLastBackup = Number.isFinite(lastBackupMs)
+    ? Math.max(0, Math.floor((nowMs - lastBackupMs) / (24 * 60 * 60 * 1000)))
+    : null;
+
+  if (addedLearnedCount <= 0) {
+    return {
+      shouldRemind: false,
+      currentLearnedCount,
+      addedLearnedCount: 0,
+      daysSinceLastBackup,
+    };
+  }
+
+  const backupDue =
+    !Number.isFinite(lastBackupMs) || nowMs - lastBackupMs >= BACKUP_REMINDER_INTERVAL_MS;
+  const reminderDue =
+    !Number.isFinite(lastReminderMs) || nowMs - lastReminderMs >= BACKUP_REMINDER_INTERVAL_MS;
+
+  return {
+    shouldRemind: backupDue && reminderDue,
+    currentLearnedCount,
+    addedLearnedCount,
+    daysSinceLastBackup,
+  };
+}
+
+export function markWeeklyBackupReminderShown(nowMs: number = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  const prev = loadBackupReminderState();
+  const next: CrmBackupReminderStateV1 = {
+    ...prev,
+    lastReminderAt: new Date(nowMs).toISOString(),
+  };
+  try {
+    window.localStorage.setItem(CRM_BACKUP_REMINDER_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function isOwnerTelegramBackupConfigured(): boolean {
+  const tg = loadTelegramAlertsConfig();
+  const { validIds } = validateTelegramChatTargets(tg.chatId);
+  if (validIds.length === 0) return false;
+  const marketing = loadMarketingConfig();
+  const hasDirectToken = Boolean(
+    tg.botToken.trim() || marketing.customBotToken.trim(),
+  );
+  return Boolean(hasDirectToken || tg.hasServerBotToken || isServerExtProxyPreferred());
+}
+
+export interface SendBackupToTelegramOptions {
+  includeSecrets?: boolean;
+  storeName?: string;
+  fetcher?: typeof fetch;
+}
+
+export interface SendBackupToTelegramResult {
+  ok: boolean;
+  filename: string;
+  sentCount: number;
+  error?: string;
+}
+
+function isProxyRouteUnavailable(res: Response, rawBody: string): boolean {
+  const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+  const trimmed = rawBody.trim();
+  if (ct.includes('text/html') || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
+    return true;
+  }
+  if (res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504) {
+    return true;
+  }
+  if (res.status === 404 && !(trimmed.startsWith('{') && trimmed.includes('"error_code"'))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Отправляет полный JSON-файл резервной копии настроек кассы и обученной базы сканера
+ * в личный чат владельца в Telegram через метод `sendDocument` (1-Click Cloud Backup).
+ */
+export async function sendCrmBackupToOwnerTelegram(
+  options?: SendBackupToTelegramOptions,
+): Promise<SendBackupToTelegramResult> {
+  const includeSecrets = options?.includeSecrets ?? true;
+  const fetcher = options?.fetcher ?? globalThis.fetch;
+  const tg = loadTelegramAlertsConfig();
+  const marketing = loadMarketingConfig();
+
+  const { validIds } = validateTelegramChatTargets(tg.chatId);
+  if (validIds.length === 0) {
+    return {
+      ok: false,
+      filename: '',
+      sentCount: 0,
+      error: 'Не указан Chat ID владельца в разделе «Настройки → Telegram».',
+    };
+  }
+
+  const token = (tg.botToken.trim() || marketing.customBotToken.trim());
+  const preferProxy = isServerExtProxyPreferred();
+  const directBase = token ? `https://api.telegram.org/bot${token}` : '';
+  const baseCandidates =
+    preferProxy || !directBase
+      ? [EXT_TELEGRAM_PROXY_BASE, ...(directBase ? [directBase] : [])]
+      : [directBase, EXT_TELEGRAM_PROXY_BASE];
+
+  const backup = buildCrmBackupPayload({ includeSecrets });
+  const now = new Date();
+  const filename = formatBackupFilenameTimestamp(now);
+  const jsonText = JSON.stringify(backup, null, 2);
+  const learnedTotal = countTotalLearnedScannerRecords();
+  const templatesTotal = backup.sections.pdfmeTemplates?.templates.length ?? 0;
+
+  const storeLine = options?.storeName?.trim()
+    ? `\n📍 Точка: <b>${escapeTelegramHtml(options.storeName.trim())}</b>`
+    : '';
+  const secretsLine = includeSecrets
+    ? '🔑 Секретные токены: <b>включены</b>'
+    : '🔒 Секретные токены: <b>скрыты</b>';
+  const caption =
+    `🗄 <b>Резервная копия настроек iCase CRM</b>${storeLine}` +
+    `\n📄 Файл: <code>${escapeTelegramHtml(filename)}</code>` +
+    `\n🧠 Обученная база сканера (EAN/TAC): <b>${learnedTotal} зап.</b>` +
+    `\n🖨 Шаблоны печати pdfme: <b>${templatesTotal} шт.</b>` +
+    `\n${secretsLine}`;
+
+  let sentCount = 0;
+  let lastError = 'Не удалось отправить файл в Telegram. Проверьте токен бота и Chat ID.';
+
+  for (const chatId of validIds) {
+    let deliveredForChat = false;
+
+    for (let idx = 0; idx < baseCandidates.length; idx += 1) {
+      const base = baseCandidates[idx];
+      const isProxy = base.startsWith('/');
+
+      const formData = new FormData();
+      formData.append('chat_id', chatId);
+      formData.append('parse_mode', 'HTML');
+      formData.append('caption', caption);
+      const fileBlob = new Blob([jsonText], { type: 'application/json' });
+      formData.append('document', fileBlob, filename);
+
+      try {
+        const proxyHeaders = isProxy ? await getExtProxyAuthHeaders() : {};
+        const res = await fetcher(`${base}/sendDocument`, {
+          method: 'POST',
+          ...(Object.keys(proxyHeaders).length > 0 ? { headers: proxyHeaders } : {}),
+          body: formData,
+        });
+        const rawText = await res.text();
+
+        if (
+          isProxy &&
+          (isProxyRouteUnavailable(res, rawText) ||
+            ((res.status === 401 || res.status === 403) && Boolean(token)))
+        ) {
+          if (idx + 1 < baseCandidates.length) {
+            continue;
+          }
+          if (!token) {
+            lastError =
+              'Не задан Bot Token в настройках Telegram (и серверный прокси /ext/telegram недоступен).';
+            break;
+          }
+        }
+
+        let parsed: { ok?: boolean; description?: string } = {};
+        try {
+          parsed = rawText ? (JSON.parse(rawText) as { ok?: boolean; description?: string }) : {};
+        } catch {
+          parsed = {};
+        }
+
+        if (res.ok && parsed.ok) {
+          deliveredForChat = true;
+          sentCount += 1;
+          break;
+        }
+
+        lastError = parsed.description
+          ? `Ошибка Telegram API: ${parsed.description}`
+          : `HTTP ${res.status}`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Сетевая ошибка отправки в Telegram';
+        if (idx + 1 < baseCandidates.length) {
+          continue;
+        }
+      }
+    }
+
+    if (!deliveredForChat && sentCount === 0) {
+      break;
+    }
+  }
+
+  if (sentCount > 0) {
+    recordCrmBackupCompleted();
+    return {
+      ok: true,
+      filename,
+      sentCount,
+    };
+  }
+
+  return {
+    ok: false,
+    filename,
+    sentCount: 0,
+    error: lastError,
+  };
 }

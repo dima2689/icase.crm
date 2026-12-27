@@ -1,4 +1,9 @@
 import Papa from 'papaparse';
+import {
+  decodePriceCsvBuffer,
+  detectSafeCsvDelimiter,
+  sanitizePriceCellValue,
+} from '../../utils/safePriceImport';
 
 export type PriceFileEncoding = 'UTF-8' | 'windows-1251';
 
@@ -7,6 +12,7 @@ export interface ParsedPriceFileResult {
   rows: Record<string, string>[];
   fileType: 'csv' | 'xlsx';
   detectedDelimiter?: string;
+  detectedEncoding?: PriceFileEncoding;
 }
 
 export interface DetectedPriceColumns {
@@ -18,20 +24,43 @@ export interface DetectedPriceColumns {
 }
 
 /**
- * Читает текстовый файл (CSV/TXT) в заданной кодировке (UTF-8 или windows-1251).
+ * Читает текстовый файл (CSV/TXT) с автоопределением UTF-8 (с BOM/без BOM)
+ * и автоматическим откатом на Windows-1251 при обнаружении битых символов кириллицы.
  */
-function readFileAsTextWithEncoding(file: File, encoding: PriceFileEncoding): Promise<string> {
+async function readFileAsDecodedCsvText(
+  file: File,
+  preferredEncoding: PriceFileEncoding,
+): Promise<{ text: string; detectedEncoding: PriceFileEncoding }> {
+  if (typeof file.arrayBuffer === 'function') {
+    const buffer = await file.arrayBuffer();
+    const decoded = decodePriceCsvBuffer(buffer, preferredEncoding);
+    return {
+      text: decoded.text,
+      detectedEncoding: decoded.detectedEncoding,
+    };
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        const decoded = decodePriceCsvBuffer(reader.result, preferredEncoding);
+        resolve({
+          text: decoded.text,
+          detectedEncoding: decoded.detectedEncoding,
+        });
+        return;
+      }
       const raw = typeof reader.result === 'string' ? reader.result : '';
-      // Снимаем UTF-8 BOM при наличии
-      resolve(raw.replace(/^\uFEFF/, ''));
+      resolve({
+        text: raw.replace(/^\uFEFF/, ''),
+        detectedEncoding: preferredEncoding,
+      });
     };
     reader.onerror = () => {
       reject(new Error('Не удалось прочитать файл прайса'));
     };
-    reader.readAsText(file, encoding);
+    reader.readAsArrayBuffer(file);
   });
 }
 
@@ -51,7 +80,11 @@ function normalizeCellValue(val: unknown): string {
     }
     if ('richText' in obj && Array.isArray(obj.richText)) {
       return obj.richText
-        .map((part) => (part && typeof part === 'object' && 'text' in part ? String((part as { text?: unknown }).text ?? '') : ''))
+        .map((part) =>
+          part && typeof part === 'object' && 'text' in part
+            ? String((part as { text?: unknown }).text ?? '')
+            : '',
+        )
         .join('')
         .trim();
     }
@@ -103,7 +136,6 @@ export async function parsePriceFile(
       }
       if (values.some((v) => v.length > 0)) {
         headerRowIndex = rowNumber;
-        // Обрезаем пустые хвостовые колонки
         let lastNonEmpty = values.length - 1;
         while (lastNonEmpty > 0 && !values[lastNonEmpty]) {
           lastNonEmpty -= 1;
@@ -136,19 +168,30 @@ export async function parsePriceFile(
     return { headers, rows, fileType: 'xlsx' };
   }
 
-  // CSV / TXT через papaparse с автоопределением разделителя (, ; \t)
-  const text = await readFileAsTextWithEncoding(file, encoding);
+  // CSV / TXT с автоопределением UTF-8 / Windows-1251 и разделителя (; , \t)
+  const { text, detectedEncoding } = await readFileAsDecodedCsvText(file, encoding);
   if (!text.trim()) {
-    return { headers: [], rows: [], fileType: 'csv' };
+    return { headers: [], rows: [], fileType: 'csv', detectedEncoding };
   }
 
-  const parsed = Papa.parse<Record<string, string>>(text, {
+  const fallbackDelimiter = detectSafeCsvDelimiter(text);
+  let parsed = Papa.parse<Record<string, string>>(text, {
     header: true,
     skipEmptyLines: 'greedy',
     dynamicTyping: false,
     delimitersToGuess: [';', ',', '\t', '|'],
     transformHeader: (h) => h.replace(/^\uFEFF/, '').trim(),
   });
+
+  if ((parsed.meta.fields?.length ?? 0) <= 1 && text.includes(fallbackDelimiter)) {
+    parsed = Papa.parse<Record<string, string>>(text, {
+      header: true,
+      skipEmptyLines: 'greedy',
+      dynamicTyping: false,
+      delimiter: fallbackDelimiter,
+      transformHeader: (h) => h.replace(/^\uFEFF/, '').trim(),
+    });
+  }
 
   const rawFields = (parsed.meta.fields ?? []).filter((f) => f && f.trim().length > 0);
   const headers = deduplicateHeaders(rawFields);
@@ -172,62 +215,17 @@ export async function parsePriceFile(
     headers,
     rows,
     fileType: 'csv',
-    detectedDelimiter: parsed.meta.delimiter,
+    detectedDelimiter: parsed.meta.delimiter || fallbackDelimiter,
+    detectedEncoding,
   };
 }
 
 /**
  * Очищает и парсит цену из произвольной строки прайса:
- * "84 990 ₽", "84,990.00", "84990р.", "84 990,50 руб." -> 84990 / 84990.5
+ * "74 990 ₽", "84,990.00", "84990р.", "84 990,50 руб.", "0 ₽" -> 74990 / 84990 / 84990.5 / 0
  */
 export function parsePriceNumber(raw: string | number | null | undefined): number | null {
-  if (raw == null) return null;
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : null;
-  }
-
-  const str = String(raw)
-    .replace(/[\u00A0\u202F\s]+/g, '')
-    .replace(/[₽$€£]/g, '')
-    .replace(/руб\.?|р\.?$/gi, '')
-    .trim();
-
-  if (!str) return null;
-
-  // Оставляем только цифры, точку, запятую и минус
-  const cleaned = str.replace(/[^0-9.,-]/g, '');
-  if (!cleaned || !/\d/.test(cleaned)) return null;
-
-  const hasComma = cleaned.includes(',');
-  const hasDot = cleaned.includes('.');
-
-  let normalized = cleaned;
-  if (hasComma && hasDot) {
-    // Пример: "84,990.00" (американский формат) или "84.990,00" (европейский)
-    const lastComma = cleaned.lastIndexOf(',');
-    const lastDot = cleaned.lastIndexOf('.');
-    if (lastDot > lastComma) {
-      normalized = cleaned.replace(/,/g, '');
-    } else {
-      normalized = cleaned.replace(/\./g, '').replace(',', '.');
-    }
-  } else if (hasComma) {
-    // Если после запятой ровно 3 цифры и до неё 1-3 цифры (напр. "84,990") — это разделитель тысяч
-    if (/^\d{1,3}(,\d{3})+$/.test(cleaned)) {
-      normalized = cleaned.replace(/,/g, '');
-    } else {
-      // Десятичный разделитель (напр. "84990,50")
-      normalized = cleaned.replace(',', '.');
-    }
-  } else if (hasDot) {
-    if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
-      normalized = cleaned.replace(/\./g, '');
-    }
-  }
-
-  const num = Number(normalized);
-  if (!Number.isFinite(num) || num < 0) return null;
-  return Math.round(num * 100) / 100;
+  return sanitizePriceCellValue(raw);
 }
 
 /**
@@ -253,7 +251,10 @@ export function autoDetectColumns(headers: string[]): DetectedPriceColumns {
 
   const used = new Set<string>();
 
-  const sku = findByKeywords(['артикул', 'sku', 'код товара', 'код', 'vendor code', 'article'], used);
+  const sku = findByKeywords(
+    ['артикул', 'sku', 'код товара', 'код', 'vendor code', 'article'],
+    used,
+  );
   if (sku) used.add(sku);
 
   const model = findByKeywords(
@@ -269,7 +270,18 @@ export function autoDetectColumns(headers: string[]): DetectedPriceColumns {
   if (discountPrice) used.add(discountPrice);
 
   const purchasePrice = findByKeywords(
-    ['закупка', 'цена закупки', 'себестоимость', 'опт', 'оптовая', 'вход', 'входная', 'cost', 'purchase', 'wholesale'],
+    [
+      'закупка',
+      'цена закупки',
+      'себестоимость',
+      'опт',
+      'оптовая',
+      'вход',
+      'входная',
+      'cost',
+      'purchase',
+      'wholesale',
+    ],
     used,
   );
   if (purchasePrice) used.add(purchasePrice);

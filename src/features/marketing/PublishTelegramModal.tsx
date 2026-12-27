@@ -878,7 +878,7 @@ export function PublishTelegramModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               multiple
               aria-label="Прикрепить фото товара"
               style={{ display: 'none' }}

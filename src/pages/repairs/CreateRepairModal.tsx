@@ -21,7 +21,8 @@ import {
   TextInput,
   ThemeIcon,
 } from '@mantine/core';
-import { Dropzone, IMAGE_MIME_TYPE } from '@mantine/dropzone';
+import { Dropzone } from '@mantine/dropzone';
+import { IOS_SAFE_IMAGE_ACCEPT_MIMES } from '../../utils/imageCompression';
 import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -953,7 +954,14 @@ export function CreateRepairModal({
                 {photos.length < MAX_REPAIR_PHOTOS && (
                   <Dropzone
                     onDrop={(files) => void handleDropPhotos(files)}
-                    accept={IMAGE_MIME_TYPE}
+                    onReject={() => {
+                      notifications.show({
+                        color: 'orange',
+                        title: 'Формат файла не поддерживается',
+                        message: 'Выберите фотографию в формате JPEG, PNG или WebP (до 15 МБ).',
+                      });
+                    }}
+                    accept={[...IOS_SAFE_IMAGE_ACCEPT_MIMES]}
                     maxSize={15 * 1024 * 1024}
                     loading={uploadPhotoMutation.isPending}
                     radius="md"

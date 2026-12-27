@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { cleanImeiDigits, extractPhone10, fromKopeks, toKopeks } from '../utils/format';
+import {
+  computeExactLineDiscountKopeks,
+  computeExactPosReceiptTotals,
+  kopeksToMoneyExact,
+  moneyToKopeksExact,
+} from '../core/money/cashMath';
+import { cleanImeiDigits, extractPhone10 } from '../utils/format';
 
 export const PAYMENT_MODES = ['cash', 'card', 'sbp', 'split'] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
@@ -69,8 +75,8 @@ export const SaleLineItemSchema = z
     cost: z.number().nullable().optional(),
   })
   .superRefine((item, ctx) => {
-    const lineGrossKopeks = toKopeks(item.price) * item.qty;
-    const lineDiscountKopeks = toKopeks(item.discount);
+    const lineGrossKopeks = moneyToKopeksExact(item.price) * item.qty;
+    const lineDiscountKopeks = moneyToKopeksExact(item.discount);
 
     if (lineDiscountKopeks > lineGrossKopeks) {
       ctx.addIssue({
@@ -161,7 +167,7 @@ export const EditCartItemSchema = z
       });
     }
 
-    const grossKopeks = toKopeks(data.price) * data.qty;
+    const grossKopeks = moneyToKopeksExact(data.price) * data.qty;
 
     if (data.discountMode === 'percent') {
       if (data.discountValue > 100) {
@@ -172,7 +178,7 @@ export const EditCartItemSchema = z
         });
       }
     } else {
-      const discKopeks = toKopeks(data.discountValue);
+      const discKopeks = moneyToKopeksExact(data.discountValue);
       if (discKopeks > grossKopeks) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -191,17 +197,9 @@ export function computeDiscountRubles(
   discountMode: DiscountMode,
   discountValue: number,
 ): number {
-  const safeQty = Math.max(1, Math.trunc(Number(qty) || 1));
-  const grossKopeks = Math.max(0, toKopeks(price) * safeQty);
-  const safeVal = Math.max(0, Number(discountValue) || 0);
-
-  if (discountMode === 'percent') {
-    const clampedPct = Math.min(100, safeVal);
-    const discKopeks = Math.min(grossKopeks, Math.round((grossKopeks * clampedPct) / 100));
-    return fromKopeks(discKopeks);
-  }
-
-  return fromKopeks(Math.min(grossKopeks, toKopeks(safeVal)));
+  return kopeksToMoneyExact(
+    computeExactLineDiscountKopeks(price, qty, discountMode, discountValue),
+  );
 }
 
 export const TradeInFormSchema = z.object({
@@ -228,7 +226,8 @@ export const SaleFormSchema = z
   .superRefine((data, ctx) => {
     const rawPhoneDigits = data.customerPhone.replace(/\D+/g, '');
     const hasUserPhoneDigits =
-      rawPhoneDigits.length > 0 && !(rawPhoneDigits === '7' && data.customerPhone.trim().startsWith('+7'));
+      rawPhoneDigits.length > 0 &&
+      !(rawPhoneDigits === '7' && data.customerPhone.trim().startsWith('+7'));
     if (hasUserPhoneDigits && extractPhone10(data.customerPhone).length !== 10) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -237,12 +236,9 @@ export const SaleFormSchema = z
       });
     }
 
-    const subtotalKopeks = data.items.reduce(
-      (acc, it) => acc + toKopeks(it.price) * it.qty - toKopeks(it.discount),
-      0,
-    );
+    const math = computeExactPosReceiptTotals(data);
 
-    const tiAmountKopeks = data.tradeIn.enabled ? toKopeks(data.tradeIn.amount) : 0;
+    const tiAmountKopeks = data.tradeIn.enabled ? moneyToKopeksExact(data.tradeIn.amount) : 0;
     const tiDevice = data.tradeIn.enabled ? data.tradeIn.device.trim() : '';
     const tiImeiDigits = data.tradeIn.enabled ? cleanImeiDigits(data.tradeIn.imei) : '';
     const tiRawImei = data.tradeIn.enabled ? data.tradeIn.imei.trim() : '';
@@ -282,32 +278,24 @@ export const SaleFormSchema = z
       }
     }
 
-    const prepaidKopeks = Math.max(0, toKopeks(data.prepaidDeposit ?? 0));
-    const totalKopeks = Math.max(0, subtotalKopeks - tiAmountKopeks - prepaidKopeks);
-
-    if (data.paymentMode === 'split') {
-      const splitSumKopeks =
-        toKopeks(data.splitCash) + toKopeks(data.splitCard) + toKopeks(data.splitSbp);
-      if (splitSumKopeks !== totalKopeks) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['splitCash'],
-          message: 'Сумма частей сплит-оплаты должна точно совпадать с итогом чека',
-        });
-      }
+    if (data.paymentMode === 'split' && !math.isSplitBalanced) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['splitCash'],
+        message:
+          math.splitBlockHint ||
+          'Сумма частей сплит-оплаты должна точно совпадать с итогом чека',
+      });
     }
 
-    if (data.paymentMode === 'cash' && totalKopeks > 0) {
+    if (data.paymentMode === 'cash' && math.totalKopeks > 0) {
       const rawCash = String(data.cashReceived ?? '').trim();
-      if (rawCash !== '') {
-        const receivedKopeks = toKopeks(rawCash);
-        if (receivedKopeks < totalKopeks) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ['cashReceived'],
-            message: 'Полученная сумма меньше итога к оплате',
-          });
-        }
+      if (rawCash !== '' && math.cashReceivedKopeks < math.totalKopeks) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['cashReceived'],
+          message: 'Полученная сумма меньше итога к оплате',
+        });
       }
     }
   });
@@ -320,45 +308,5 @@ export function calculateReceiptTotals(
     'items' | 'tradeIn' | 'paymentMode' | 'cashReceived' | 'splitCash' | 'splitCard' | 'splitSbp'
   > & { prepaidDeposit?: number },
 ) {
-  const baseGrossKopeks = values.items.reduce((sum, item) => {
-    const base = item.basePrice != null ? item.basePrice : item.price;
-    return sum + toKopeks(base) * (Number(item.qty) || 0);
-  }, 0);
-  const grossKopeks = values.items.reduce(
-    (sum, item) => sum + toKopeks(item.price) * (Number(item.qty) || 0),
-    0,
-  );
-  const lineDiscountKopeks = values.items.reduce((sum, item) => sum + toKopeks(item.discount), 0);
-  const subtotalKopeks = Math.max(0, grossKopeks - lineDiscountKopeks);
-  const totalMarkdownKopeks = Math.max(lineDiscountKopeks, baseGrossKopeks - subtotalKopeks);
-  const tradeInKopeks = values.tradeIn.enabled ? Math.max(0, toKopeks(values.tradeIn.amount)) : 0;
-  const prepaidDepositKopeks = Math.max(0, toKopeks(values.prepaidDeposit ?? 0));
-  const totalKopeks = Math.max(0, subtotalKopeks - tradeInKopeks - prepaidDepositKopeks);
-
-  const splitSumKopeks =
-    toKopeks(values.splitCash) + toKopeks(values.splitCard) + toKopeks(values.splitSbp);
-  const splitDiffKopeks = totalKopeks - splitSumKopeks;
-
-  const cashReceivedStr = String(values.cashReceived ?? '').trim();
-  const cashReceivedKopeks = cashReceivedStr === '' ? totalKopeks : toKopeks(cashReceivedStr);
-  const changeKopeks =
-    values.paymentMode === 'cash' && cashReceivedStr !== ''
-      ? Math.max(0, cashReceivedKopeks - totalKopeks)
-      : 0;
-
-  return {
-    baseGrossKopeks,
-    grossKopeks,
-    lineDiscountKopeks,
-    totalMarkdownKopeks,
-    subtotalKopeks,
-    tradeInKopeks,
-    prepaidDepositKopeks,
-    totalKopeks,
-    splitSumKopeks,
-    splitDiffKopeks,
-    isSplitBalanced: splitDiffKopeks === 0,
-    cashReceivedKopeks,
-    changeKopeks,
-  };
+  return computeExactPosReceiptTotals(values);
 }

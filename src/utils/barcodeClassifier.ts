@@ -1,3 +1,8 @@
+import {
+  stripAppleFactorySerialPrefix,
+  stripFactoryMpnPrefix,
+  stripScannerControlChars,
+} from '../core/scanner/cleanHardwareScan';
 import { convertRuToEnKeymap } from './scannerNormalizer';
 /**
  * Классификатор отсканированных кодов (EAN-13 / UPC-A, Apple & Samsung MPN, IMEI, S/N, eSIM EID)
@@ -48,9 +53,7 @@ export function isValidImeiLuhn(imei: string): boolean {
  * который часто расположен над штрихкодом IMEI и случайно захватывается лучом сканера.
  */
 export function isEsimEidBarcode(raw: string | null | undefined): boolean {
-  const printable = String(raw ?? '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
-    .trim();
+  const printable = stripScannerControlChars(raw);
   if (!printable) return false;
 
   const withoutLabel = printable
@@ -63,10 +66,8 @@ export function isEsimEidBarcode(raw: string | null | undefined): boolean {
 }
 
 function normalizeScannerAscii(input: string): string {
-  // Убираем невидимые управляющие символы сканеров (GS, RS, EOT, ZWSP, BOM)
-  const printable = String(input ?? '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]+/g, '')
-    .trim();
+  // Убираем невидимые управляющие символы сканеров (GS, RS, EOT, Tab, \r, \n, ZWSP, BOM)
+  const printable = stripScannerControlChars(input);
   if (!printable) return '';
 
   // Срезаем текстовые префиксы этикеток (включая «IMEI/MEID», «(S) Serial No.», русские «С/Н:», «ИМЕЙ:»)
@@ -87,9 +88,9 @@ function normalizeScannerAscii(input: string): string {
 function tryNormalizeAppleMpn(candidate: string): string | null {
   // Убираем пробелы и дефисы, но оставляем прямой слэш для регионального суффикса /A, /B
   let compact = candidate.replace(/[\s\-–—]+/g, '');
-  // Штрихкод коробки Apple (Code 128) предваряет Part Number префиксом "1P" (например, 1PMYND3ZP/A)
-  if (compact.startsWith('1P') && compact.length >= 9) {
-    const stripped = compact.slice(2);
+  // Штрихкод коробки Apple (Code 128) предваряет Part Number префиксом "1P" (например, 1PMYND3ZP/A, 1PMTUW3LL/A)
+  if (compact.startsWith('1P') && compact.length >= 7) {
+    const stripped = stripFactoryMpnPrefix(compact, true);
     if (/^[MFNP35][A-Z0-9]{4}[A-Z]{1,2}(?:\/[A-Z0-9])?$/.test(stripped)) {
       compact = stripped;
     }
@@ -114,7 +115,7 @@ function tryNormalizeAppleMpn(candidate: string): string | null {
 function tryNormalizeSamsungMpn(candidate: string): string | null {
   let cleaned = candidate.replace(/\s+/g, '');
   if (cleaned.startsWith('1P') && /^1PSM[-]?[A-Z]\d{3}/i.test(cleaned)) {
-    cleaned = cleaned.slice(2);
+    cleaned = stripFactoryMpnPrefix(cleaned, true);
   }
 
   // Формат Samsung: SM-S928B/DS, SM-S928BZKDSER, SM-A556EZKACAU, SM-F956BZSDSER, SM-R630NZAA
@@ -130,7 +131,7 @@ function tryNormalizeSamsungMpn(candidate: string): string | null {
  * к единому 13-значному каноническому GTIN-13 (например `194252099469` -> `0194252099469`).
  */
 export function canonicalizeEanOrUpc(raw: string | null | undefined): string | null {
-  const cleaned = String(raw ?? '').trim();
+  const cleaned = stripScannerControlChars(raw);
   if (!cleaned || !/^[\d\s\-–—]+$/.test(cleaned)) return null;
   const digits = cleaned.replace(/\D+/g, '');
   if (digits.length === 12) {
@@ -149,9 +150,9 @@ export function canonicalizeEanOrUpc(raw: string | null | undefined): string | n
  * Классифицирует отсканированный или введённый код:
  * - 'imei': ровно 15 цифр (+ tac и проверка Luhn)
  * - 'ean': 12–13 цифр (UPC-A / EAN-13 штрихкод коробки)
- * - 'mpn': Part Number производителя (Apple MYND3ZP/A, Samsung SM-S928B...)
- * - 'serial': серийный номер Apple / Dyson (10 или 12 алфавитно-цифровых символов)
- * - 'unknown': всё остальное
+ * - 'mpn': Part Number производителя (Apple MYND3ZP/A, Samsung SM-S928B..., заводской префикс 1P...)
+ * - 'serial': серийный номер Apple / Dyson (10 или 12 алфавитно-цифровых символов, со срезанием префикса 'S')
+ * - 'unknown': всё остальное (с очисткой управляющих символов и префикса '1P')
  */
 export function classifyScannedCode(raw: string): ClassifiedBarcode {
   const rawStr = String(raw ?? '');
@@ -212,21 +213,26 @@ export function classifyScannedCode(raw: string): ClassifiedBarcode {
     };
   }
 
+  // Заводской префикс '1P' у произвольного MPN / Part Number (например, 1PMTUW3, 1PHD07-EU)
+  const compactNoSpaces = normalized.replace(/\s+/g, '');
+  if (
+    /^1P[A-Z0-9][A-Z0-9/\-._]{3,}$/.test(compactNoSpaces) &&
+    !/^1P[A-Z0-9]{10}$/.test(compactNoSpaces) &&
+    !/^1P[A-Z0-9]{12}$/.test(compactNoSpaces)
+  ) {
+    return {
+      type: 'mpn',
+      value: stripFactoryMpnPrefix(compactNoSpaces, true),
+      raw: rawStr,
+    };
+  }
+
   // 3. Проверка серийного номера Apple / Dyson (10 или 12 алфавитно-цифровых символов, плюс штрихкод коробки с ведущим 'S')
   let alnum = normalized.replace(/[\s\-–—]+/g, '');
   if (/^1P[A-Z0-9]{10,12}$/.test(alnum)) {
     alnum = alnum.slice(2);
-  } else if (
-    alnum.startsWith('S') &&
-    !alnum.startsWith('SM') &&
-    !/^SN\d/.test(alnum) &&
-    (alnum.length === 11 || alnum.length === 13) &&
-    /^[A-Z0-9]+$/.test(alnum) &&
-    /[A-Z]/.test(alnum.slice(1)) &&
-    /\d/.test(alnum.slice(1))
-  ) {
-    // На коробках Apple штрихкод серийного номера кодируется с префиксом GS1/AIM 'S' + 10 (или 12) символов S/N
-    alnum = alnum.slice(1);
+  } else {
+    alnum = stripAppleFactorySerialPrefix(alnum, false);
   }
 
   if (
@@ -241,9 +247,13 @@ export function classifyScannedCode(raw: string): ClassifiedBarcode {
     };
   }
 
+  const fallbackClean = compactNoSpaces.startsWith('1P')
+    ? stripFactoryMpnPrefix(compactNoSpaces, false)
+    : alnum || normalized;
+
   return {
     type: 'unknown',
-    value: alnum || normalized,
+    value: fallbackClean,
     raw: rawStr,
   };
 }
