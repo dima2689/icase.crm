@@ -496,6 +496,21 @@ export function CrmAppShell({
                   }}
                 />
               ))}
+              {perms.isOwner && (
+                <NavLink
+                  component="a"
+                  href="/telegram-price-bot/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  label="Telegram-прайс"
+                  description="Публикации и наценка"
+                  leftSection={<TrendingUp size={18} />}
+                  color="blue"
+                  variant="light"
+                  style={{ borderRadius: 8, fontWeight: 500, minHeight: 44 }}
+                  onClick={closeMobileNav}
+                />
+              )}
             </Stack>
           </AppShell.Section>
 
