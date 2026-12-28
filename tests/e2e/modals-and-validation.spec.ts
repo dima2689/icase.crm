@@ -395,7 +395,7 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(receiveDialog).toBeHidden();
 
     // 1. Проверяем, что Samsung Buds4 Pro отображается на Складе даже при >1100 карточках в products
-    const stockSearch = page.getByPlaceholder(/Поиск по модели, SKU/i);
+    const stockSearch = page.getByPlaceholder(/Поиск(?::| по) модел/i);
     await stockSearch.fill('Buds4');
     await expect(page.locator('main')).toContainText('Наушники Samsung Buds4 Pro');
     await expect(page.locator('main')).toContainText(/18\s*990/);

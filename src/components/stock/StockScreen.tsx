@@ -1,5 +1,5 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
-import { SafeSelect } from '../../core/ui';
+import { HorizontalPillBar, type HorizontalPillItem } from '../../core/ui';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
@@ -11,12 +11,12 @@ import {
   Badge,
   Box,
   Button,
+  Collapse,
   CopyButton,
   Group,
   Menu,
   Paper,
   SegmentedControl,
-  SimpleGrid,
   Stack,
   Text,
   TextInput,
@@ -307,6 +307,7 @@ export function StockScreen({
   const [receivingOpened, setReceivingOpened] = useState(false);
   const [receivingPreset, setReceivingPreset] = useState<BulkReceivingPreset | null>(null);
   const [showZeroCatalog, setShowZeroCatalog] = usePersistedState<boolean>('crm_page_stock_show_zero', false);
+  const [turnoverOpen, setTurnoverOpen] = useState<boolean>(false);
   const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
     opened: boolean;
@@ -647,39 +648,145 @@ export function StockScreen({
     return warehouses[0]?.id ?? null;
   }, [warehouseFilter, currentStore, warehouses]);
 
-  const warehouseSelectData = useMemo(
-    () => [
-      { value: 'all', label: 'Все точки и склады' },
-      ...warehouses.map((w) => ({
-        value: String(w.id),
-        label: `${w.pointName} — ${w.name}`,
-      })),
-    ],
-    [warehouses],
-  );
+  const showWarehousePills = useMemo(() => {
+    if (warehouses.length <= 1) return false;
+    if (warehouseFilter !== 'all') return true;
+    const distinctRealPoints = new Set(
+      warehouses
+        .filter((w) => w.zone !== 'reserve')
+        .map((w) => String(w.pointId || w.pointName || '').trim())
+        .filter(Boolean),
+    );
+    if (distinctRealPoints.size > 1) return true;
+    const populatedWarehouses = new Set<string>();
+    for (const r of rows) {
+      if (r.warehouseId) populatedWarehouses.add(String(r.warehouseId));
+      if (populatedWarehouses.size > 1) return true;
+    }
+    return false;
+  }, [warehouses, warehouseFilter, rows]);
 
-  const categorySelectData = useMemo(
-    () => [
-      { value: 'all', label: 'Все категории' },
+  const warehousePillItems = useMemo<HorizontalPillItem[]>(() => {
+    const countsByWh = new Map<string, number>();
+    let totalCount = 0;
+    for (const r of rows) {
+      if (categoryFilter !== 'all' && String(r.categoryId) !== categoryFilter) continue;
+      if (conditionFilter !== 'all' && r.conditionKind !== conditionFilter) continue;
+      if (statusFilter !== 'all' && String(r.status) !== statusFilter) continue;
+      const units = r.status === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
+      totalCount += units;
+      const wid = String(r.warehouseId);
+      countsByWh.set(wid, (countsByWh.get(wid) ?? 0) + units);
+    }
+
+    const visibleWhList = warehouses.filter((w) => {
+      const wid = String(w.id);
+      if (wid === warehouseFilter) return true;
+      if (w.zone === 'reserve' && (countsByWh.get(wid) ?? 0) === 0) return false;
+      return true;
+    });
+
+    const pointCounts = new Map<string, number>();
+    for (const w of visibleWhList) {
+      const key = String(w.pointName || '').trim();
+      if (key) {
+        pointCounts.set(key, (pointCounts.get(key) ?? 0) + 1);
+      }
+    }
+    const distinctPointCount = pointCounts.size;
+
+    return [
+      { value: 'all', label: 'Все точки', count: totalCount },
+      ...visibleWhList.map((w) => {
+        const pName = String(w.pointName || '').trim();
+        const wName = String(w.name || '').trim();
+        const hasSiblingOnSamePoint = (pointCounts.get(pName) ?? 0) > 1;
+        const nameAlreadyIncludesPoint =
+          Boolean(pName) && wName.toLowerCase().includes(pName.toLowerCase());
+        const label = !pName
+          ? wName
+          : !hasSiblingOnSamePoint
+            ? pName
+            : distinctPointCount <= 1 || nameAlreadyIncludesPoint
+              ? wName
+              : `${pName} · ${wName}`;
+        return {
+          value: String(w.id),
+          label,
+          count: countsByWh.get(String(w.id)) ?? 0,
+        };
+      }),
+    ];
+  }, [warehouses, warehouseFilter, rows, categoryFilter, conditionFilter, statusFilter]);
+
+  const categoryPillItems = useMemo<HorizontalPillItem[]>(() => {
+    const countsByCat = new Map<string, number>();
+    let totalCount = 0;
+    for (const r of rows) {
+      if (warehouseFilter !== 'all' && r.warehouseId !== warehouseFilter) continue;
+      if (conditionFilter !== 'all' && r.conditionKind !== conditionFilter) continue;
+      if (statusFilter !== 'all' && String(r.status) !== statusFilter) continue;
+      const units = r.status === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
+      totalCount += units;
+      const cid = String(r.categoryId);
+      countsByCat.set(cid, (countsByCat.get(cid) ?? 0) + units);
+    }
+
+    return [
+      { value: 'all', label: 'Все', count: totalCount },
       ...categories.map((c) => ({
         value: String(c.id),
         label: c.name,
+        count: countsByCat.get(String(c.id)) ?? 0,
       })),
-    ],
-    [categories],
-  );
+    ];
+  }, [categories, rows, warehouseFilter, conditionFilter, statusFilter]);
 
-  const statusSelectData = useMemo(
-    () => [
-      { value: 'all', label: 'Все статусы' },
-      { value: 'in_stock', label: 'В наличии' },
-      { value: 'reserved', label: 'В резерве' },
-      { value: 'in_repair', label: 'В ремонте' },
-      { value: 'in_transit', label: 'В пути' },
-      { value: 'sold', label: 'Продано' },
-    ],
-    [],
-  );
+  const statusPillItems = useMemo<HorizontalPillItem[]>(() => {
+    const counts: Record<string, number> = {
+      in_stock: 0,
+      reserved: 0,
+      sold: 0,
+      written_off: 0,
+      in_repair: 0,
+      in_transit: 0,
+      all: 0,
+    };
+    for (const r of rows) {
+      if (warehouseFilter !== 'all' && r.warehouseId !== warehouseFilter) continue;
+      if (categoryFilter !== 'all' && String(r.categoryId) !== categoryFilter) continue;
+      if (conditionFilter !== 'all' && r.conditionKind !== conditionFilter) continue;
+      const st = String(r.status);
+      const units = st === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
+      counts.all += units;
+      counts[st] = (counts[st] ?? 0) + units;
+    }
+
+    const pills: HorizontalPillItem[] = [
+      { value: 'in_stock', label: 'В наличии', count: counts.in_stock, accent: 'teal' },
+      { value: 'reserved', label: 'Резерв', count: counts.reserved, accent: 'blue' },
+      { value: 'sold', label: 'Продано', count: counts.sold },
+      { value: 'written_off', label: 'Списано', count: counts.written_off },
+    ];
+    if (counts.in_repair > 0 || statusFilter === 'in_repair') {
+      pills.push({ value: 'in_repair', label: 'В ремонте', count: counts.in_repair, accent: 'orange' });
+    }
+    if (counts.in_transit > 0 || statusFilter === 'in_transit') {
+      pills.push({ value: 'in_transit', label: 'В пути', count: counts.in_transit, accent: 'orange' });
+    }
+    pills.push({ value: 'all', label: 'Все', count: counts.all });
+    return pills;
+  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter]);
+
+  const activeTurnoverCount = (ageFilter !== 'all' ? 1 : 0) + (showZeroCatalog ? 1 : 0);
+  const turnoverBadgeColor =
+    ageFilter === 'dead_60'
+      ? 'red'
+      : ageFilter === 'aging_30'
+        ? 'orange'
+        : showZeroCatalog
+          ? 'blue'
+          : 'gray';
 
   // Базовая фильтрация без учёта чипов Dead Stock (чтобы счётчики 30+ / 60+ всегда показывали точное число)
   const baseFilteredRows = useMemo(() => {
@@ -702,7 +809,7 @@ export function StockScreen({
       if (conditionFilter !== 'all' && row.conditionKind !== conditionFilter) {
         return false;
       }
-      if (statusFilter !== 'all' && row.status !== statusFilter) {
+      if (statusFilter !== 'all' && String(row.status) !== statusFilter) {
         return false;
       }
 
@@ -1864,7 +1971,7 @@ export function StockScreen({
                     rightSection={<ChevronDown size={14} />}
                     data-testid="stock-export-import-menu-btn"
                   >
-                    Выгрузка / Импорт
+                    {isMobile ? 'Экспорт' : 'Выгрузка / Импорт'}
                   </Button>
                 </Menu.Target>
                 <Menu.Dropdown>
@@ -1966,14 +2073,25 @@ export function StockScreen({
         </Alert>
       )}
 
-      {/* Фильтры в одну строку + быстрые чип-фильтры контроля Dead Stock */}
-      <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
-        <Stack gap="xs">
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="xs" style={{ alignItems: 'center' }}>
+      {/* Компактная панель фильтров Склада в 1 тап без вертикальных выпадающих списков */}
+      <Paper
+        p={isMobile ? 'sm' : 'md'}
+        radius="md"
+        withBorder
+        data-testid="stock-compact-filter-panel"
+        style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+      >
+        <Stack gap={8}>
+          {/* Строка 1 — Поиск + кнопка контроля оборачиваемости + быстрый сброс */}
+          <Group gap={6} wrap="nowrap" align="center" data-testid="stock-filter-top-row">
             <TextInput
-              size={isMobile ? 'md' : 'sm'}
-              placeholder="Поиск по модели, SKU или 15 цифрам IMEI…"
+              size="sm"
+              className="crm-stock-search-input"
+              style={{ flex: 1, minWidth: 0 }}
+              styles={{ input: { height: 36, minHeight: 36 } }}
+              placeholder="Поиск: модель, SKU, IMEI..."
               leftSection={<Search size={16} />}
+              data-testid="stock-search-input"
               value={search}
               onChange={(e) => {
                 const val = e.currentTarget.value;
@@ -2009,163 +2127,238 @@ export function StockScreen({
               }
             />
 
-            <SafeSelect
-              size={isMobile ? 'md' : 'sm'}
-              data={warehouseSelectData}
-              value={warehouseFilter}
-              onChange={(val) => setWarehouseFilter(val || 'all')}
-              searchable
-              aria-label="Фильтр по точке или складу"
-            />
+            <Button
+              type="button"
+              size="sm"
+              h={36}
+              px={isMobile ? 10 : 12}
+              variant={activeTurnoverCount > 0 ? 'light' : 'default'}
+              color={turnoverBadgeColor}
+              style={{ flexShrink: 0 }}
+              leftSection={<Clock size={15} />}
+              rightSection={
+                activeTurnoverCount > 0 ? (
+                  <Badge
+                    size="xs"
+                    circle
+                    variant="filled"
+                    color={turnoverBadgeColor}
+                    className="tabular-nums"
+                    data-testid="stock-turnover-active-badge"
+                  >
+                    {activeTurnoverCount}
+                  </Badge>
+                ) : (
+                  <ChevronDown
+                    size={14}
+                    style={{
+                      transform: turnoverOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 150ms ease',
+                    }}
+                  />
+                )
+              }
+              aria-expanded={turnoverOpen}
+              data-testid="stock-turnover-toggle-btn"
+              onClick={() => setTurnoverOpen((prev) => !prev)}
+            >
+              {isMobile ? 'Ещё' : 'Оборачиваемость'}
+            </Button>
 
-            <SafeSelect
-              size={isMobile ? 'md' : 'sm'}
-              data={categorySelectData}
-              value={categoryFilter}
-              onChange={(val) => setCategoryFilter(val || 'all')}
-              searchable
-              aria-label="Фильтр по категории"
-            />
-
-            <Box className="crm-scroll-strip">
-              <SegmentedControl
-                fullWidth
-                value={conditionFilter}
-                onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
-                data={[
-                  { value: 'all', label: 'Все' },
-                  { value: 'new', label: 'Новые' },
-                  { value: 'used', label: 'Б/У' },
-                ]}
-              />
-            </Box>
-
-            <Group gap={6} wrap="nowrap">
-              <SafeSelect
-                size={isMobile ? 'md' : 'sm'}
-                style={{ flex: 1 }}
-                data={statusSelectData}
-                value={statusFilter}
-                onChange={(val) => setStatusFilter(val || 'all')}
-                aria-label="Фильтр по статусу устройства"
-              />
-              {hasActiveFilters && (
+            {hasActiveFilters &&
+              (isMobile ? (
                 <Tooltip label="Сбросить все фильтры" withArrow>
                   <ActionIcon
+                    type="button"
                     variant="light"
-                    color="gray"
-                    size="lg"
+                    color="red"
+                    size={36}
+                    w={36}
+                    h={36}
+                    radius="md"
+                    style={{ flexShrink: 0 }}
                     onClick={handleResetFilters}
                     aria-label="Сбросить фильтры"
+                    data-testid="stock-reset-filters-btn"
                   >
-                    <RotateCcw size={16} />
+                    <RotateCcw size={15} />
                   </ActionIcon>
                 </Tooltip>
-              )}
-            </Group>
-          </SimpleGrid>
-
-          {/* Быстрые чипы Dead Stock (30+ и 60+ дней на складе) со счётчиками */}
-          <Group gap="xs" wrap="wrap" align="center">
-            <Text size="xs" fw={600} c="dimmed">
-              Контроль оборачиваемости:
-            </Text>
-
-            <Button
-              size="compact-xs"
-              radius="xl"
-              variant={ageFilter === 'all' ? 'filled' : 'default'}
-              color={ageFilter === 'all' ? 'dark' : 'gray'}
-              onClick={() => setAgeFilter('all')}
-            >
-              Все сроки
-            </Button>
-
-            <Button
-              size="compact-xs"
-              radius="xl"
-              color="orange"
-              variant={ageFilter === 'aging_30' ? 'filled' : 'light'}
-              leftSection={<Clock size={12} />}
-              rightSection={
-                <Badge
-                  size="xs"
-                  circle={deadStockCounts.aging30Count < 10}
-                  color={ageFilter === 'aging_30' ? 'dark' : 'orange'}
-                  variant={ageFilter === 'aging_30' ? 'white' : 'filled'}
-                  className="tabular-nums"
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  h={36}
+                  px={12}
+                  variant="light"
+                  color="red"
+                  style={{ flexShrink: 0 }}
+                  leftSection={<RotateCcw size={14} />}
+                  data-testid="stock-reset-filters-btn"
+                  onClick={handleResetFilters}
                 >
-                  {deadStockCounts.aging30Count}
-                </Badge>
-              }
-              onClick={() =>
-                setAgeFilter((prev) => (prev === 'aging_30' ? 'all' : 'aging_30'))
-              }
-            >
-              Залежавшиеся (30+ дн.)
-            </Button>
+                  Сбросить
+                </Button>
+              ))}
+          </Group>
 
-            <Button
-              size="compact-xs"
-              radius="xl"
-              color="red"
-              variant={ageFilter === 'dead_60' ? 'filled' : 'light'}
-              leftSection={<AlertTriangle size={12} />}
-              rightSection={
-                <Badge
-                  size="xs"
-                  circle={deadStockCounts.dead60Count < 10}
-                  color={ageFilter === 'dead_60' ? 'dark' : 'red'}
-                  variant={ageFilter === 'dead_60' ? 'white' : 'filled'}
-                  className="tabular-nums"
-                >
-                  {deadStockCounts.dead60Count}
-                </Badge>
-              }
-              onClick={() =>
-                setAgeFilter((prev) => (prev === 'dead_60' ? 'all' : 'dead_60'))
-              }
+          <Collapse in={turnoverOpen}>
+            <Group
+              gap={6}
+              wrap="wrap"
+              align="center"
+              pt={2}
+              pb={2}
+              data-testid="stock-turnover-collapse-panel"
             >
-              Критично (60+ дн.)
-            </Button>
+              <Text size="xs" fw={600} c="dimmed">
+                Контроль оборачиваемости:
+              </Text>
 
-            {zeroStockProducts.length > 0 && (
               <Button
+                type="button"
                 size="compact-xs"
                 radius="xl"
-                color="blue"
-                variant={showZeroCatalog ? 'filled' : 'light'}
+                variant={ageFilter === 'all' ? 'filled' : 'default'}
+                color={ageFilter === 'all' ? 'dark' : 'gray'}
+                onClick={() => setAgeFilter('all')}
+              >
+                Все сроки
+              </Button>
+
+              <Button
+                type="button"
+                size="compact-xs"
+                radius="xl"
+                color="orange"
+                variant={ageFilter === 'aging_30' ? 'filled' : 'light'}
+                leftSection={<Clock size={12} />}
+                data-testid="stock-age-30-btn"
                 rightSection={
                   <Badge
                     size="xs"
-                    color={showZeroCatalog ? 'dark' : 'blue'}
-                    variant={showZeroCatalog ? 'white' : 'filled'}
+                    circle={deadStockCounts.aging30Count < 10}
+                    color={ageFilter === 'aging_30' ? 'dark' : 'orange'}
+                    variant={ageFilter === 'aging_30' ? 'white' : 'filled'}
                     className="tabular-nums"
                   >
-                    {zeroStockProducts.length}
+                    {deadStockCounts.aging30Count}
                   </Badge>
                 }
-                onClick={() => setShowZeroCatalog((prev) => !prev)}
+                onClick={() =>
+                  setAgeFilter((prev) => (prev === 'aging_30' ? 'all' : 'aging_30'))
+                }
               >
-                В каталоге 0 шт.
+                Залежавшиеся (30+ дн.)
               </Button>
-            )}
 
-            {hasActiveFilters && (
               <Button
                 type="button"
                 size="compact-xs"
                 radius="xl"
                 color="red"
-                variant="light"
-                leftSection={<RotateCcw size={12} />}
-                data-testid="stock-reset-filters-btn"
-                onClick={handleResetFilters}
+                variant={ageFilter === 'dead_60' ? 'filled' : 'light'}
+                leftSection={<AlertTriangle size={12} />}
+                data-testid="stock-age-60-btn"
+                rightSection={
+                  <Badge
+                    size="xs"
+                    circle={deadStockCounts.dead60Count < 10}
+                    color={ageFilter === 'dead_60' ? 'dark' : 'red'}
+                    variant={ageFilter === 'dead_60' ? 'white' : 'filled'}
+                    className="tabular-nums"
+                  >
+                    {deadStockCounts.dead60Count}
+                  </Badge>
+                }
+                onClick={() =>
+                  setAgeFilter((prev) => (prev === 'dead_60' ? 'all' : 'dead_60'))
+                }
               >
-                Сбросить фильтры
+                Критично (60+ дн.)
               </Button>
-            )}
+
+              {zeroStockProducts.length > 0 && (
+                <Button
+                  type="button"
+                  size="compact-xs"
+                  radius="xl"
+                  color="blue"
+                  variant={showZeroCatalog ? 'filled' : 'light'}
+                  data-testid="stock-zero-catalog-btn"
+                  rightSection={
+                    <Badge
+                      size="xs"
+                      color={showZeroCatalog ? 'dark' : 'blue'}
+                      variant={showZeroCatalog ? 'white' : 'filled'}
+                      className="tabular-nums"
+                    >
+                      {zeroStockProducts.length}
+                    </Badge>
+                  }
+                  onClick={() => setShowZeroCatalog((prev) => !prev)}
+                >
+                  В каталоге 0 шт.
+                </Button>
+              )}
+            </Group>
+          </Collapse>
+
+          {/* Строка 2 — Горизонтальное скролл-меню категорий склада */}
+          {categoryPillItems.length > 1 && (
+            <HorizontalPillBar
+              items={categoryPillItems}
+              value={categoryFilter}
+              onChange={(val) => setCategoryFilter(val || 'all')}
+              ariaLabel="Фильтр по категории"
+              data-testid="stock-category-pills"
+              pillTestIdPrefix="stock-category-pill"
+            />
+          )}
+
+          {/* Строка 3 — Переключатель Все | Новые | Б/У и пилюли статуса наличия */}
+          <Group
+            gap={8}
+            align="center"
+            wrap={isMobile ? 'wrap' : 'nowrap'}
+            data-testid="stock-condition-status-row"
+          >
+            <SegmentedControl
+              size="xs"
+              radius="xl"
+              styles={{ root: { height: 33, flexShrink: 0 } }}
+              data-testid="stock-condition-segmented"
+              value={conditionFilter}
+              onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+              data={[
+                { value: 'all', label: 'Все' },
+                { value: 'new', label: 'Новые' },
+                { value: 'used', label: 'Б/У' },
+              ]}
+            />
+
+            <HorizontalPillBar
+              items={statusPillItems}
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val || 'all')}
+              ariaLabel="Фильтр по статусу устройства"
+              data-testid="stock-status-pills"
+              pillTestIdPrefix="stock-status-pill"
+              style={{ flex: isMobile ? '1 1 100%' : '1 1 0%', minWidth: 0 }}
+            />
           </Group>
+
+          {/* Полоса точек/складов (показывается только если точек/активных складов больше 1) */}
+          {showWarehousePills && (
+            <HorizontalPillBar
+              items={warehousePillItems}
+              value={warehouseFilter}
+              onChange={(val) => setWarehouseFilter(val || 'all')}
+              ariaLabel="Фильтр по точке или складу"
+              data-testid="stock-warehouse-pills"
+              pillTestIdPrefix="stock-warehouse-pill"
+            />
+          )}
         </Stack>
       </Paper>
 

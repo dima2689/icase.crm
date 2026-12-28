@@ -150,26 +150,24 @@ test.describe('UI/UX, геометрия вёрстки, дизайн-систе
     await gotoCrmRoute(page, '/stock');
 
     const filterInputsHeights = await page.evaluate(() => {
-      const inputs = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          'main .mantine-SimpleGrid-root input.mantine-Input-input',
-        ),
-      ).filter((el) => el.offsetParent !== null);
-      if (inputs.length < 2) return { count: inputs.length, maxDiff: 0 };
-
-      const firstTop = inputs[0].getBoundingClientRect().top;
-      const sameRow = inputs.filter(
-        (el) => Math.abs(el.getBoundingClientRect().top - firstTop) <= 12,
-      );
-      const heights = sameRow.map((el) => el.getBoundingClientRect().height);
-      const maxDiff = Math.max(...heights) - Math.min(...heights);
-      return { count: sameRow.length, maxDiff, heights };
+      const topRow = document.querySelector<HTMLElement>('[data-testid="stock-filter-top-row"]');
+      if (!topRow) return { count: 0, maxDiff: 99, selectDropdowns: 99 };
+      const controls = Array.from(
+        topRow.querySelectorAll<HTMLElement>('input.mantine-Input-input, button'),
+      ).filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height >= 30);
+      const heights = controls.map((el) => Math.round(el.getBoundingClientRect().height));
+      const maxDiff = heights.length >= 2 ? Math.max(...heights) - Math.min(...heights) : 0;
+      const selectDropdowns = document.querySelectorAll(
+        '[data-testid="stock-compact-filter-panel"] .mantine-Select-input',
+      ).length;
+      return { count: controls.length, maxDiff, heights, selectDropdowns };
     });
     expect(filterInputsHeights.count).toBeGreaterThanOrEqual(2);
+    expect(filterInputsHeights.selectDropdowns).toBe(0);
     expect(
       filterInputsHeights.maxDiff,
-      `Разъехались высоты соседних полей фильтра на /stock: ${JSON.stringify(filterInputsHeights)}`,
-    ).toBeLessThanOrEqual(4);
+      `Разъехались высоты соседних контролов фильтра на /stock: ${JSON.stringify(filterInputsHeights)}`,
+    ).toBeLessThanOrEqual(2);
 
     // Проверка видимости кнопок в закреплённом футере EditStockItemModal под ролью owner на 1280×800
     await page.locator('[aria-label="Редактировать"]').first().click();

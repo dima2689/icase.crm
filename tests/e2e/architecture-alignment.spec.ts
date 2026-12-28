@@ -30,7 +30,7 @@ test.describe('Архитектурное выравнивание Этапы 1�
     await expect(receiveDialog).toBeHidden();
 
     // 3. Редактирование количества несерийного товара («Адаптер питания Apple 20W») проводит документ корректировки save_stock_document (а не прямой PATCH /stock, заблокированный RLS 403)
-    const searchInput = page.getByPlaceholder(/Поиск по модели/i);
+    const searchInput = page.getByPlaceholder(/Поиск(?::| по) модел/i);
     await searchInput.fill('20W');
     await expect(page.locator('main')).not.toContainText('iPhone 16 Pro');
     await expect(page.locator('main')).toContainText('Apple 20W USB-C');

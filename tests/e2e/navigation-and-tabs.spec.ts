@@ -100,7 +100,7 @@ test.describe('Навигация по всем экранам и переклю
     await gotoCrmRoute(page, '/stock');
     await expect(page.getByTestId('stock-reset-filters-btn')).toHaveCount(0);
 
-    const stockSearch = page.getByPlaceholder(/Поиск по модели, SKU/i);
+    const stockSearch = page.getByPlaceholder(/Поиск(?::| по) модел/i);
     await stockSearch.fill('20W');
     const resetFiltersBtn = page.getByTestId('stock-reset-filters-btn');
     await expect(resetFiltersBtn).toBeVisible();
@@ -136,12 +136,12 @@ test.describe('Навигация по всем экранам и переклю
     await page.getByRole('tab', { name: /История смен и операций/i }).click();
 
     await gotoCrmRoute(page, '/stock');
-    await expect(page.getByPlaceholder(/Поиск по модели, SKU/i)).toHaveValue('20W');
+    await expect(page.getByPlaceholder(/Поиск(?::| по) модел/i)).toHaveValue('20W');
     await expect(page.getByTestId('stock-reset-filters-btn')).toBeVisible();
 
     // Сбрасываем фильтры в 1 клик
     await page.getByTestId('stock-reset-filters-btn').click();
-    await expect(page.getByPlaceholder(/Поиск по модели, SKU/i)).toHaveValue('');
+    await expect(page.getByPlaceholder(/Поиск(?::| по) модел/i)).toHaveValue('');
     await expect(page.getByTestId('stock-reset-filters-btn')).toHaveCount(0);
 
     // Открываем приёмку снова — черновик партии и очередь из 1 IMEI полностью восстановлены, затем очищаем кнопкой «Очистить форму»

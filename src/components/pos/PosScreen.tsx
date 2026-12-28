@@ -5,7 +5,7 @@ import {
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
 import { useFeatureFlag } from '../../core/flags';
-import { MoneyInput, SafeDrawer, SafeModal, SafeSelect } from '../../core/ui';
+import { HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -892,8 +892,10 @@ export function PosScreen({
         : debouncedSearchQuery;
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
-  const posCategoryOptions = useMemo(() => {
+  const posCategoryOptions = useMemo<HorizontalPillItem[]>(() => {
     const seen = new Map<string, string>();
+    const counts = new Map<string, number>();
+    let totalCount = 0;
     for (const it of catalogItems) {
       if (it.kind !== 'product') continue;
       const cid = String(it.categoryId ?? '').trim();
@@ -901,12 +903,22 @@ export function PosScreen({
       if (cid && cname && !seen.has(cid)) {
         seen.set(cid, cname);
       }
+      if (quickFilter !== 'all' && it.filterGroup !== quickFilter) continue;
+      const units = Math.max(1, it.availableQty ?? 1);
+      totalCount += units;
+      if (cid) {
+        counts.set(cid, (counts.get(cid) ?? 0) + units);
+      }
     }
     return [
-      { value: 'all', label: 'Все категории' },
-      ...Array.from(seen.entries()).map(([value, label]) => ({ value, label })),
+      { value: 'all', label: 'Все', count: totalCount },
+      ...Array.from(seen.entries()).map(([value, label]) => ({
+        value,
+        label,
+        count: counts.get(value) ?? 0,
+      })),
     ];
-  }, [catalogItems]);
+  }, [catalogItems, quickFilter]);
 
   useEffect(() => {
     if (
@@ -3480,19 +3492,6 @@ export function PosScreen({
                 </Box>
 
                 <Group gap="xs" align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                  {quickFilter !== 'services' && posCategoryOptions.length > 2 && (
-                    <Box visibleFrom="sm" w={180}>
-                      <SafeSelect
-                        size="sm"
-                        aria-label="Категория каталога POS"
-                        styles={{ input: { height: 36, minHeight: 36 } }}
-                        data={posCategoryOptions}
-                        value={selectedCategory}
-                        onChange={(val) => setSelectedCategory(val ? String(val) : 'all')}
-                        comboboxProps={{ withinPortal: true }}
-                      />
-                    </Box>
-                  )}
                   {canManageServices && (
                     <Button
                       type="button"
@@ -3518,6 +3517,17 @@ export function PosScreen({
                   </Text>
                 </Group>
               </Group>
+
+              {quickFilter !== 'services' && posCategoryOptions.length > 2 && (
+                <HorizontalPillBar
+                  items={posCategoryOptions}
+                  value={selectedCategory}
+                  onChange={(val) => setSelectedCategory(val ? String(val) : 'all')}
+                  ariaLabel="Категория каталога POS"
+                  data-testid="pos-category-pills"
+                  pillTestIdPrefix="pos-category-pill"
+                />
+              )}
             </Stack>
           </div>
 

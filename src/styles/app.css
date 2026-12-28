@@ -482,3 +482,191 @@ body,
     box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
   }
 }
+
+/* ── Горизонтальное скролл-меню пилюль (HorizontalPillBar) ── */
+.crm-pill-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.crm-pill-bar__viewport {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 1px 0;
+}
+
+.crm-pill-bar__viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.crm-pill-bar__pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 33px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid #E2E8F0;
+  background-color: #FFFFFF;
+  color: #334155;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, transform 90ms ease;
+}
+
+.crm-pill-bar__pill:hover:not(:disabled):not([data-active="true"]) {
+  background-color: #F8FAFC;
+  border-color: #CBD5E1;
+  color: #0F172A;
+}
+
+.crm-pill-bar__pill:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.crm-pill-bar__pill:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 2px;
+}
+
+.crm-pill-bar__pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.crm-pill-bar__pill[data-active="true"] {
+  font-weight: 700;
+  color: #FFFFFF;
+  background-color: #0F172A;
+  border-color: #0F172A;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="blue"] {
+  background-color: #2563EB;
+  border-color: #2563EB;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="teal"] {
+  background-color: #0D9488;
+  border-color: #0D9488;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="orange"] {
+  background-color: #EA580C;
+  border-color: #EA580C;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="red"] {
+  background-color: #DC2626;
+  border-color: #DC2626;
+}
+
+.crm-pill-bar__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.crm-pill-bar__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background-color: #F1F5F9;
+  color: #475569;
+}
+
+.crm-pill-bar__pill[data-active="true"] .crm-pill-bar__count {
+  background-color: rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+}
+
+.crm-pill-bar__edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.crm-pill-bar__edge--left {
+  left: 0;
+  padding-right: 14px;
+  background: linear-gradient(90deg, #FFFFFF 58%, rgba(255, 255, 255, 0) 100%);
+}
+
+.crm-pill-bar__edge--right {
+  right: 0;
+  padding-left: 14px;
+  background: linear-gradient(270deg, #FFFFFF 58%, rgba(255, 255, 255, 0) 100%);
+}
+
+.crm-pill-bar__arrow {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid #CBD5E1;
+  background-color: #FFFFFF;
+  color: #334155;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.crm-pill-bar__arrow:hover {
+  background-color: #F8FAFC;
+  border-color: #94A3B8;
+  color: #0F172A;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .crm-pill-bar__arrow {
+    display: none;
+  }
+}
+
+/* Компактный плейсхолдер поиска Склада без обрезки на 375px при сохранении 16px шрифта ввода (без авто-зума iOS) */
+@media (max-width: 48em) {
+  .crm-stock-search-input input::placeholder {
+    font-size: 12.5px;
+  }
+}

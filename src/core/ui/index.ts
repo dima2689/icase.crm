@@ -21,3 +21,10 @@ export {
   type SafeDrawerProps,
   type SafeModalProps,
 } from './SafeModal';
+
+export {
+  HorizontalPillBar,
+  type HorizontalPillAccent,
+  type HorizontalPillBarProps,
+  type HorizontalPillItem,
+} from './HorizontalPillBar';
