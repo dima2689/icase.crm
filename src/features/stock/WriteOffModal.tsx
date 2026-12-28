@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   Group,
-  Modal,
   NumberInput,
   Paper,
   ScrollArea,
@@ -19,9 +18,21 @@ import { AlertTriangle, PackageMinus, Trash2 } from 'lucide-react';
 import { useWriteOffStockItems } from '../../api/stock';
 import type { StaffProfile, StockRow, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import {
+  appendCustomFieldsToText,
+  getVisibleDictionaryLabels,
+  useModuleConfig,
+  type CustomFieldValuesMap,
+} from '../../core/config';
+import {
+  CreatableSelect,
+  DynamicCustomFields,
+  EditableChipGroup,
+  SafeModal,
+} from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
-import { formatMoney, generateUuid } from '../../utils/format';
 import { notifyTelegramWriteOff } from '../../services/telegramBotService';
+import { formatMoney, generateUuid } from '../../utils/format';
 
 export const WRITE_OFF_REASONS = [
   'Брак',
@@ -39,7 +50,6 @@ export const WriteOffFormSchema = z.object({
     .min(3, 'Комментарий должен содержать минимум 3 символа')
     .max(500, 'Максимум 500 символов'),
 });
-
 
 export interface WriteOffModalProps {
   rows: StockRow[];
@@ -62,6 +72,13 @@ export function WriteOffModal({
   const perms = usePermissions(staff);
   const canWriteOff = perms.canWriteOffStock;
   const writeOffMutation = useWriteOffStockItems(staff);
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const stockCfg = moduleConfig.stock;
+
+  const visibleReasons = useMemo(
+    () => getVisibleDictionaryLabels(stockCfg.dictionaries.writeOffReasons),
+    [stockCfg.dictionaries.writeOffReasons],
+  );
 
   const eligibleRows = useMemo(
     () => rows.filter((r) => r.status === 'in_stock' && r.qty > 0),
@@ -70,6 +87,7 @@ export function WriteOffModal({
 
   const [reason, setReason] = useState<string>('');
   const [comment, setComment] = useState<string>('');
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [requestId, setRequestId] = useState<string>(() => generateUuid());
@@ -78,6 +96,7 @@ export function WriteOffModal({
     if (!opened) return;
     setReason('');
     setComment('');
+    setCustomFieldValues({});
     setSubmitAttempted(false);
     setRequestId(generateUuid());
     const initial: Record<string, number> = {};
@@ -90,7 +109,8 @@ export function WriteOffModal({
   const totalUnitsCount = useMemo(
     () =>
       eligibleRows.reduce(
-        (acc, r) => acc + (r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1))),
+        (acc, r) =>
+          acc + (r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1))),
         0,
       ),
     [eligibleRows, qtyMap],
@@ -113,6 +133,10 @@ export function WriteOffModal({
       ? 'Комментарий должен содержать минимум 3 символа'
       : undefined;
 
+  const handleCreateWriteOffReason = (newLabel: string) => {
+    addOption('stock', 'writeOffReasons', newLabel);
+  };
+
   const handleConfirmWriteOff = async () => {
     setSubmitAttempted(true);
     if (!canWriteOff || eligibleRows.length === 0 || writeOffMutation.isPending) return;
@@ -123,11 +147,15 @@ export function WriteOffModal({
       qty: r.isSerialized ? 1 : Math.max(1, Math.min(r.qty, qtyMap[r.rowId] ?? 1)),
     }));
 
+    const finalComment = stockCfg.toggles.showCustomFields
+      ? appendCustomFieldsToText(comment.trim(), stockCfg.customFields, customFieldValues)
+      : comment.trim();
+
     try {
       const result = await writeOffMutation.mutateAsync({
         items: payloadItems,
         reason: reason.trim(),
-        comment: comment.trim(),
+        comment: finalComment,
         requestId,
       });
 
@@ -136,7 +164,7 @@ export function WriteOffModal({
         staffName: staff.fullName,
         pointName: currentStore?.name || eligibleRows[0]?.pointName || 'Не указана',
         reason: reason.trim(),
-        comment: comment.trim(),
+        comment: finalComment,
         items: payloadItems.map((it) => ({
           model: it.row.model,
           code: it.row.imei || it.row.serialNo || it.row.sku || undefined,
@@ -168,7 +196,7 @@ export function WriteOffModal({
   if (!canWriteOff) return null;
 
   return (
-    <Modal
+    <SafeModal
       closeOnClickOutside={false}
       opened={opened}
       onClose={onClose}
@@ -271,35 +299,32 @@ export function WriteOffModal({
                 </ScrollArea.Autosize>
               </Box>
 
-              {/* Быстрые чипсы причины списания */}
-              <Box>
-                <Text size="xs" fw={600} mb={6}>
-                  Причина списания <Text component="span" c="red">*</Text>
-                </Text>
-                <Group gap={6} wrap="wrap">
-                  {WRITE_OFF_REASONS.map((r) => {
-                    const active = reason === r;
-                    return (
-                      <Button
-                        key={r}
-                        type="button"
-                        size="compact-sm"
-                        radius="xl"
-                        color={active ? 'red' : 'gray'}
-                        variant={active ? 'filled' : 'default'}
-                        onClick={() => setReason(r)}
-                      >
-                        {r}
-                      </Button>
-                    );
-                  })}
-                </Group>
-                {reasonError && (
-                  <Text size="xs" c="red" mt={4}>
-                    {reasonError}
-                  </Text>
-                )}
-              </Box>
+              {/* Настраиваемые причины списания (чипсы + поиск/добавление своей причины) */}
+              <Stack gap={6}>
+                <CreatableSelect
+                  label="Причина списания"
+                  withAsterisk
+                  clearable
+                  data={visibleReasons}
+                  value={reason}
+                  onChange={(val) => setReason(val ?? '')}
+                  onCreateOption={handleCreateWriteOffReason}
+                  placeholder="Выберите или введите свою причину списания…"
+                  error={reasonError}
+                  data-testid="writeoff-reason-select"
+                />
+
+                <EditableChipGroup
+                  options={visibleReasons}
+                  value={reason}
+                  onChange={(nextVal) => setReason(nextVal)}
+                  onCreateOption={handleCreateWriteOffReason}
+                  activeColor="red"
+                  addButtonLabel="+ Своя"
+                  inputPlaceholder="Своя причина…"
+                  data-testid="writeoff-reason-chips"
+                />
+              </Stack>
 
               {/* Обязательный комментарий */}
               <Textarea
@@ -313,6 +338,14 @@ export function WriteOffModal({
                 onChange={(e) => setComment(e.currentTarget.value)}
                 error={commentError}
               />
+
+              {stockCfg.toggles.showCustomFields && (
+                <DynamicCustomFields
+                  fields={stockCfg.customFields}
+                  values={customFieldValues}
+                  onChange={setCustomFieldValues}
+                />
+              )}
 
               {/* Сводка потерь */}
               <Paper
@@ -364,6 +397,6 @@ export function WriteOffModal({
           </Group>
         </Box>
       </Box>
-    </Modal>
+    </SafeModal>
   );
 }

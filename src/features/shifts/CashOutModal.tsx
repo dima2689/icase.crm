@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -22,25 +22,35 @@ import {
   createOperationId,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
-import { MoneyInput, SafeModal } from '../../core/ui';
-import { useResponsive } from '../../hooks/useResponsive';
-import { formatMoney } from '../../utils/format';
-import { notifyTelegramCashOut } from '../../services/telegramBotService';
 import {
-  CASH_EXPENSE_CATEGORIES,
+  appendCustomFieldsToText,
+  getVisibleDictionaryLabels,
+  useModuleConfig,
+  type CustomFieldValuesMap,
+} from '../../core/config';
+import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
+import {
+  CreatableSelect,
+  DynamicCustomFields,
+  EditableChipGroup,
+  MoneyInput,
+  SafeModal,
+} from '../../core/ui';
+import { useResponsive } from '../../hooks/useResponsive';
+import {
   ENCASHMENT_RECIPIENT_CHIPS,
   getExpenseCategoryLabel,
   recordCashOutOperation,
   useShiftCashOutSummary,
-  type CashExpenseCategoryKey,
   type CashOutOperationType,
 } from '../../services/cashOutService';
+import { notifyTelegramCashOut } from '../../services/telegramBotService';
+import { formatMoney } from '../../utils/format';
 
 export const CashOutFormSchema = z
   .object({
     type: z.enum(['encashment', 'expense']),
-    category: z.enum(['consumables', 'delivery', 'water_coffee', 'advance', 'other']),
+    category: z.string().trim().min(1, 'Выберите категорию расхода'),
     amount: z
       .number({ invalid_type_error: 'Укажите сумму' })
       .positive('Сумма должна быть строго больше 0 ₽'),
@@ -91,6 +101,17 @@ export function CashOutModal({
   const queryClient = useQueryClient();
   const { summary } = useShiftCashOutSummary(shift, store?.id);
   const currentCash = summary.currentCashInDrawer;
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const posCfg = moduleConfig.pos;
+
+  const visibleExpenseCategories = useMemo(
+    () => getVisibleDictionaryLabels(posCfg.dictionaries.expenseCategories),
+    [posCfg.dictionaries.expenseCategories],
+  );
+
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
+
+  const defaultExpenseCategory = visibleExpenseCategories[0] || 'Пакеты/расходники';
 
   const {
     control,
@@ -104,7 +125,7 @@ export function CashOutModal({
     resolver: zodResolver(CashOutFormSchema),
     defaultValues: {
       type: initialType,
-      category: 'consumables',
+      category: defaultExpenseCategory,
       amount: 0,
       comment: initialType === 'encashment' ? 'В сейф' : '',
     },
@@ -113,9 +134,10 @@ export function CashOutModal({
   useEffect(() => {
     if (opened) {
       operationIdRef.current = createOperationId();
+      setCustomFieldValues({});
       reset({
         type: initialType,
-        category: 'consumables',
+        category: defaultExpenseCategory,
         amount: 0,
         comment: initialType === 'encashment' ? 'В сейф' : '',
       });
@@ -124,7 +146,8 @@ export function CashOutModal({
       }, 35);
       return () => window.clearTimeout(timer);
     }
-  }, [opened, initialType, reset]);
+    return undefined;
+  }, [opened, initialType, defaultExpenseCategory, reset]);
 
   const watchedType = watch('type');
   const watchedCategory = watch('category');
@@ -156,6 +179,10 @@ export function CashOutModal({
     }
   };
 
+  const handleCreateExpenseCategory = (newLabel: string) => {
+    addOption('pos', 'expenseCategories', newLabel);
+  };
+
   const onSubmit = async (values: CashOutFormValues) => {
     if (!store || !shift) return;
     if (moneyToKopeksExact(values.amount) > moneyToKopeksExact(currentCash)) {
@@ -167,6 +194,10 @@ export function CashOutModal({
       return;
     }
 
+    const finalComment = posCfg.toggles.showCustomFields
+      ? appendCustomFieldsToText(values.comment, posCfg.customFields, customFieldValues)
+      : values.comment;
+
     try {
       const record = await recordCashOutOperation({
         operationId: operationIdRef.current,
@@ -176,7 +207,7 @@ export function CashOutModal({
         type: values.type,
         category: values.type === 'encashment' ? 'encashment' : values.category,
         amount: values.amount,
-        comment: values.comment,
+        comment: finalComment,
       });
 
       operationIdRef.current = createOperationId();
@@ -192,7 +223,7 @@ export function CashOutModal({
         amountRub: record.amount,
         categoryLabel:
           record.type === 'expense'
-            ? getExpenseCategoryLabel(values.category as CashExpenseCategoryKey)
+            ? record.categoryLabel || getExpenseCategoryLabel(values.category)
             : undefined,
         comment: record.comment,
         remainingCashRub: nextBalance,
@@ -297,32 +328,36 @@ export function CashOutModal({
             )}
           </Paper>
 
-          {/* 3. Быстрые чипсы категории для хозрасходов */}
+          {/* 3. Расширяемая категория для хозрасходов */}
           {watchedType === 'expense' && (
             <Stack gap={6}>
-              <Text size="xs" fw={600}>
-                Категория расхода
-              </Text>
-              <Group gap={6} wrap="wrap">
-                {CASH_EXPENSE_CATEGORIES.map((cat) => {
-                  const active = watchedCategory === cat.key;
-                  return (
-                    <Button
-                      key={cat.key}
-                      type="button"
-                      size="compact-sm"
-                      radius="xl"
-                      variant={active ? 'filled' : 'default'}
-                      color={active ? 'orange' : 'gray'}
-                      onClick={() =>
-                        setValue('category', cat.key, { shouldDirty: true, shouldValidate: true })
-                      }
-                    >
-                      {cat.chipLabel}
-                    </Button>
-                  );
-                })}
-              </Group>
+              <CreatableSelect
+                label="Категория расхода"
+                data={visibleExpenseCategories}
+                value={watchedCategory}
+                onChange={(val) =>
+                  setValue('category', val || defaultExpenseCategory, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                onCreateOption={handleCreateExpenseCategory}
+                error={errors.category?.message}
+                data-testid="cashout-expense-category-select"
+              />
+
+              <EditableChipGroup
+                options={visibleExpenseCategories}
+                value={watchedCategory}
+                activeColor="orange"
+                addButtonLabel="+ Своя"
+                inputPlaceholder="Новая категория…"
+                onChange={(val) =>
+                  setValue('category', val, { shouldDirty: true, shouldValidate: true })
+                }
+                onCreateOption={handleCreateExpenseCategory}
+                data-testid="cashout-expense-category-chips"
+              />
             </Stack>
           )}
 
@@ -443,6 +478,14 @@ export function CashOutModal({
               error={errors.comment?.message}
             />
           </Stack>
+
+          {posCfg.toggles.showCustomFields && (
+            <DynamicCustomFields
+              fields={posCfg.customFields}
+              values={customFieldValues}
+              onChange={setCustomFieldValues}
+            />
+          )}
         </Stack>
 
         <Box className="crm-sticky-modal-footer">

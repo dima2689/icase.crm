@@ -6,6 +6,7 @@ import {
   Building2,
   DatabaseBackup,
   Globe,
+  Layers,
   Megaphone,
   Printer,
   Settings,
@@ -18,6 +19,7 @@ import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
 import { FlagsAndDiagnosticsTab } from './FlagsAndDiagnosticsTab';
 import { LocationsSettingsTab } from './LocationsSettingsTab';
 import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
+import { ModuleBuilderSettingsTab } from './ModuleBuilderSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
 import { TelegramAlertsSettingsTab } from './TelegramAlertsSettingsTab';
 import { WooCommerceSettingsTab } from './WooCommerceSettingsTab';
@@ -60,7 +62,7 @@ export function SettingsPage({
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
               {perms.canManageSettings
-                ? 'Управление точками и складами (архивация тестовых точек и реквизиты), ролевая модель сотрудников (RBAC), интеграция WooCommerce, Telegram-уведомления, публикация в канал и Авито, принтеры QZ Tray, резервное копирование JSON, офлайн-кэш, флаги функций и диагностика.'
+                ? 'Управление точками и складами, конструктор разделов и всех справочников CRM, ролевая модель сотрудников (RBAC), интеграция WooCommerce, Telegram-уведомления, публикация в канал и Авито, принтеры QZ Tray, резервное копирование JSON, офлайн-кэш, флаги функций и диагностика.'
                 : 'Параметры текущей торговой точки, принтеры QZ Tray и настройки рабочего места.'}
             </Text>
           </Box>
@@ -79,6 +81,15 @@ export function SettingsPage({
             {perms.canManageSettings && (
               <Tabs.Tab value="locations" leftSection={<Building2 size={15} />}>
                 Точки и склады
+              </Tabs.Tab>
+            )}
+            {perms.canManageSettings && (
+              <Tabs.Tab
+                value="modules"
+                leftSection={<Layers size={15} />}
+                data-testid="settings-tab-modules"
+              >
+                Настройка разделов
               </Tabs.Tab>
             )}
             {perms.canManageSettings && (
@@ -128,6 +139,12 @@ export function SettingsPage({
               selectedStoreId={selectedStoreId}
               onSelectStore={onSelectStore}
             />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="modules">
+            <ModuleBuilderSettingsTab staff={staff} />
           </Tabs.Panel>
         )}
 

@@ -2,6 +2,13 @@ import type { QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { createStorageSlot } from '../core/storage/createStorageSlot';
 import {
+  loadModuleConfig,
+  mergeCrmModuleConfigs,
+  normalizeCrmModuleConfig,
+  saveModuleConfig,
+  type CrmModuleConfigV1,
+} from '../core/config/moduleConfig';
+import {
   listPrintTemplatesSync,
   replaceAllPrintTemplatesInStorage,
 } from '../api/printTemplates';
@@ -208,6 +215,7 @@ export interface CrmConfigBackupSections {
   workstation?: WorkstationBackupSection | null;
   activeDrafts?: ActiveDraftsBackupSection | null;
   uiPreferences?: Record<string, string> | null;
+  moduleConfig?: CrmModuleConfigV1 | null;
 }
 
 export interface CrmConfigBackupV1 {
@@ -556,6 +564,7 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       posSaleSerials,
       posParkedCarts: posParkedCarts && posParkedCarts.length > 0 ? posParkedCarts : null,
       priceMonitorSources,
+      moduleConfig: loadModuleConfig(),
       workstation:
         defaultPointId || scannerSoundEnabled !== null || receiveAutoPrint !== null
           ? {
@@ -990,6 +999,24 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
         detail: `EAN/MPN: ${Object.keys(cleanEan).length}, TAC: ${Object.keys(cleanTac).length}`,
       });
     }
+  }
+
+  // 10m. moduleConfig (crm_module_config_v1)
+  if (sections.moduleConfig && isPlainRecord(sections.moduleConfig)) {
+    const cleanModuleCfg = normalizeCrmModuleConfig(sections.moduleConfig);
+    sections.moduleConfig = cleanModuleCfg;
+    const customFieldsCount =
+      cleanModuleCfg.repairs.customFields.length +
+      cleanModuleCfg.stock.customFields.length +
+      cleanModuleCfg.pos.customFields.length +
+      cleanModuleCfg.tradeIn.customFields.length +
+      cleanModuleCfg.clientsPreorders.customFields.length;
+    summaryParts.push('конструктор разделов и справочники');
+    sectionItems.push({
+      key: 'moduleConfig',
+      label: 'Конструктор разделов, справочники и произвольные поля',
+      detail: `5 разделов CRM · доп. полей: ${customFieldsCount}`,
+    });
   }
 
   // 11. workstation
@@ -1618,6 +1645,17 @@ export function applyCrmBackup(
     if (sections.learnedDevices) {
       appliedSectionsCount += 1;
     }
+  }
+
+  // 10m. Конструктор разделов, справочники и произвольные поля (crm_module_config_v1)
+  if (sections.moduleConfig && isPlainRecord(sections.moduleConfig)) {
+    const incomingModuleCfg = normalizeCrmModuleConfig(sections.moduleConfig);
+    if (mode === 'replace') {
+      saveModuleConfig(incomingModuleCfg);
+    } else {
+      saveModuleConfig(mergeCrmModuleConfigs(loadModuleConfig(), incomingModuleCfg));
+    }
+    appliedSectionsCount += 1;
   }
 
   // 11. Привязка точки на ПК + звук сканера + автопечать ценников

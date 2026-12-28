@@ -4,7 +4,12 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import {
+  appendCustomFieldsToText,
+  useModuleConfig,
+  type CustomFieldValuesMap,
+} from '../../core/config';
+import { DynamicCustomFields, SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -193,6 +198,9 @@ export function TradeInCalculatorModal({
   const { isMobile } = useResponsive();
   const { online } = useCrmNetworkStatus();
   const effectiveStaff = staff ?? FALLBACK_TRADEIN_STAFF;
+  const { config: moduleConfig } = useModuleConfig();
+  const tradeInCfg = moduleConfig.tradeIn;
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
 
   const stockQuery = useStockList(effectiveStaff, {
     enabled: Boolean(opened && staff),
@@ -1239,14 +1247,33 @@ export function TradeInCalculatorModal({
         </Paper>
 
         {/* 2. Интерактивный чек-лист диагностики Б/У (11 пунктов + защита FMI Off) */}
-        <UsedInspectionChecklist
-          value={inspectionState}
-          onChange={handleInspectionChange}
-          showWarningAlert={showInspectionWarning}
-          overrideConfirmed={inspectionOverride}
-          onOverrideConfirmedChange={setInspectionOverride}
-          compact
-        />
+        {tradeInCfg.toggles.showInspectionChecklist && (
+          <UsedInspectionChecklist
+            value={inspectionState}
+            onChange={handleInspectionChange}
+            showWarningAlert={showInspectionWarning}
+            overrideConfirmed={inspectionOverride}
+            onOverrideConfirmedChange={setInspectionOverride}
+            compact
+          />
+        )}
+
+        {tradeInCfg.toggles.showCustomFields && (
+          <DynamicCustomFields
+            fields={tradeInCfg.customFields}
+            values={customFieldValues}
+            onChange={(nextVals) => {
+              setCustomFieldValues(nextVals);
+              const updatedComment = appendCustomFieldsToText(
+                getValues('usedComment'),
+                tradeInCfg.customFields,
+                nextVals,
+              );
+              setValue('usedComment', updatedComment, { shouldDirty: true });
+            }}
+            title="Дополнительные поля оценки Trade-In"
+          />
+        )}
 
         {/* 3. Сумма выкупа (зачёта) + рекомендуемая цена витрины Б/У */}
         <Paper
@@ -1262,21 +1289,23 @@ export function TradeInCalculatorModal({
               <Text size="xs" fw={700} c="blue.9" tt="uppercase">
                 3. Сумма выкупа (зачёта) и цена витрины Б/У
               </Text>
-              <Button
-                type="button"
-                size="compact-xs"
-                variant="subtle"
-                color="blue"
-                rightSection={
-                  deductionsOpened ? <ChevronUp size={13} /> : <ChevronDown size={13} />
-                }
-                onClick={() => setDeductionsOpened((o) => !o)}
-              >
-                Калькулятор вычетов на ремонт
-                {calculation.totalDeductionsRub > 0
-                  ? ` (−${formatMoney(calculation.totalDeductionsRub)})`
-                  : ''}
-              </Button>
+              {tradeInCfg.toggles.showDeductionsChecklist && (
+                <Button
+                  type="button"
+                  size="compact-xs"
+                  variant="subtle"
+                  color="blue"
+                  rightSection={
+                    deductionsOpened ? <ChevronUp size={13} /> : <ChevronDown size={13} />
+                  }
+                  onClick={() => setDeductionsOpened((o) => !o)}
+                >
+                  Калькулятор вычетов на ремонт
+                  {calculation.totalDeductionsRub > 0
+                    ? ` (−${formatMoney(calculation.totalDeductionsRub)})`
+                    : ''}
+                </Button>
+              )}
             </Group>
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
@@ -1336,7 +1365,7 @@ export function TradeInCalculatorModal({
               />
             </SimpleGrid>
 
-            <Collapse in={deductionsOpened}>
+            <Collapse in={tradeInCfg.toggles.showDeductionsChecklist && deductionsOpened}>
               <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#FFFFFF' }}>
                 <Stack gap={6}>
                   <Group justify="space-between" align="center" wrap="wrap">
@@ -1565,20 +1594,22 @@ export function TradeInCalculatorModal({
                   />
                 </SimpleGrid>
 
-                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                  <TextInput
-                    size="xs"
-                    label="Паспорт РФ (серия и номер)"
-                    placeholder="2218 123456"
-                    {...register('passportSeriesNumber')}
-                  />
-                  <TextInput
-                    size="xs"
-                    label="Кем и когда выдан паспорт"
-                    placeholder="ГУ МВД России по Нижегородской обл., 12.05.2020"
-                    {...register('passportIssuedBy')}
-                  />
-                </SimpleGrid>
+                {tradeInCfg.toggles.showSellerPassport && (
+                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                    <TextInput
+                      size="xs"
+                      label="Паспорт РФ (серия и номер)"
+                      placeholder="2218 123456"
+                      {...register('passportSeriesNumber')}
+                    />
+                    <TextInput
+                      size="xs"
+                      label="Кем и когда выдан паспорт"
+                      placeholder="ГУ МВД России по Нижегородской обл., 12.05.2020"
+                      {...register('passportIssuedBy')}
+                    />
+                  </SimpleGrid>
+                )}
               </Stack>
             </Collapse>
           </Stack>

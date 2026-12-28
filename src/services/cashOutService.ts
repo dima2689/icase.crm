@@ -76,9 +76,26 @@ export interface ShiftDrawerCashSummary {
 
 const VALID_EXPENSE_KEYS = new Set<string>(CASH_EXPENSE_CATEGORIES.map((c) => c.key));
 
+export function resolveExpenseCategoryMeta(rawKeyOrLabel: string): {
+  key: CashExpenseCategoryKey;
+  label: string;
+} {
+  const clean = String(rawKeyOrLabel ?? '').trim();
+  const low = clean.toLowerCase();
+  const found = CASH_EXPENSE_CATEGORIES.find(
+    (c) =>
+      c.key === low ||
+      c.label.toLowerCase() === low ||
+      c.chipLabel.toLowerCase() === low,
+  );
+  if (found) {
+    return { key: found.key, label: found.label };
+  }
+  return { key: 'other', label: clean || 'Хознужды / прочее' };
+}
+
 export function getExpenseCategoryLabel(key: CashExpenseCategoryKey | string): string {
-  const found = CASH_EXPENSE_CATEGORIES.find((c) => c.key === key);
-  return found ? found.label : 'Хознужды / прочее';
+  return resolveExpenseCategoryMeta(key).label;
 }
 
 export function normalizeCashOutOperations(raw: unknown): CashOutOperationRecord[] {
@@ -305,7 +322,7 @@ export interface CreateCashOutOperationInput {
   locationId: string;
   staff: StaffProfile;
   type: CashOutOperationType;
-  category: CashExpenseCategoryKey | 'encashment';
+  category: CashExpenseCategoryKey | 'encashment' | string;
   amount: number;
   comment: string;
 }
@@ -320,10 +337,12 @@ export async function recordCashOutOperation(
     async () => {
       const opCode = `CO-${id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()}`;
       const cleanAmount = kopeksToMoneyExact(Math.max(1, moneyToKopeksExact(input.amount)));
+      const resolvedExpense =
+        input.type === 'encashment' ? null : resolveExpenseCategoryMeta(input.category);
       const categoryLabel =
         input.type === 'encashment'
           ? 'Инкассация'
-          : getExpenseCategoryLabel(input.category);
+          : resolvedExpense!.label;
       const cleanComment =
         input.comment.trim() || (input.type === 'encashment' ? 'В сейф' : categoryLabel);
 
@@ -357,7 +376,7 @@ export async function recordCashOutOperation(
         shiftId: input.shift.id,
         locationId: input.locationId,
         type: input.type,
-        category: input.type === 'encashment' ? 'encashment' : input.category,
+        category: input.type === 'encashment' ? 'encashment' : resolvedExpense!.key,
         categoryLabel,
         amount: cleanAmount,
         comment: cleanComment,

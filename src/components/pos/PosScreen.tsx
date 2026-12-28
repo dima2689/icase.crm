@@ -4,6 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
+import { getVisibleDictionaryItems, useModuleConfig } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags';
 import { HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal } from '../../core/ui';
 import {
@@ -384,7 +385,10 @@ export function PosScreen({
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
   const requestIdRef = useRef<string>(createOperationId());
-  const enablePosQuickCrossSell = useFeatureFlag('enablePosQuickCrossSell');
+  const { config: moduleConfig } = useModuleConfig();
+  const posCfg = moduleConfig.pos;
+  const enablePosQuickCrossSell =
+    useFeatureFlag('enablePosQuickCrossSell') && posCfg.toggles.showCrossSell;
   const lastDraftSignatureRef = useRef<string>('');
 
   const { online } = useCrmNetworkStatus();
@@ -994,9 +998,27 @@ export function PosScreen({
     [catalogItems],
   );
 
+  const effectivePinnedQuickServices = useMemo(() => {
+    const out: Array<{ id: string; name: string; price: number }> = [];
+    const seen = new Set<string>();
+    for (const p of pinnedServices) {
+      const key = p.name.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: p.id, name: p.name, price: p.price });
+    }
+    for (const cfgItem of getVisibleDictionaryItems(posCfg.dictionaries.quickServices)) {
+      const key = cfgItem.label.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: `cfg-${cfgItem.id}`, name: cfgItem.label, price: cfgItem.price });
+    }
+    return out;
+  }, [pinnedServices, posCfg.dictionaries.quickServices]);
+
   const quickServicePresets = useMemo<QuickServicePreset[]>(
-    () => pinnedServices.map((p) => ({ name: p.name, price: p.price })),
-    [pinnedServices],
+    () => effectivePinnedQuickServices.map((p) => ({ name: p.name, price: p.price })),
+    [effectivePinnedQuickServices],
   );
 
   const addUnitToReceipt = (
@@ -2397,7 +2419,7 @@ export function PosScreen({
       </Box>
 
       {/* 1.5. Закреплённые услуги быстрого доступа в 1 касание над корзиной (компактные чипсы в 1–2 ряда без съедания высоты чека) */}
-      {(pinnedServices.length > 0 || canManageServices) && (
+      {posCfg.toggles.showQuickServices && (effectivePinnedQuickServices.length > 0 || canManageServices) && (
         <Box
           px="xs"
           py={6}
@@ -2411,7 +2433,7 @@ export function PosScreen({
           }}
         >
           <Group gap={6} wrap="wrap" align="center">
-            {pinnedServices.map((svc) => {
+            {effectivePinnedQuickServices.map((svc) => {
               const inCartCount =
                 cartQtyMaps.byService.get(svc.name.trim().toLowerCase()) ?? 0;
               const priceLabel = svc.price === 0 ? '0 ₽' : formatMoney(svc.price);

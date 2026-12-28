@@ -1,6 +1,8 @@
 import { type ReactNode, useMemo } from 'react';
 import { Box, Button, Group, Paper, Stack, Text } from '@mantine/core';
-import { BatteryCharging, Check, PackageCheck, Sparkles } from 'lucide-react';
+import { BatteryCharging, PackageCheck, Sparkles } from 'lucide-react';
+import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
+import { EditableChipGroup } from '../../core/ui';
 
 export const USED_CONDITION_OPTIONS = [
   'Идеал',
@@ -9,7 +11,7 @@ export const USED_CONDITION_OPTIONS = [
   'Следы эксплуатации',
 ] as const;
 
-export type UsedConditionGrade = (typeof USED_CONDITION_OPTIONS)[number];
+export type UsedConditionGrade = string;
 
 export const USED_KIT_OPTIONS = [
   'Полный комплект',
@@ -19,7 +21,7 @@ export const USED_KIT_OPTIONS = [
   'Защитное стекло',
 ] as const;
 
-export type UsedKitOption = (typeof USED_KIT_OPTIONS)[number];
+export type UsedKitOption = string;
 
 export const USED_BATTERY_OPTIONS = [100, 95, 90, 85, 80] as const;
 
@@ -33,18 +35,28 @@ export interface BuildUsedCommentParams {
   condition?: string | null;
   kit?: readonly string[] | null;
   currentComment?: string | null;
+  knownConditions?: readonly string[];
+  knownKits?: readonly string[];
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const CONDITION_PATTERN_INNER = [...USED_CONDITION_OPTIONS]
-  .sort((a, b) => b.length - a.length)
-  .map(escapeRegExp)
-  .join('|');
-
-const KIT_OPTIONS_SORTED = [...USED_KIT_OPTIONS].sort((a, b) => b.length - a.length);
+function mergeUniqueStrings(
+  base: readonly string[],
+  extra?: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of [...base, ...(extra ?? [])]) {
+    const clean = String(item ?? '').trim();
+    if (!clean || seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    out.push(clean);
+  }
+  return out;
+}
 
 function trimCommentSeparators(raw: string): string {
   return raw
@@ -59,18 +71,30 @@ function trimCommentSeparators(raw: string): string {
  * - выбранные чипсы комплектации (`kit`),
  * - произвольную ручную приписку пользователя (`manualText`), которую нельзя затирать.
  */
-export function parseUsedComment(rawComment: string | null | undefined): ParsedUsedComment {
+export function parseUsedComment(
+  rawComment: string | null | undefined,
+  extraConditions?: readonly string[],
+  extraKits?: readonly string[],
+): ParsedUsedComment {
   const source = String(rawComment ?? '').trim();
   if (!source) {
     return { condition: null, kit: [], manualText: '' };
   }
 
-  let detectedCondition: UsedConditionGrade | null = null;
-  const detectedKitSet = new Set<UsedKitOption>();
+  const allConditions = mergeUniqueStrings(USED_CONDITION_OPTIONS, extraConditions);
+  const allKits = mergeUniqueStrings(USED_KIT_OPTIONS, extraKits);
+  const conditionsPatternInner = [...allConditions]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join('|');
+  const kitOptionsSorted = [...allKits].sort((a, b) => b.length - a.length);
+
+  let detectedCondition: string | null = null;
+  const detectedKitSet = new Set<string>();
 
   // 1. Вырезаем структурированный сегмент «Состояние: <известный чипс>» в любой части строки
   const condRegex = new RegExp(
-    `(?:^|[\\s•·,;|]+)?Состояние:\\s*(${CONDITION_PATTERN_INNER})(?=$|[\\s•·,;|.—–-])`,
+    `(?:^|[\\s•·,;|]+)?Состояние:\\s*(${conditionsPatternInner})(?=$|[\\s•·,;|.—–-])`,
     'i',
   );
 
@@ -79,7 +103,7 @@ export function parseUsedComment(rawComment: string | null | undefined): ParsedU
   if (condMatch) {
     const matchedLower = condMatch[1].trim().toLowerCase();
     const canonical =
-      USED_CONDITION_OPTIONS.find((opt) => opt.toLowerCase() === matchedLower) ?? null;
+      allConditions.find((opt) => opt.toLowerCase() === matchedLower) ?? null;
     if (canonical) {
       detectedCondition = canonical;
       const before = working.slice(0, condMatch.index);
@@ -101,10 +125,10 @@ export function parseUsedComment(rawComment: string | null | undefined): ParsedU
 
     while (tail.length > 0) {
       const trimmedTail = tail.replace(/^\s+/, '');
-      let matchedOption: UsedKitOption | null = null;
+      let matchedOption: string | null = null;
       let matchedLen = 0;
 
-      for (const opt of KIT_OPTIONS_SORTED) {
+      for (const opt of kitOptionsSorted) {
         if (trimmedTail.toLowerCase().startsWith(opt.toLowerCase())) {
           const nextChar = trimmedTail.slice(opt.length, opt.length + 1);
           if (!nextChar || /[\s•·,;|.—–-]/.test(nextChar)) {
@@ -121,12 +145,11 @@ export function parseUsedComment(rawComment: string | null | undefined): ParsedU
       consumedAnyKit = true;
       tail = tail.slice(matchedLen);
 
-      // Проверяем, идёт ли следом через запятую ещё один известный чипс комплектации
       const commaMatch = /^\s*,\s*/.exec(tail);
       if (!commaMatch) break;
 
       const afterComma = tail.slice(commaMatch[0].length);
-      const nextIsKnownKit = KIT_OPTIONS_SORTED.some((opt) => {
+      const nextIsKnownKit = kitOptionsSorted.some((opt) => {
         if (!afterComma.toLowerCase().startsWith(opt.toLowerCase())) return false;
         const ch = afterComma.slice(opt.length, opt.length + 1);
         return !ch || /[\s•·,;|.—–-]/.test(ch);
@@ -146,7 +169,7 @@ export function parseUsedComment(rawComment: string | null | undefined): ParsedU
     }
   }
 
-  const orderedKit = USED_KIT_OPTIONS.filter((opt) => detectedKitSet.has(opt));
+  const orderedKit = allKits.filter((opt) => detectedKitSet.has(opt));
   const manualText = trimCommentSeparators(working);
 
   return {
@@ -159,15 +182,12 @@ export function parseUsedComment(rawComment: string | null | undefined): ParsedU
 /**
  * Умная автосборка комментария Б/У устройства из чипсов состояния и комплектации
  * с гарантированным сохранением произвольной ручной приписки пользователя.
- *
- * Пример: `Состояние: Отличное • Комплект: Коробка + кабель`
- * С ручным текстом: `Состояние: Отличное • Комплект: Коробка + кабель • царапина на рамке сверху`
  */
 export function buildUsedComment(params: BuildUsedCommentParams): string {
   const cleanCondition = String(params.condition ?? '').trim();
   const rawKit = Array.isArray(params.kit) ? params.kit : [];
+  const allKits = mergeUniqueStrings(USED_KIT_OPTIONS, params.knownKits);
 
-  // Сохраняем канонический порядок чипсов комплектации + любые нестандартные элементы без дублей
   const seenLower = new Set<string>();
   const normalizedKitInput: string[] = [];
   for (const item of rawKit) {
@@ -180,18 +200,22 @@ export function buildUsedComment(params: BuildUsedCommentParams): string {
   }
 
   const canonicalKit: string[] = [];
-  for (const opt of USED_KIT_OPTIONS) {
+  for (const opt of allKits) {
     if (seenLower.has(opt.toLowerCase())) {
       canonicalKit.push(opt);
     }
   }
   for (const custom of normalizedKitInput) {
-    if (!USED_KIT_OPTIONS.some((opt) => opt.toLowerCase() === custom.toLowerCase())) {
+    if (!allKits.some((opt) => opt.toLowerCase() === custom.toLowerCase())) {
       canonicalKit.push(custom);
     }
   }
 
-  const { manualText } = parseUsedComment(params.currentComment);
+  const { manualText } = parseUsedComment(
+    params.currentComment,
+    params.knownConditions,
+    params.knownKits,
+  );
 
   const structuredParts: string[] = [];
   if (cleanCondition) {
@@ -218,8 +242,8 @@ export interface UsedConditionChipsProps {
 
 /**
  * Компактный блок быстрых чипсов в 1 касание для Б/У устройств:
- * 1) Состояние (выбор одного)
- * 2) Комплектация (мультивыбор)
+ * 1) Состояние (выбор одного + кнопка «+ Своё»)
+ * 2) Комплектация (мультивыбор + кнопка «+ Свой»)
  * 3) АКБ % (быстрая подстановка в поле battery)
  */
 export function UsedConditionChips({
@@ -229,27 +253,41 @@ export function UsedConditionChips({
   onBatteryChange,
   batteryTrailingSlot,
 }: UsedConditionChipsProps) {
-  const parsed = useMemo(() => parseUsedComment(comment), [comment]);
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const tradeInCfg = moduleConfig.tradeIn;
 
-  const handleToggleCondition = (grade: UsedConditionGrade) => {
-    const nextCondition = parsed.condition === grade ? null : grade;
+  const conditionOptions = useMemo(
+    () => getVisibleDictionaryLabels(tradeInCfg.dictionaries.conditionGrades),
+    [tradeInCfg.dictionaries.conditionGrades],
+  );
+  const kitOptions = useMemo(
+    () => getVisibleDictionaryLabels(tradeInCfg.dictionaries.kitOptions),
+    [tradeInCfg.dictionaries.kitOptions],
+  );
+
+  const parsed = useMemo(
+    () => parseUsedComment(comment, conditionOptions, kitOptions),
+    [comment, conditionOptions, kitOptions],
+  );
+
+  const handleConditionChange = (nextGrade: string) => {
     const nextComment = buildUsedComment({
-      condition: nextCondition,
+      condition: nextGrade || null,
       kit: parsed.kit,
       currentComment: comment,
+      knownConditions: conditionOptions,
+      knownKits: kitOptions,
     });
     onCommentChange(nextComment);
   };
 
-  const handleToggleKit = (kitOption: UsedKitOption) => {
-    const exists = parsed.kit.includes(kitOption);
-    const nextKit = exists
-      ? parsed.kit.filter((item) => item !== kitOption)
-      : [...parsed.kit, kitOption];
+  const handleKitChange = (nextKits: string[]) => {
     const nextComment = buildUsedComment({
       condition: parsed.condition,
-      kit: nextKit,
+      kit: nextKits,
       currentComment: comment,
+      knownConditions: conditionOptions,
+      knownKits: kitOptions,
     });
     onCommentChange(nextComment);
   };
@@ -265,7 +303,7 @@ export function UsedConditionChips({
       }}
     >
       <Stack gap="xs">
-        {/* Ряд 1: Состояние (выбор одного) */}
+        {/* Ряд 1: Состояние (выбор одного + Своё) */}
         <Box>
           <Group gap={5} mb={4} align="center">
             <Sparkles size={13} color="#D97706" />
@@ -273,28 +311,20 @@ export function UsedConditionChips({
               Состояние корпуса
             </Text>
           </Group>
-          <Group gap="xs" wrap="wrap">
-            {USED_CONDITION_OPTIONS.map((grade) => {
-              const active = parsed.condition === grade;
-              return (
-                <Button
-                  key={grade}
-                  type="button"
-                  size="compact-xs"
-                  radius="xl"
-                  variant={active ? 'filled' : 'default'}
-                  color={active ? 'orange' : 'gray'}
-                  leftSection={active ? <Check size={11} /> : undefined}
-                  onClick={() => handleToggleCondition(grade)}
-                >
-                  {grade}
-                </Button>
-              );
-            })}
-          </Group>
+          <EditableChipGroup
+            options={conditionOptions}
+            value={parsed.condition ?? ''}
+            allowDeselect
+            activeColor="orange"
+            addButtonLabel="+ Своё"
+            inputPlaceholder="Новое состояние…"
+            onChange={handleConditionChange}
+            onCreateOption={(newLabel) => addOption('tradeIn', 'conditionGrades', newLabel)}
+            data-testid="used-condition-grade-chips"
+          />
         </Box>
 
-        {/* Ряд 2: Комплектация (мультивыбор) */}
+        {/* Ряд 2: Комплектация (мультивыбор + Свой) */}
         <Box>
           <Group gap={5} mb={4} align="center">
             <PackageCheck size={13} color="#0D9488" />
@@ -302,25 +332,17 @@ export function UsedConditionChips({
               Комплектация (можно несколько)
             </Text>
           </Group>
-          <Group gap="xs" wrap="wrap">
-            {USED_KIT_OPTIONS.map((kitItem) => {
-              const active = parsed.kit.includes(kitItem);
-              return (
-                <Button
-                  key={kitItem}
-                  type="button"
-                  size="compact-xs"
-                  radius="xl"
-                  variant={active ? 'filled' : 'default'}
-                  color={active ? 'teal' : 'gray'}
-                  leftSection={active ? <Check size={11} /> : undefined}
-                  onClick={() => handleToggleKit(kitItem)}
-                >
-                  {kitItem}
-                </Button>
-              );
-            })}
-          </Group>
+          <EditableChipGroup
+            multiple
+            options={kitOptions}
+            value={parsed.kit}
+            activeColor="teal"
+            addButtonLabel="+ Свой"
+            inputPlaceholder="Новый элемент…"
+            onChange={handleKitChange}
+            onCreateOption={(newLabel) => addOption('tradeIn', 'kitOptions', newLabel)}
+            data-testid="used-kit-option-chips"
+          />
         </Box>
 
         {/* Ряд 3: АКБ % (быстрая подстановка) */}

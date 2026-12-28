@@ -28,3 +28,21 @@ export {
   type HorizontalPillBarProps,
   type HorizontalPillItem,
 } from './HorizontalPillBar';
+
+export {
+  CreatableSelect,
+  type CreatableSelectProps,
+  type RawCreatableOption,
+} from './CreatableSelect';
+
+export {
+  EditableChipGroup,
+  type EditableChipGroupMultiProps,
+  type EditableChipGroupProps,
+  type EditableChipGroupSingleProps,
+} from './EditableChipGroup';
+
+export {
+  DynamicCustomFields,
+  type DynamicCustomFieldsProps,
+} from './DynamicCustomFields';

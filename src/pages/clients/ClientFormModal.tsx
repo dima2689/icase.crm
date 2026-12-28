@@ -1,9 +1,6 @@
-import { usePermissions } from '../../auth/permissions';
-import { useEffect, useMemo } from 'react';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
-  Badge,
   Box,
   Button,
   Divider,
@@ -16,26 +13,37 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
-import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Controller, useForm } from 'react-hook-form';
 import { AlertTriangle, ShieldAlert, UserPlus } from 'lucide-react';
+import { Controller, useForm } from 'react-hook-form';
 import { useCreateClient, useUpdateClient } from '../../api/clients';
 import {
   type ClientRecord,
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
+import {
+  appendCustomFieldsToText,
+  extractCustomFieldsFromText,
+  getVisibleDictionaryLabels,
+  useModuleConfig,
+  type CustomFieldValuesMap,
+} from '../../core/config';
+import {
+  CreatableSelect,
+  DynamicCustomFields,
+  EditableChipGroup,
+  SafeModal,
+} from '../../core/ui';
+import { useResponsive } from '../../hooks/useResponsive';
 import { extractPhone10, formatPhoneDisplay } from '../../utils/format';
 import {
-  CLIENT_SOURCE_OPTIONS,
   ClientFormSchema,
   type ClientFormValues,
 } from '../../validators/client.schema';
-
-const QUICK_TAG_PRESETS = ['Постоянный', 'VIP', 'Скидка', 'Оптовик', 'Корпоративный'] as const;
 
 const DEFAULT_FORM_VALUES: ClientFormValues = {
   name: '',
@@ -74,6 +82,19 @@ export function ClientFormModal({
 }: ClientFormModalProps) {
   const { isMobile } = useResponsive();
   const { canEditClientDiscount: allowDiscountEdit } = usePermissions(staff);
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const clientsCfg = moduleConfig.clientsPreorders;
+
+  const visibleLeadSources = useMemo(
+    () => getVisibleDictionaryLabels(clientsCfg.dictionaries.leadSources),
+    [clientsCfg.dictionaries.leadSources],
+  );
+  const visibleClientTags = useMemo(
+    () => getVisibleDictionaryLabels(clientsCfg.dictionaries.clientTags),
+    [clientsCfg.dictionaries.clientTags],
+  );
+
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
 
   const createMutation = useCreateClient(staff, currentStore);
   const updateMutation = useUpdateClient(staff);
@@ -95,6 +116,10 @@ export function ClientFormModal({
   useEffect(() => {
     if (!opened) return;
     if (editingClient) {
+      const extracted = extractCustomFieldsFromText(
+        editingClient.note,
+        clientsCfg.customFields,
+      );
       reset({
         name: editingClient.name === 'Без имени' ? '' : editingClient.name,
         phone: editingClient.phone ? formatPhoneDisplay(editingClient.phone) : '',
@@ -104,13 +129,16 @@ export function ClientFormModal({
         discount: editingClient.discount ?? 0,
         source: editingClient.source || 'Магазин',
         tagsText: editingClient.tags.join(', '),
-        note: editingClient.note || '',
+        note: extracted.cleanText,
         blacklisted: editingClient.blacklisted,
         blackReason: editingClient.blackReason || '',
       });
+      setCustomFieldValues(extracted.values);
     } else {
       reset(DEFAULT_FORM_VALUES);
+      setCustomFieldValues({});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, editingClient, reset]);
 
   const watchedPhone = watch('phone');
@@ -136,14 +164,6 @@ export function ClientFormModal({
     [watchedTagsText],
   );
 
-  const toggleTagPreset = (tag: string) => {
-    const exists = activeTags.some((t) => t.toLowerCase() === tag.toLowerCase());
-    const next = exists
-      ? activeTags.filter((t) => t.toLowerCase() !== tag.toLowerCase())
-      : [...activeTags, tag];
-    setValue('tagsText', next.join(', '), { shouldDirty: true });
-  };
-
   const onValid = async (values: ClientFormValues) => {
     if (isPending) return;
     if (duplicateClient) {
@@ -160,18 +180,26 @@ export function ClientFormModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const finalNote = clientsCfg.toggles.showCustomFields
+      ? appendCustomFieldsToText(values.note, clientsCfg.customFields, customFieldValues)
+      : values.note;
+
     try {
       const payload = {
         name: values.name,
         phone: values.phone,
         phone2: values.phone2,
-        email: values.email,
-        birthday: values.birthday || null,
+        email: clientsCfg.toggles.showClientBirthdayEmail ? values.email : editingClient?.email ?? '',
+        birthday: clientsCfg.toggles.showClientBirthdayEmail
+          ? values.birthday || null
+          : editingClient?.birthday || null,
         discount: values.discount,
         source: values.source || 'Магазин',
         tags,
-        note: values.note,
-        blacklisted: values.blacklisted,
+        note: finalNote,
+        blacklisted: clientsCfg.toggles.showBlacklistSection
+          ? values.blacklisted
+          : editingClient?.blacklisted ?? false,
         blackReason: values.blacklisted ? values.blackReason : '',
       };
 
@@ -198,12 +226,12 @@ export function ClientFormModal({
 
   const sourceSelectData = useMemo(() => {
     const current = (editingClient?.source ?? '').trim();
-    const list: string[] = [...CLIENT_SOURCE_OPTIONS];
-    if (current && !list.includes(current)) {
+    const list: string[] = [...visibleLeadSources];
+    if (current && !list.some((x) => x.toLowerCase() === current.toLowerCase())) {
       list.unshift(current);
     }
     return list;
-  }, [editingClient?.source]);
+  }, [editingClient?.source, visibleLeadSources]);
 
   return (
     <SafeModal
@@ -282,7 +310,13 @@ export function ClientFormModal({
             </Alert>
           )}
 
-          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+          <SimpleGrid
+            cols={{
+              base: 1,
+              sm: clientsCfg.toggles.showClientBirthdayEmail ? 3 : 2,
+            }}
+            spacing="sm"
+          >
             <Controller
               control={control}
               name="discount"
@@ -305,32 +339,44 @@ export function ClientFormModal({
               control={control}
               name="source"
               render={({ field }) => (
-                <SafeSelect
+                <CreatableSelect
                   label="Откуда узнал"
                   data={sourceSelectData}
                   value={field.value || 'Магазин'}
                   onChange={(val) => field.onChange(val || 'Магазин')}
+                  onCreateOption={(newSrc) => addOption('clientsPreorders', 'leadSources', newSrc)}
                   error={errors.source?.message}
+                  data-testid="client-source-select"
                 />
               )}
             />
 
-            <TextInput
-              label="Дата рождения"
-              type="date"
-              error={errors.birthday?.message}
-              {...register('birthday')}
-            />
+            {clientsCfg.toggles.showClientBirthdayEmail && (
+              <TextInput
+                label="Дата рождения"
+                type="date"
+                error={errors.birthday?.message}
+                {...register('birthday')}
+              />
+            )}
           </SimpleGrid>
 
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-            <TextInput
-              label="Email"
-              type="email"
-              placeholder="client@example.ru"
-              error={errors.email?.message}
-              {...register('email')}
-            />
+          <SimpleGrid
+            cols={{
+              base: 1,
+              sm: clientsCfg.toggles.showClientBirthdayEmail ? 2 : 1,
+            }}
+            spacing="sm"
+          >
+            {clientsCfg.toggles.showClientBirthdayEmail && (
+              <TextInput
+                label="Email"
+                type="email"
+                placeholder="client@example.ru"
+                error={errors.email?.message}
+                {...register('email')}
+              />
+            )}
 
             <Controller
               control={control}
@@ -349,31 +395,31 @@ export function ClientFormModal({
             />
           </SimpleGrid>
 
-          <Stack gap={6}>
-            <TextInput
-              label="Метки (через запятую)"
-              placeholder="Постоянный, VIP, оптовик"
-              error={errors.tagsText?.message}
-              {...register('tagsText')}
-            />
-            <Group gap={6}>
-              {QUICK_TAG_PRESETS.map((tag) => {
-                const selected = activeTags.some((t) => t.toLowerCase() === tag.toLowerCase());
-                return (
-                  <Badge
-                    key={tag}
-                    variant={selected ? 'filled' : 'light'}
-                    color={selected ? 'blue' : 'gray'}
-                    style={{ cursor: 'pointer', userSelect: 'none' }}
-                    onClick={() => toggleTagPreset(tag)}
-                  >
-                    {selected ? '✓ ' : '+ '}
-                    {tag}
-                  </Badge>
-                );
-              })}
-            </Group>
-          </Stack>
+          {clientsCfg.toggles.showClientTags && (
+            <Stack gap={6}>
+              <TextInput
+                label="Метки (через запятую)"
+                placeholder="Постоянный, VIP, оптовик"
+                error={errors.tagsText?.message}
+                {...register('tagsText')}
+              />
+              <EditableChipGroup
+                multiple
+                options={visibleClientTags}
+                value={activeTags}
+                activeColor="blue"
+                addButtonLabel="+ Своя"
+                inputPlaceholder="Новая метка…"
+                onChange={(nextTags) =>
+                  setValue('tagsText', nextTags.join(', '), { shouldDirty: true })
+                }
+                onCreateOption={(newTag) =>
+                  addOption('clientsPreorders', 'clientTags', newTag)
+                }
+                data-testid="client-tags-chips"
+              />
+            </Stack>
+          )}
 
           <Textarea
             label="Заметка / комментарий"
@@ -385,39 +431,50 @@ export function ClientFormModal({
             {...register('note')}
           />
 
-          <Divider color="#E2E8F0" />
-
-          <Stack gap="xs">
-            <Controller
-              control={control}
-              name="blacklisted"
-              render={({ field }) => (
-                <Switch
-                  color="red"
-                  checked={field.value}
-                  onChange={(e) => field.onChange(e.currentTarget.checked)}
-                  label={
-                    <Group gap={6}>
-                      <ShieldAlert size={15} color={field.value ? '#DC2626' : '#64748B'} />
-                      <Text size="sm" fw={500}>
-                        Чёрный список (предупреждать кассира и мастера)
-                      </Text>
-                    </Group>
-                  }
-                />
-              )}
+          {clientsCfg.toggles.showCustomFields && (
+            <DynamicCustomFields
+              fields={clientsCfg.customFields}
+              values={customFieldValues}
+              onChange={setCustomFieldValues}
             />
+          )}
 
-            {watchedBlacklisted && (
-              <TextInput
-                label="Причина внесения в чёрный список"
-                placeholder="Например: конфликт при выдаче / невыкуп заказов"
-                error={errors.blackReason?.message}
-                {...register('blackReason')}
-              />
-            )}
-          </Stack>
+          {clientsCfg.toggles.showBlacklistSection && (
+            <>
+              <Divider color="#E2E8F0" />
 
+              <Stack gap="xs">
+                <Controller
+                  control={control}
+                  name="blacklisted"
+                  render={({ field }) => (
+                    <Switch
+                      color="red"
+                      checked={field.value}
+                      onChange={(e) => field.onChange(e.currentTarget.checked)}
+                      label={
+                        <Group gap={6}>
+                          <ShieldAlert size={15} color={field.value ? '#DC2626' : '#64748B'} />
+                          <Text size="sm" fw={500}>
+                            Чёрный список (предупреждать кассира и мастера)
+                          </Text>
+                        </Group>
+                      }
+                    />
+                  )}
+                />
+
+                {watchedBlacklisted && (
+                  <TextInput
+                    label="Причина внесения в чёрный список"
+                    placeholder="Например: конфликт при выдаче / невыкуп заказов"
+                    error={errors.blackReason?.message}
+                    {...register('blackReason')}
+                  />
+                )}
+              </Stack>
+            </>
+          )}
         </Stack>
 
         <Box className="crm-sticky-modal-footer">

@@ -1,6 +1,8 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
+import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
+import { CreatableSelect, EditableChipGroup } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -101,6 +103,12 @@ export function PreordersPage({
   onIssueInPos,
 }: PreordersPageProps) {
   const { isMobile } = useResponsive();
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const preordersCfg = moduleConfig.clientsPreorders;
+  const visibleCancelReasons = useMemo(
+    () => getVisibleDictionaryLabels(preordersCfg.dictionaries.cancelReasons),
+    [preordersCfg.dictionaries.cancelReasons],
+  );
   const [activeTab, setActiveTab] = usePersistedState<PreorderTabValue>('crm_page_preorders_tab', 'all');
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_preorders_search', '');
   const [debouncedPreorderQuery] = useDebouncedValue(searchQuery, 180);
@@ -1168,13 +1176,36 @@ export function PreordersPage({
               </>
             )}
 
-            <TextInput
-              size="sm"
-              label="Причина отмены"
-              placeholder="Отказ клиента / Нет у поставщика…"
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.currentTarget.value)}
-            />
+            <Stack gap={6}>
+              <CreatableSelect
+                size="sm"
+                label="Причина отмены"
+                clearable
+                placeholder="Выберите или введите причину отмены…"
+                data={visibleCancelReasons}
+                value={cancelReason}
+                onChange={(val) => setCancelReason(val ?? '')}
+                onCreateOption={(newReason) =>
+                  addOption('clientsPreorders', 'cancelReasons', newReason)
+                }
+                data-testid="preorder-cancel-reason-select"
+              />
+              {preordersCfg.toggles.showPreorderCancelChips && (
+                <EditableChipGroup
+                  options={visibleCancelReasons}
+                  value={cancelReason}
+                  allowDeselect
+                  activeColor="red"
+                  addButtonLabel="+ Своя"
+                  inputPlaceholder="Своя причина…"
+                  onChange={(val) => setCancelReason(val)}
+                  onCreateOption={(newReason) =>
+                    addOption('clientsPreorders', 'cancelReasons', newReason)
+                  }
+                  data-testid="preorder-cancel-reason-chips"
+                />
+              )}
+            </Stack>
 
             <Group justify="flex-end" gap="xs" grow={isMobile} className="crm-sticky-modal-footer">
               <Button variant="default" onClick={() => setCancellingOrder(null)}>

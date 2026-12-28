@@ -1,4 +1,5 @@
 export * from './storage/createStorageSlot';
+export * from './config';
 export * from './format';
 export * from './ui';
 export * from './api';

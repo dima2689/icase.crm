@@ -8,6 +8,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   CopyButton,
   Group,
   Image,
@@ -43,6 +44,7 @@ import {
   Trash2,
   User,
   Wrench,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import { Controller, useForm } from 'react-hook-form';
@@ -69,6 +71,11 @@ import {
 } from '../../api/types';
 import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
+import {
+  getVisibleDictionaryItems,
+  getVisibleDictionaryLabels,
+  useModuleConfig,
+} from '../../core/config';
 import {
   MoneyInput,
   SafeDrawer,
@@ -148,27 +155,44 @@ export function RepairDetailsDrawer({
     [points, repair?.pointId],
   );
 
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const repairsCfg = moduleConfig.repairs;
+
   const serviceCatalogQuery = useServicePriceCatalog();
   const { activeServices: localCatalogServices } = useServicesCatalog();
   const [pickedCatalogIds, setPickedCatalogIds] = useState<string[]>([]);
+  const [saveCustomWorkToCatalog, setSaveCustomWorkToCatalog] = useState<boolean>(true);
+  const [editingWorkId, setEditingWorkId] = useState<number | null>(null);
+  const [editingWorkPrice, setEditingWorkPrice] = useState<number>(0);
 
   const mergedRepairCatalog = useMemo(() => {
     const list: Array<{ id: string; name: string; price: number; dbId: string | null }> = [];
     const seen = new Set<string>();
+    for (const cfgSvc of getVisibleDictionaryItems(repairsCfg.dictionaries.services)) {
+      const key = cfgSvc.label.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: `cfg:${cfgSvc.id}`,
+        name: cfgSvc.label.trim(),
+        price: cfgSvc.price,
+        dbId: null,
+      });
+    }
     for (const svc of localCatalogServices) {
       const key = svc.name.trim().toLowerCase();
-      if (seen.has(key)) continue;
+      if (!key || seen.has(key)) continue;
       seen.add(key);
       list.push({ id: `local:${svc.id}`, name: svc.name, price: svc.price, dbId: null });
     }
     for (const dbSvc of serviceCatalogQuery.data ?? []) {
       const key = dbSvc.name.trim().toLowerCase();
-      if (seen.has(key)) continue;
+      if (!key || seen.has(key)) continue;
       seen.add(key);
       list.push({ id: `db:${dbSvc.id}`, name: dbSvc.name, price: dbSvc.price, dbId: dbSvc.id });
     }
     return list;
-  }, [localCatalogServices, serviceCatalogQuery.data]);
+  }, [repairsCfg.dictionaries.services, localCatalogServices, serviceCatalogQuery.data]);
 
   const availablePartsQuery = useAvailableServiceParts(repairPoint);
 
@@ -201,8 +225,20 @@ export function RepairDetailsDrawer({
   const canEditIntake = !isClosed || isOwnerOrAdminUser(staff);
 
   const intakeSnapshot = useMemo(
-    () => (repair ? parseRepairRecordToIntakeSnapshot(repair) : null),
-    [repair],
+    () =>
+      repair
+        ? parseRepairRecordToIntakeSnapshot(repair, {
+            extraFaultChips: getVisibleDictionaryLabels(repairsCfg.dictionaries.faultChips),
+            extraKitChips: getVisibleDictionaryLabels(repairsCfg.dictionaries.equipmentChips),
+            extraConditionChips: getVisibleDictionaryLabels(repairsCfg.dictionaries.conditionChips),
+          })
+        : null,
+    [
+      repair,
+      repairsCfg.dictionaries.faultChips,
+      repairsCfg.dictionaries.equipmentChips,
+      repairsCfg.dictionaries.conditionChips,
+    ],
   );
 
   const services = repair?.services ?? [];
@@ -305,15 +341,21 @@ export function RepairDetailsDrawer({
       return;
     }
 
+    const cleanName = workName.trim();
+    const cleanPrice = Number(workPrice) || 0;
+    if (saveCustomWorkToCatalog) {
+      addOption('repairs', 'services', cleanName, { price: cleanPrice });
+    }
+
     const matchedSvc = (serviceCatalogQuery.data ?? []).find(
-      (s) => s.name.trim().toLowerCase() === workName.trim().toLowerCase(),
+      (s) => s.name.trim().toLowerCase() === cleanName.toLowerCase(),
     );
 
     try {
       await addWorkMutation.mutateAsync({
         repairId: repair.id,
-        name: workName.trim(),
-        price: Number(workPrice) || 0,
+        name: cleanName,
+        price: cleanPrice,
         serviceId: matchedSvc?.id ?? null,
       });
       setWorkName('');
@@ -323,6 +365,30 @@ export function RepairDetailsDrawer({
         color: 'red',
         title: 'Не удалось добавить работу',
         message: err instanceof Error ? err.message : 'Проверьте статус ремонта',
+      });
+    }
+  };
+
+  const handleSaveEditedWorkPrice = async (svc: {
+    id: number;
+    name: string;
+    serviceId?: string | null;
+  }) => {
+    if (!repair) return;
+    try {
+      await deleteWorkMutation.mutateAsync(svc.id);
+      await addWorkMutation.mutateAsync({
+        repairId: repair.id,
+        name: svc.name,
+        price: Math.max(0, Number(editingWorkPrice) || 0),
+        serviceId: svc.serviceId ?? null,
+      });
+      setEditingWorkId(null);
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось обновить цену услуги',
+        message: err instanceof Error ? err.message : 'Проверьте соединение',
       });
     }
   };
@@ -905,26 +971,74 @@ export function RepairDetailsDrawer({
                         {services.map((svc) => (
                           <Paper key={svc.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                             <Group justify="space-between" wrap="nowrap" gap="xs">
-                              <Text size="xs" fw={600} style={{ flex: 1 }}>
+                              <Text size="xs" fw={600} style={{ flex: 1, minWidth: 0 }}>
                                 {svc.name}
                               </Text>
-                              <Group gap={6} wrap="nowrap">
-                                <Text size="xs" fw={700} className="tabular-nums">
-                                  {formatMoney(svc.price * svc.qty)}
-                                </Text>
-                                {!isClosed && (
+                              {editingWorkId === svc.id && !isClosed ? (
+                                <Group gap={4} wrap="nowrap">
+                                  <MoneyInput
+                                    size="xs"
+                                    w={100}
+                                    value={editingWorkPrice}
+                                    onChange={(val) => setEditingWorkPrice(val)}
+                                  />
                                   <ActionIcon
                                     size="xs"
-                                    color="red"
-                                    variant="subtle"
-                                    loading={deleteWorkMutation.isPending}
-                                    onClick={() => void deleteWorkMutation.mutateAsync(svc.id)}
-                                    aria-label="Удалить работу"
+                                    color="teal"
+                                    variant="filled"
+                                    aria-label="Сохранить цену работы"
+                                    loading={
+                                      deleteWorkMutation.isPending || addWorkMutation.isPending
+                                    }
+                                    onClick={() => void handleSaveEditedWorkPrice(svc)}
                                   >
-                                    <Trash2 size={13} />
+                                    <Check size={12} />
                                   </ActionIcon>
-                                )}
-                              </Group>
+                                  <ActionIcon
+                                    size="xs"
+                                    color="gray"
+                                    variant="subtle"
+                                    aria-label="Отменить изменение цены"
+                                    onClick={() => setEditingWorkId(null)}
+                                  >
+                                    <X size={12} />
+                                  </ActionIcon>
+                                </Group>
+                              ) : (
+                                <Group gap={6} wrap="nowrap">
+                                  <Text size="xs" fw={700} className="tabular-nums">
+                                    {formatMoney(svc.price * svc.qty)}
+                                  </Text>
+                                  {!isClosed && (
+                                    <>
+                                      <Tooltip label="Изменить цену">
+                                        <ActionIcon
+                                          size="xs"
+                                          color="blue"
+                                          variant="subtle"
+                                          onClick={() => {
+                                            setEditingWorkId(svc.id);
+                                            setEditingWorkPrice(svc.price * svc.qty);
+                                          }}
+                                          aria-label="Изменить цену работы"
+                                        >
+                                          <Pencil size={12} />
+                                        </ActionIcon>
+                                      </Tooltip>
+                                      <ActionIcon
+                                        size="xs"
+                                        color="red"
+                                        variant="subtle"
+                                        loading={deleteWorkMutation.isPending}
+                                        onClick={() => void deleteWorkMutation.mutateAsync(svc.id)}
+                                        aria-label="Удалить работу"
+                                      >
+                                        <Trash2 size={13} />
+                                      </ActionIcon>
+                                    </>
+                                  )}
+                                </Group>
+                              )}
                             </Group>
                           </Paper>
                         ))}
@@ -960,43 +1074,61 @@ export function RepairDetailsDrawer({
                           )}
                         </Group>
 
-                        <Group gap={6} align="flex-end" wrap="nowrap">
-                          <Autocomplete
-                            size="xs"
-                            style={{ flex: 1, minWidth: 0 }}
-                            placeholder="Или введите работу вручную (например: Замена дисплея)"
-                            data={mergedRepairCatalog.map((s) => s.name)}
-                            value={workName}
-                            onChange={(val) => {
-                              setWorkName(val);
-                              const found = mergedRepairCatalog.find(
-                                (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
-                              );
-                              if (found && found.price >= 0 && !workPrice) {
-                                setWorkPrice(found.price);
-                              }
-                            }}
-                          />
-                          <SafeNumberInput
-                            size="xs"
-                            w={105}
-                            placeholder="Цена ₽"
-                            thousandSeparator=" "
-                            min={0}
-                            hideControls
-                            value={workPrice === 0 ? '' : workPrice}
-                            onChange={(safeNum) => setWorkPrice(safeNum)}
-                          />
-                          <Button
-                            size="xs"
-                            variant="light"
-                            leftSection={<Plus size={13} />}
-                            loading={addWorkMutation.isPending}
-                            onClick={() => void handleAddWork()}
-                          >
-                            Добавить
-                          </Button>
-                        </Group>
+                        <Paper
+                          p="xs"
+                          radius="sm"
+                          withBorder
+                          style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+                        >
+                          <Stack gap={6}>
+                            <Text size="11px" fw={700} c="dimmed">
+                              + Произвольная услуга / работа
+                            </Text>
+                            <Group gap={6} align="flex-end" wrap="wrap">
+                              <Autocomplete
+                                size="xs"
+                                style={{ flex: '1 1 180px', minWidth: 0 }}
+                                placeholder="Название работы или услуги…"
+                                data={mergedRepairCatalog.map((s) => s.name)}
+                                value={workName}
+                                onChange={(val) => {
+                                  setWorkName(val);
+                                  const found = mergedRepairCatalog.find(
+                                    (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
+                                  );
+                                  if (found && found.price >= 0 && !workPrice) {
+                                    setWorkPrice(found.price);
+                                  }
+                                }}
+                              />
+                              <SafeNumberInput
+                                size="xs"
+                                w={105}
+                                placeholder="Цена ₽"
+                                thousandSeparator=" "
+                                min={0}
+                                hideControls
+                                value={workPrice === 0 ? '' : workPrice}
+                                onChange={(safeNum) => setWorkPrice(safeNum)}
+                              />
+                              <Button
+                                size="xs"
+                                variant="light"
+                                leftSection={<Plus size={13} />}
+                                loading={addWorkMutation.isPending}
+                                onClick={() => void handleAddWork()}
+                              >
+                                Добавить
+                              </Button>
+                            </Group>
+                            <Checkbox
+                              size="xs"
+                              label="Сохранить в справочник услуг"
+                              checked={saveCustomWorkToCatalog}
+                              onChange={(e) => setSaveCustomWorkToCatalog(e.currentTarget.checked)}
+                            />
+                          </Stack>
+                        </Paper>
                       </Stack>
                     )}
                   </Stack>

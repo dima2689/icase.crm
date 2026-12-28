@@ -1,11 +1,11 @@
 import { useEffect, useMemo } from 'react';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
+import { EditableChipGroup, SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
   Box,
   Button,
-  Chip,
   Group,
   NumberInput,
   Paper,
@@ -57,6 +57,12 @@ export function EditCartItemModal({
 }: EditCartItemModalProps) {
   const { isMobile } = useResponsive();
   const { canViewCostPrice } = usePermissions();
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const posCfg = moduleConfig.pos;
+  const visibleDiscountPresets = useMemo(
+    () => getVisibleDictionaryLabels(posCfg.dictionaries.discountReasons),
+    [posCfg.dictionaries.discountReasons],
+  );
 
   const baseCatalogPrice = useMemo(() => {
     if (!line) return 0;
@@ -474,28 +480,30 @@ export function EditCartItemModal({
                 {...register('comment')}
                 error={errors.comment?.message}
               />
-              <Group gap={6} wrap="wrap">
-                {COMMENT_QUICK_PRESETS.map((preset) => {
-                  const active = watchedComment.trim().toLowerCase() === preset.toLowerCase();
-                  return (
-                    <Chip
-                      key={preset}
-                      size="xs"
-                      variant="light"
-                      color="blue"
-                      checked={active}
-                      onChange={() =>
-                        setValue('comment', active ? '' : preset, {
-                          shouldDirty: true,
-                          shouldValidate: true,
-                        })
-                      }
-                    >
-                      {preset}
-                    </Chip>
-                  );
-                })}
-              </Group>
+              {posCfg.toggles.showDiscountReasons && (
+                <EditableChipGroup
+                  options={
+                    visibleDiscountPresets.length > 0
+                      ? visibleDiscountPresets
+                      : COMMENT_QUICK_PRESETS
+                  }
+                  value={watchedComment}
+                  allowDeselect
+                  activeColor="blue"
+                  addButtonLabel="+ Своя"
+                  inputPlaceholder="Причина / пометка…"
+                  onChange={(nextVal) =>
+                    setValue('comment', nextVal, {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    })
+                  }
+                  onCreateOption={(newLabel) =>
+                    addOption('pos', 'discountReasons', newLabel)
+                  }
+                  data-testid="pos-cart-discount-reason-chips"
+                />
+              )}
             </Stack>
 
             {/* 4. Неблокирующее предупреждение о цене ниже закупочной СТРОГО только при canViewCostPrice === true */}

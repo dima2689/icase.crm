@@ -1,3 +1,11 @@
+import {
+  getVisibleDictionaryItems,
+  loadModuleConfig,
+  MODULE_CONFIG_STORAGE_KEY,
+  resetModuleDictionary,
+  saveModuleConfig,
+} from '../core/config';
+
 export const TRADEIN_CHECKLIST_STORAGE_KEY = 'icase_tradein_checklist_v1';
 
 export interface TradeInChecklistPresetItem {
@@ -65,6 +73,18 @@ export function loadTradeInChecklistPresets(): TradeInChecklistPresetItem[] {
   }
 
   try {
+    // Если конфигурация разделов уже инициализирована — берём актуальный список вычетов из единого реестра
+    if (window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY)) {
+      const cfgItems = getVisibleDictionaryItems(loadModuleConfig().tradeIn.dictionaries.checklistItems);
+      if (cfgItems.length > 0) {
+        return cfgItems.map((it) => ({
+          id: it.id,
+          label: it.label,
+          deductionRub: it.price,
+        }));
+      }
+    }
+
     const raw = window.localStorage.getItem(TRADEIN_CHECKLIST_STORAGE_KEY);
     if (!raw) {
       const defaults = DEFAULT_TRADEIN_CHECKLIST.map((item) => ({ ...item }));
@@ -96,6 +116,25 @@ export function saveTradeInChecklistPresets(items: TradeInChecklistPresetItem[])
       }));
     if (sanitized.length > 0) {
       window.localStorage.setItem(TRADEIN_CHECKLIST_STORAGE_KEY, JSON.stringify(sanitized));
+      const curCfg = loadModuleConfig();
+      const hiddenExisting = curCfg.tradeIn.dictionaries.checklistItems.filter((x) => x.hidden);
+      saveModuleConfig({
+        ...curCfg,
+        tradeIn: {
+          ...curCfg.tradeIn,
+          dictionaries: {
+            ...curCfg.tradeIn.dictionaries,
+            checklistItems: [
+              ...sanitized.map((s) => ({
+                id: s.id,
+                label: s.label,
+                price: s.deductionRub,
+              })),
+              ...hiddenExisting,
+            ],
+          },
+        },
+      });
     }
   } catch {
     // Безопасный fallback при переполнении localStorage
@@ -107,6 +146,7 @@ export function resetTradeInChecklistPresets(): TradeInChecklistPresetItem[] {
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(TRADEIN_CHECKLIST_STORAGE_KEY, JSON.stringify(defaults));
+      resetModuleDictionary('tradeIn', 'checklistItems');
     } catch {
       // ignore
     }

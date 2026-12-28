@@ -63,7 +63,7 @@ export const REPAIR_CONDITION_CHIPS = [
   NO_POWER_CONDITION_CHIP,
 ] as const;
 
-export type RepairConditionChip = (typeof REPAIR_CONDITION_CHIPS)[number];
+export type RepairConditionChip = string;
 
 export const REPAIR_KIT_CHIPS = [
   'Только устройство',
@@ -73,10 +73,10 @@ export const REPAIR_KIT_CHIPS = [
   'Коробка',
 ] as const;
 
-export type RepairKitChip = (typeof REPAIR_KIT_CHIPS)[number];
+export type RepairKitChip = string;
 
 export interface RepairDueDatePreset {
-  readonly id: 'today_1_2h' | 'tomorrow' | 'days_2_3' | 'diag_3d';
+  readonly id: string;
   readonly label: string;
   readonly offsetDays: number;
 }
@@ -88,7 +88,7 @@ export const REPAIR_DUE_DATE_PRESETS: readonly RepairDueDatePreset[] = [
   { id: 'diag_3d', label: 'Диагностика (до 3 дн.)', offsetDays: 3 },
 ] as const;
 
-const LEGACY_KIT_SYNONYMS: Readonly<Record<string, RepairKitChip>> = {
+const LEGACY_KIT_SYNONYMS: Readonly<Record<string, string>> = {
   'только устройство': 'Только устройство',
   'с чехлом': 'С чехлом',
   чехол: 'С чехлом',
@@ -101,13 +101,48 @@ const LEGACY_KIT_SYNONYMS: Readonly<Record<string, RepairKitChip>> = {
   коробка: 'Коробка',
 };
 
-const FAULT_CHIP_BY_LOWER = new Map<string, string>(
-  ALL_REPAIR_FAULT_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
-);
+function buildFaultChipMap(extraFaultChips?: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>(
+    ALL_REPAIR_FAULT_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
+  );
+  if (extraFaultChips) {
+    for (const raw of extraFaultChips) {
+      const clean = String(raw ?? '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    }
+  }
+  return map;
+}
 
-const CONDITION_CHIP_BY_LOWER = new Map<string, RepairConditionChip>(
-  REPAIR_CONDITION_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
-);
+function buildConditionChipMap(extraConditionChips?: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>(
+    REPAIR_CONDITION_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
+  );
+  if (extraConditionChips) {
+    for (const raw of extraConditionChips) {
+      const clean = String(raw ?? '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    }
+  }
+  return map;
+}
+
+function buildKitChipMap(extraKitChips?: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>(Object.entries(LEGACY_KIT_SYNONYMS));
+  if (extraKitChips) {
+    for (const raw of extraKitChips) {
+      const clean = String(raw ?? '').trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    }
+  }
+  return map;
+}
 
 function splitSemicolonSegments(raw: string | null | undefined): string[] {
   return String(raw ?? '')
@@ -118,7 +153,7 @@ function splitSemicolonSegments(raw: string | null | undefined): string[] {
 
 /**
  * Разбирает строку описания неисправности (`problem`) на выбранные чипсы матрицы
- * и произвольный пользовательский текст без потери ручных правок.
+ * (включая пользовательские чипсы из справочника) и произвольный пользовательский текст.
  */
 export interface ParsedProblemField {
   selectedChips: string[];
@@ -127,14 +162,18 @@ export interface ParsedProblemField {
   hasNoPowerSymptom: boolean;
 }
 
-export function parseProblemField(rawProblem: string | null | undefined): ParsedProblemField {
+export function parseProblemField(
+  rawProblem: string | null | undefined,
+  extraFaultChips?: readonly string[],
+): ParsedProblemField {
+  const faultMap = buildFaultChipMap(extraFaultChips);
   const segments = splitSemicolonSegments(rawProblem);
   const selectedChips: string[] = [];
   const seenChips = new Set<string>();
   const customParts: string[] = [];
 
   for (const segment of segments) {
-    const matchedChip = FAULT_CHIP_BY_LOWER.get(segment.toLowerCase());
+    const matchedChip = faultMap.get(segment.toLowerCase());
     if (matchedChip) {
       if (!seenChips.has(matchedChip)) {
         seenChips.add(matchedChip);
@@ -167,8 +206,10 @@ export function parseProblemField(rawProblem: string | null | undefined): Parsed
 export function toggleFaultChipInProblemText(
   currentProblemText: string,
   chipLabel: string,
+  extraFaultChips?: readonly string[],
 ): string {
-  const canonical = FAULT_CHIP_BY_LOWER.get(chipLabel.trim().toLowerCase()) ?? chipLabel.trim();
+  const faultMap = buildFaultChipMap(extraFaultChips);
+  const canonical = faultMap.get(chipLabel.trim().toLowerCase()) ?? chipLabel.trim();
   if (!canonical) return currentProblemText;
 
   const segments = splitSemicolonSegments(currentProblemText);
@@ -185,13 +226,15 @@ export function toggleFaultChipInProblemText(
 export function serializeProblemField(params: {
   selectedChips: readonly string[];
   customNotes?: string | null;
+  extraFaultChips?: readonly string[];
 }): string {
+  const faultMap = buildFaultChipMap(params.extraFaultChips);
   const dedupedChips: string[] = [];
   const seen = new Set<string>();
   for (const chip of params.selectedChips) {
     const clean = chip.trim();
     if (!clean) continue;
-    const canonical = FAULT_CHIP_BY_LOWER.get(clean.toLowerCase()) ?? clean;
+    const canonical = faultMap.get(clean.toLowerCase()) ?? clean;
     if (!seen.has(canonical)) {
       seen.add(canonical);
       dedupedChips.push(canonical);
@@ -199,7 +242,7 @@ export function serializeProblemField(params: {
   }
 
   const customSegments = splitSemicolonSegments(params.customNotes).filter((seg) => {
-    const matched = FAULT_CHIP_BY_LOWER.get(seg.toLowerCase());
+    const matched = faultMap.get(seg.toLowerCase());
     return !matched || !seen.has(matched);
   });
 
@@ -214,23 +257,27 @@ export interface ParsedKitField {
   customKitNote: string;
 }
 
-export function parseKitField(rawKit: string | null | undefined): ParsedKitField {
+export function parseKitField(
+  rawKit: string | null | undefined,
+  extraKitChips?: readonly string[],
+): ParsedKitField {
   const text = String(rawKit ?? '').trim();
   if (!text) {
     return { kitChips: ['Только устройство'], customKitNote: '' };
   }
 
+  const kitMap = buildKitChipMap(extraKitChips);
   const tokens = text
     .split(/[,;]+/)
     .map((t) => t.trim())
     .filter(Boolean);
 
-  const kitChips: RepairKitChip[] = [];
-  const seen = new Set<RepairKitChip>();
+  const kitChips: string[] = [];
+  const seen = new Set<string>();
   const customParts: string[] = [];
 
   for (const tok of tokens) {
-    const mapped = LEGACY_KIT_SYNONYMS[tok.toLowerCase()];
+    const mapped = kitMap.get(tok.toLowerCase());
     if (mapped) {
       if (!seen.has(mapped)) {
         seen.add(mapped);
@@ -257,10 +304,15 @@ export function parseKitField(rawKit: string | null | undefined): ParsedKitField
 export function toggleKitChipSelection(
   currentChips: readonly string[],
   nextChips: readonly string[],
+  extraKitChips?: readonly string[],
 ): RepairKitChip[] {
-  const validNext = nextChips.filter((c): c is RepairKitChip =>
-    (REPAIR_KIT_CHIPS as readonly string[]).includes(c),
+  const allowedLower = new Set<string>(
+    [...REPAIR_KIT_CHIPS, ...(extraKitChips ?? [])].map((c) => c.trim().toLowerCase()),
   );
+  const validNext = nextChips
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0 && (extraKitChips !== undefined || allowedLower.has(c.toLowerCase())));
+
   if (
     validNext.includes('Только устройство') &&
     !currentChips.includes('Только устройство')
@@ -357,6 +409,7 @@ function parseMoneyTagAmount(rawNum: string | undefined): number {
 
 export function parseAppearanceField(
   rawAppearance: string | null | undefined,
+  extraConditionChips?: readonly string[],
 ): ParsedAppearanceField {
   const original = String(rawAppearance ?? '').trim();
   if (!original) {
@@ -371,6 +424,8 @@ export function parseAppearanceField(
       cleanAppearanceSummary: '',
     };
   }
+
+  const condMap = buildConditionChipMap(extraConditionChips);
 
   const fmiDisabled = FMI_TAG_RE.test(original);
   FMI_TAG_RE.lastIndex = 0;
@@ -392,12 +447,12 @@ export function parseAppearanceField(
     .trim();
 
   const segments = splitSemicolonSegments(stripped);
-  const conditionChips: RepairConditionChip[] = [];
-  const seen = new Set<RepairConditionChip>();
+  const conditionChips: string[] = [];
+  const seen = new Set<string>();
   const customParts: string[] = [];
 
   for (const seg of segments) {
-    const matched = CONDITION_CHIP_BY_LOWER.get(seg.toLowerCase());
+    const matched = condMap.get(seg.toLowerCase());
     if (matched) {
       if (!seen.has(matched)) {
         seen.add(matched);
@@ -432,11 +487,15 @@ export function serializeAppearanceField(params: {
   partsCost?: number;
   prepayment?: number;
   duePresetLabel?: string | null;
+  extraConditionChips?: readonly string[];
 }): string {
-  const chips: RepairConditionChip[] = [];
-  const seen = new Set<RepairConditionChip>();
+  const condMap = buildConditionChipMap(params.extraConditionChips);
+  const chips: string[] = [];
+  const seen = new Set<string>();
   for (const rawChip of params.conditionChips) {
-    const matched = CONDITION_CHIP_BY_LOWER.get(rawChip.trim().toLowerCase());
+    const clean = rawChip.trim();
+    if (!clean) continue;
+    const matched = condMap.get(clean.toLowerCase()) ?? (params.extraConditionChips ? clean : undefined);
     if (matched && !seen.has(matched)) {
       seen.add(matched);
       chips.push(matched);
@@ -444,7 +503,7 @@ export function serializeAppearanceField(params: {
   }
 
   const customNotes = splitSemicolonSegments(params.customAppearanceNote).filter((seg) => {
-    const matched = CONDITION_CHIP_BY_LOWER.get(seg.toLowerCase());
+    const matched = condMap.get(seg.toLowerCase());
     return !matched || !seen.has(matched);
   });
 
@@ -587,6 +646,12 @@ export interface ParsedRepairIntakeSnapshot {
   duePresetLabel: string;
 }
 
+export interface IntakeSnapshotExtraDictionaries {
+  extraFaultChips?: readonly string[];
+  extraKitChips?: readonly string[];
+  extraConditionChips?: readonly string[];
+}
+
 export function parseRepairRecordToIntakeSnapshot(
   repair: Pick<
     RepairRecord,
@@ -600,10 +665,11 @@ export function parseRepairRecordToIntakeSnapshot(
     | 'services'
     | 'parts'
   >,
+  extraDicts?: IntakeSnapshotExtraDictionaries,
 ): ParsedRepairIntakeSnapshot {
-  const prob = parseProblemField(repair.problem);
-  const kit = parseKitField(repair.kit);
-  const app = parseAppearanceField(repair.appearance);
+  const prob = parseProblemField(repair.problem, extraDicts?.extraFaultChips);
+  const kit = parseKitField(repair.kit, extraDicts?.extraKitChips);
+  const app = parseAppearanceField(repair.appearance, extraDicts?.extraConditionChips);
   const pass = parseDevicePassField(repair.devicePass);
 
   const dbServicesK = (repair.services ?? []).reduce(

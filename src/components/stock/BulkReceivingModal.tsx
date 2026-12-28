@@ -1,5 +1,7 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
+import { appendCustomFieldsToText, getVisibleDictionaryLabels, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
+import { CreatableSelect, DynamicCustomFields } from '../../core/ui';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
 import {
   evaluateAutoAddReadiness,
@@ -359,6 +361,9 @@ export function BulkReceivingModal({
   onReceived,
 }: BulkReceivingModalProps) {
   const { isMobile } = useResponsive();
+  const { config: moduleConfig, addOption: addModuleOption } = useModuleConfig();
+  const stockCfg = moduleConfig.stock;
+  const [receiveCustomFields, setReceiveCustomFields] = useState<CustomFieldValuesMap>({});
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
   const canViewMarket = perms.canViewCostPrice || perms.canViewAnalytics;
@@ -3665,25 +3670,43 @@ export function BulkReceivingModal({
     [watchedModelName],
   );
 
+  const configuredSimTypes = useMemo(() => {
+    const fromCfg = getVisibleDictionaryLabels(stockCfg.dictionaries.simTypes);
+    return fromCfg.length > 0 ? fromCfg : SIM_TYPE_SELECT_OPTIONS.map((o) => o.value);
+  }, [stockCfg.dictionaries.simTypes]);
+
+  const configuredSupplierHints = useMemo(
+    () => getVisibleDictionaryLabels(stockCfg.dictionaries.suppliers),
+    [stockCfg.dictionaries.suppliers],
+  );
+
   const quickStorageChips = useMemo(() => {
+    const cfgMemories = getVisibleDictionaryLabels(stockCfg.dictionaries.memories);
     if (activeOfficialSpecs && activeOfficialSpecs.memories.length > 0) {
-      return STORAGE_CHIP_OPTIONS.filter((chip) =>
+      const officialFiltered = STORAGE_CHIP_OPTIONS.filter((chip) =>
         activeOfficialSpecs.memories.includes(chip.value),
       );
+      const knownStandard = new Set(STORAGE_CHIP_OPTIONS.map((c) => c.value.toLowerCase()));
+      const extraUserMemories = cfgMemories
+        .filter((m) => !knownStandard.has(m.toLowerCase()))
+        .map((m) => ({ value: m, label: m }));
+      return [...officialFiltered, ...extraUserMemories];
     }
-    const needs64Chip =
-      watchedStorage === '64GB' ||
-      /\biphone\s+(?:11|12|xr|xs|se|8|7)\b/i.test(watchedModelName);
-    const allowed: readonly string[] = needs64Chip
-      ? ['64GB', '128GB', '256GB', '512GB']
-      : ['128GB', '256GB', '512GB', '1TB'];
-    return STORAGE_CHIP_OPTIONS.filter((chip) => allowed.includes(chip.value));
-  }, [activeOfficialSpecs, watchedModelName, watchedStorage]);
+    if (cfgMemories.length > 0) {
+      return cfgMemories.map((m) => {
+        const std = STORAGE_CHIP_OPTIONS.find((c) => c.value.toLowerCase() === m.toLowerCase());
+        return std ?? { value: m, label: m };
+      });
+    }
+    return [...STORAGE_CHIP_OPTIONS];
+  }, [activeOfficialSpecs, stockCfg.dictionaries.memories]);
 
-  const quickColorChips = useMemo(
-    () => activeOfficialSpecs?.colors ?? [],
-    [activeOfficialSpecs],
-  );
+  const quickColorChips = useMemo(() => {
+    if (activeOfficialSpecs && activeOfficialSpecs.colors.length > 0) {
+      return activeOfficialSpecs.colors;
+    }
+    return getVisibleDictionaryLabels(stockCfg.dictionaries.colors).slice(0, 8);
+  }, [activeOfficialSpecs, stockCfg.dictionaries.colors]);
 
   const selectedWarehouseDisplay = useMemo(() => {
     const found = safeWarehouseValue
@@ -4989,27 +5012,33 @@ export function BulkReceivingModal({
                               )}
                             </Box>
 
-                            <Box>
-                              <Text size="xs" fw={600} mb={4} c="#334155">
-                                SIM / eSIM
-                              </Text>
-                              <SafeSelect
-                                size="sm"
-                                aria-label="SIM / eSIM"
-                                data-testid="receive-sim-type-select"
-                                placeholder="Тип SIM"
-                                clearable
-                                comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-                                value={watchedSimType ? watchedSimType : null}
-                                onChange={(val) =>
-                                  setValue('simType', val ? String(val) : '', {
-                                    shouldValidate: false,
-                                    shouldDirty: true,
-                                  })
-                                }
-                                data={SIM_TYPE_SELECT_OPTIONS}
-                              />
-                            </Box>
+                            {stockCfg.toggles.showSimType && (
+                              <Box>
+                                <Text size="xs" fw={600} mb={4} c="#334155">
+                                  SIM / eSIM
+                                </Text>
+                                <CreatableSelect
+                                  size="sm"
+                                  aria-label="SIM / eSIM"
+                                  data-testid="receive-sim-type-select"
+                                  placeholder="Тип SIM"
+                                  clearable
+                                  withinPortal
+                                  zIndex={1000}
+                                  value={watchedSimType ? watchedSimType : null}
+                                  onChange={(val) =>
+                                    setValue('simType', val ? String(val) : '', {
+                                      shouldValidate: false,
+                                      shouldDirty: true,
+                                    })
+                                  }
+                                  onCreateOption={(newSim) =>
+                                    addModuleOption('stock', 'simTypes', newSim)
+                                  }
+                                  data={configuredSimTypes}
+                                />
+                              </Box>
+                            )}
                           </SimpleGrid>
                         </Stack>
                       )}
@@ -5366,31 +5395,84 @@ export function BulkReceivingModal({
                           {watchedSupplierId || watchedComment.trim() ? ' • заполнено' : ''}
                         </Button>
 
-                        <Collapse in={extraFieldsOpen}>
-                          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="xs">
-                            <SafeSelect
-                              size="sm"
-                              label="Поставщик"
-                              placeholder="Не выбран (опционально)"
-                              clearable
-                              searchable
-                              comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-                              value={safeSupplierValue}
-                              onChange={(val) =>
-                                setValue('supplierId', val ? String(val) : '', {
-                                  shouldDirty: true,
-                                })
-                              }
-                              data={supplierOptions}
-                            />
+                        <Collapse in={stockCfg.toggles.showExtraSupplierBlock && extraFieldsOpen}>
+                          <Stack gap="xs" mt="xs">
+                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                              <SafeSelect
+                                size="sm"
+                                label="Поставщик"
+                                placeholder="Не выбран (опционально)"
+                                clearable
+                                searchable
+                                comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+                                value={safeSupplierValue}
+                                onChange={(val) =>
+                                  setValue('supplierId', val ? String(val) : '', {
+                                    shouldDirty: true,
+                                  })
+                                }
+                                data={supplierOptions}
+                              />
 
-                            <TextInput
-                              size="sm"
-                              label="Комментарий"
-                              placeholder="№ накладной или заметка…"
-                              {...register('comment')}
-                            />
-                          </SimpleGrid>
+                              <TextInput
+                                size="sm"
+                                label="Комментарий"
+                                placeholder="№ накладной или заметка…"
+                                {...register('comment')}
+                              />
+                            </SimpleGrid>
+
+                            {configuredSupplierHints.length > 0 && (
+                              <Group gap={5} wrap="wrap">
+                                {configuredSupplierHints.map((supHint) => (
+                                  <Button
+                                    key={supHint}
+                                    type="button"
+                                    size="compact-xs"
+                                    radius="xl"
+                                    variant="light"
+                                    color="gray"
+                                    onClick={() => {
+                                      const hit = suppliers.find(
+                                        (s) =>
+                                          s.name.trim().toLowerCase() === supHint.toLowerCase(),
+                                      );
+                                      if (hit) {
+                                        setValue('supplierId', String(hit.id), {
+                                          shouldDirty: true,
+                                        });
+                                      } else {
+                                        const cur = String(getValues('comment') ?? '').trim();
+                                        const nextComment = cur
+                                          ? `${cur} · Поставщик: ${supHint}`
+                                          : `Поставщик: ${supHint}`;
+                                        setValue('comment', nextComment, { shouldDirty: true });
+                                      }
+                                    }}
+                                  >
+                                    {supHint}
+                                  </Button>
+                                ))}
+                              </Group>
+                            )}
+
+                            {stockCfg.toggles.showCustomFields && (
+                              <DynamicCustomFields
+                                fields={stockCfg.customFields}
+                                values={receiveCustomFields}
+                                onChange={(nextVals) => {
+                                  setReceiveCustomFields(nextVals);
+                                  const nextComment = appendCustomFieldsToText(
+                                    String(getValues('comment') ?? ''),
+                                    stockCfg.customFields,
+                                    nextVals,
+                                  );
+                                  setValue('comment', nextComment, { shouldDirty: true });
+                                }}
+                                title="Дополнительные поля приёмки"
+                              />
+                            )}
+                          </Stack>
                         </Collapse>
                       </Box>
                     </Stack>
@@ -5683,6 +5765,7 @@ export function BulkReceivingModal({
                       </Paper>
 
                       {/* Сворачиваемый блок «Чек-лист диагностики (X/11)» с индикатором FMI Off */}
+                      {stockCfg.toggles.showUsedChecklist && (
                       <Paper
                         p={isMobile ? 'sm' : 'md'}
                         radius="md"
@@ -5743,6 +5826,7 @@ export function BulkReceivingModal({
                           </Box>
                         </Collapse>
                       </Paper>
+                      )}
 
                       {/* Быстрый блок загрузки/превью фото Б/У */}
                       <Paper
