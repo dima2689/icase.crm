@@ -12,6 +12,7 @@ import type { StaffProfile, StorePoint } from '../../src/api/types';
 import { PermissionsProvider } from '../../src/auth/permissions';
 import { CrmAppShell } from '../../src/components/CrmAppShell';
 import { CashOutModal } from '../../src/features/shifts/CashOutModal';
+import { DailySummaryPage } from '../../src/pages/dashboard/DailySummaryPage';
 import { crmTheme } from '../../src/theme';
 import {
   canonicalCategoryMergeKey,
@@ -281,5 +282,45 @@ describe('Регрессионные тесты по 4 дефектам живо
     expect(cancelBtn.style.flex).toBe('0 0 auto');
     expect(submitBtn.style.flex).toBe('1 1 auto');
     expect(submitBtn.textContent).toBe('Провести инкассацию');
+  });
+
+  it('5. Сводка дня (/summary) на мобильном (375×667): все 4 заголовка KPI-карточек (включая «Наличные в кассе») рендерятся без lineClamp-обрезки', () => {
+    setMobileViewport();
+    renderWithProviders(
+      <DailySummaryPage
+        staff={OWNER_STAFF}
+        stores={[STORE_SOYUZ]}
+        currentStore={STORE_SOYUZ}
+        currentShift={{
+          id: 'sh-17',
+          num: 'С-17',
+          pointId: 'pt-soyuz',
+          openedAt: '2026-12-28T09:34:00Z',
+          openedBy: 'staff-owner',
+          openingCash: 0,
+          status: 'open',
+        }}
+        onSelectStore={vi.fn()}
+        onRequestOpenShift={vi.fn()}
+        onOpenPos={vi.fn()}
+        onOpenStockReceive={vi.fn()}
+        onOpenWarrantyChecker={vi.fn()}
+        onIssuePreorderInPos={vi.fn()}
+        onOpenRepairOrder={vi.fn()}
+        onOpenStockItem={vi.fn()}
+      />,
+    );
+
+    for (const heading of [
+      'Выручка сегодня',
+      'Чеки сегодня',
+      'Наличные в кассе',
+      'Горящие задачи',
+    ]) {
+      const el = screen.getByText(heading);
+      expect(el).toBeTruthy();
+      expect(el.getAttribute('data-line-clamp')).toBeNull();
+      expect(el.style.WebkitLineClamp || '').toBe('');
+    }
   });
 });

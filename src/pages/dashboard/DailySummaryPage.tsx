@@ -734,7 +734,13 @@ export function DailySummaryPage({
             >
               Выручка сегодня
             </Text>
-            <ThemeIcon size={26} radius="md" variant="light" color="blue">
+            <ThemeIcon
+              size={isMobile ? 24 : 26}
+              radius="md"
+              variant="light"
+              color="blue"
+              style={{ flexShrink: 0 }}
+            >
               <TrendingUp size={14} />
             </ThemeIcon>
           </Group>
@@ -752,7 +758,7 @@ export function DailySummaryPage({
           />
 
           <Group justify="space-between" align="center" wrap="nowrap" mt={5} gap={4}>
-            <Text size="11px" c="dimmed" lineClamp={1} className="tabular-nums">
+            <Text size={isMobile ? '10.5px' : '11px'} c="dimmed" lh={1.25} className="tabular-nums">
               План: {formatMoney(planAmountRub)} ({planCompletionPct}%)
             </Text>
             {canEditDailyPlan && (
@@ -773,11 +779,24 @@ export function DailySummaryPage({
 
         {/* KPI 2: Чеки сегодня */}
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Group justify="space-between" align="flex-start" wrap="nowrap" mb={4}>
-            <Text size="11px" fw={700} c="dimmed" tt="uppercase" lineClamp={1}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
+            <Text
+              size={isMobile ? '10px' : '11px'}
+              fw={700}
+              c="dimmed"
+              tt="uppercase"
+              lh={1.2}
+              style={{ letterSpacing: isMobile ? '-0.02em' : undefined }}
+            >
               Чеки сегодня
             </Text>
-            <ThemeIcon size={26} radius="md" variant="light" color="indigo">
+            <ThemeIcon
+              size={isMobile ? 24 : 26}
+              radius="md"
+              variant="light"
+              color="indigo"
+              style={{ flexShrink: 0 }}
+            >
               <Receipt size={14} />
             </ThemeIcon>
           </Group>
@@ -786,18 +805,37 @@ export function DailySummaryPage({
             {todayKpis.receiptsCount}
           </Text>
 
-          <Text size="11px" c="dimmed" mt={10} lineClamp={1} className="tabular-nums">
+          <Text
+            size={isMobile ? '10.5px' : '11px'}
+            c="dimmed"
+            mt={10}
+            lh={1.25}
+            className="tabular-nums"
+          >
             Средний чек: <b>{formatMoney(todayKpis.averageCheckRub)}</b>
           </Text>
         </Paper>
 
         {/* KPI 3: Наличные в кассе */}
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Group justify="space-between" align="flex-start" wrap="nowrap" mb={4}>
-            <Text size="11px" fw={700} c="dimmed" tt="uppercase" lineClamp={1}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
+            <Text
+              size={isMobile ? '10px' : '11px'}
+              fw={700}
+              c="dimmed"
+              tt="uppercase"
+              lh={1.2}
+              style={{ letterSpacing: isMobile ? '-0.02em' : undefined }}
+            >
               Наличные в кассе
             </Text>
-            <ThemeIcon size={26} radius="md" variant="light" color="teal">
+            <ThemeIcon
+              size={isMobile ? 24 : 26}
+              radius="md"
+              variant="light"
+              color="teal"
+              style={{ flexShrink: 0 }}
+            >
               <Banknote size={14} />
             </ThemeIcon>
           </Group>
@@ -831,15 +869,23 @@ export function DailySummaryPage({
 
         {/* KPI 4: Горящие задачи (+ Маржа за сегодня только по RBAC) */}
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Group justify="space-between" align="flex-start" wrap="nowrap" mb={4}>
-            <Text size="11px" fw={700} c="dimmed" tt="uppercase" lineClamp={1}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
+            <Text
+              size={isMobile ? '10px' : '11px'}
+              fw={700}
+              c="dimmed"
+              tt="uppercase"
+              lh={1.2}
+              style={{ letterSpacing: isMobile ? '-0.02em' : undefined }}
+            >
               Горящие задачи
             </Text>
             <ThemeIcon
-              size={26}
+              size={isMobile ? 24 : 26}
               radius="md"
               variant="light"
               color={hotTasksTotal > 0 ? 'orange' : 'teal'}
+              style={{ flexShrink: 0 }}
             >
               <Flame size={14} />
             </ThemeIcon>
@@ -855,11 +901,18 @@ export function DailySummaryPage({
           </Text>
 
           {canSeeMargin && todayMarginRub !== null ? (
-            <Text size="11px" fw={600} c="teal.7" mt={10} lineClamp={1} className="tabular-nums">
+            <Text
+              size={isMobile ? '10.5px' : '11px'}
+              fw={600}
+              c="teal.7"
+              mt={10}
+              lh={1.25}
+              className="tabular-nums"
+            >
               Маржа за сегодня: {formatMoney(todayMarginRub)}
             </Text>
           ) : (
-            <Text size="11px" c="dimmed" mt={10} lineClamp={1}>
+            <Text size={isMobile ? '10.5px' : '11px'} c="dimmed" mt={10} lh={1.25}>
               {hotTasksTotal > 0 ? 'Требуют внимания сегодня' : 'Все очереди в норме'}
             </Text>
           )}

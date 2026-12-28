@@ -770,15 +770,30 @@ export function StockScreen({
       countsByPrimary.set(primaryId, (countsByPrimary.get(primaryId) ?? 0) + units);
     }
 
+    const activePrimarySelection =
+      categoryFilter === 'all'
+        ? 'all'
+        : (mergedCategoryGroups.primaryByMember.get(categoryFilter) ?? categoryFilter);
+
     return [
       { value: 'all', label: 'Все', count: totalCount },
-      ...mergedCategoryGroups.list.map((g) => ({
-        value: g.primaryId,
-        label: g.label,
-        count: countsByPrimary.get(g.primaryId) ?? 0,
-      })),
+      ...mergedCategoryGroups.list
+        .map((g) => ({
+          value: g.primaryId,
+          label: g.label,
+          count: countsByPrimary.get(g.primaryId) ?? 0,
+        }))
+        .filter((opt) => showZeroCatalog || opt.count > 0 || opt.value === activePrimarySelection),
     ];
-  }, [mergedCategoryGroups, rows, warehouseFilter, conditionFilter, statusFilter]);
+  }, [
+    mergedCategoryGroups,
+    rows,
+    warehouseFilter,
+    conditionFilter,
+    statusFilter,
+    showZeroCatalog,
+    categoryFilter,
+  ]);
 
   const statusPillItems = useMemo<HorizontalPillItem[]>(() => {
     const counts: Record<string, number> = {

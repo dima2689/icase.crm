@@ -436,4 +436,48 @@ describe('HorizontalPillBar и компактная панель фильтро�
     expect(turnoverToggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('stock-turnover-active-badge').textContent).toBe('1');
   });
+
+  it('Склад (/stock): скрывает пустые 0-категории в пилюлях по умолчанию и раскрывает их при включении «В каталоге 0 шт.»', () => {
+    mockStockPayload = {
+      ...mockStockPayload,
+      categories: [
+        ...mockStockPayload.categories,
+        { id: 'cat-empty-mac', name: 'Mac Studio', parentId: null, isDevice: true, isUsed: false },
+      ],
+      products: [
+        {
+          id: 'prod-zero-mac',
+          name: 'Apple Mac Studio M4 Max',
+          sku: 'MAC-M4-ZERO',
+          barcode: '',
+          categoryId: 'cat-empty-mac',
+          categoryName: 'Mac Studio',
+          price: 249990,
+          cost: 210000,
+          trackSerial: true,
+          warrantyMonths: 12,
+          isArchived: false,
+          publishOnSite: false,
+        },
+      ],
+    };
+
+    renderWithProviders(
+      <StockScreen staff={OWNER_STAFF} currentStore={STORE_SOYUZ} onSendToPos={vi.fn()} />,
+    );
+
+    // По умолчанию (В каталоге 0 шт. выключен) пустая категория Mac Studio (0 шт.) скрыта из полосы пилюль
+    expect(screen.getByTestId('stock-category-pill-cat-iphone')).toBeTruthy();
+    expect(screen.getByTestId('stock-category-pill-cat-acc')).toBeTruthy();
+    expect(screen.queryByTestId('stock-category-pill-cat-empty-mac')).toBeNull();
+
+    // Раскрываем «Контроль оборачиваемости» и включаем «В каталоге 0 шт.» -> нулевая категория появляется
+    fireEvent.click(screen.getByTestId('stock-turnover-toggle-btn'));
+    fireEvent.click(screen.getByTestId('stock-zero-catalog-btn'));
+    expect(screen.getByTestId('stock-category-pill-cat-empty-mac')).toBeTruthy();
+
+    // Выключаем «В каталоге 0 шт.» обратно -> пустая 0-категория снова скрывается
+    fireEvent.click(screen.getByTestId('stock-zero-catalog-btn'));
+    expect(screen.queryByTestId('stock-category-pill-cat-empty-mac')).toBeNull();
+  });
 });
