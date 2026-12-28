@@ -434,6 +434,8 @@ const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
   shifts: ['owner', 'manager', 'seller'],
   clients: ['owner', 'manager', 'seller', 'master'],
   'price-monitor': ['owner', 'manager', 'storekeeper'],
+  'telegram-bot': ['owner'],
+  'tradein-bot': ['owner'],
   analytics: ['owner', 'manager'],
   printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
   settings: ['owner', 'manager'],
@@ -448,6 +450,8 @@ const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   shifts: ['shift', 'view:shifts'],
   clients: ['clients', 'view:clients'],
   'price-monitor': ['view:price-monitor'],
+  'telegram-bot': ['view:telegram-bot'],
+  'tradein-bot': ['view:tradein-bot'],
   analytics: ['reports', 'view:reports', 'analytics', 'view:analytics'],
   printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
@@ -484,6 +488,9 @@ export function checkSectionAccessForStaff(
   const role = normalizeUserRole(staff);
   if (!role) return false;
   if (role === 'owner') return true;
+  if (section === 'telegram-bot' || section === 'tradein-bot') {
+    return false;
+  }
 
   if (section === 'price-monitor') {
     const denied = extractDeniedTokens(staff);

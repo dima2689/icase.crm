@@ -40,7 +40,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
+  Repeat,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -132,6 +134,18 @@ export const NAV_SECTIONS: readonly NavSectionConfig[] = [
     icon: <TrendingUp size={18} />,
   },
   {
+    key: 'telegram-bot',
+    label: 'Telegram-бот',
+    description: 'Прайс канала и заявки',
+    icon: <Send size={18} />,
+  },
+  {
+    key: 'tradein-bot',
+    label: 'Trade-in · бот',
+    description: 'Оценка выкупа и правила',
+    icon: <Repeat size={18} />,
+  },
+  {
     key: 'analytics',
     label: 'Аналитика',
     description: 'Выручка, маржа и дашборд',
@@ -155,6 +169,8 @@ function mapRouteSegmentAlias(segment: string): string {
   if (segment === 'print') return 'printing';
   if (segment === 'dashboard') return 'summary';
   if (segment === 'market' || segment === 'prices') return 'price-monitor';
+  if (segment === 'tg-bot' || segment === 'telegram-price-bot') return 'telegram-bot';
+  if (segment === 'tradein') return 'tradein-bot';
   return segment;
 }
 

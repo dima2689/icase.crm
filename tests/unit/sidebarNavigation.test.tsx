@@ -191,29 +191,41 @@ describe('Боковое меню навигации AppShell.Navbar (отсут
       expect(document.querySelector('header')?.textContent).toContain('№С-17');
     });
 
-    // Порядок пунктов: первый пункт в навигации — строго «Касса (POS)» (/pos), доступны все 11 пунктов вплоть до «Настройки»
+    // Порядок пунктов: первый пункт в навигации — строго «Касса (POS)» (/pos), под owner доступны все 13 пунктов вплоть до «Настройки»
     const navLinks = Array.from(
       scrollSection.querySelectorAll<HTMLAnchorElement>('[data-testid^="sidebar-nav-link-"]'),
     );
-    expect(navLinks).toHaveLength(11);
+    expect(navLinks).toHaveLength(13);
     expect(navLinks[0]?.getAttribute('data-testid')).toBe('sidebar-nav-link-pos');
     expect(navLinks[0]).toHaveTextContent('Касса (POS)');
     expect(navLinks[1]?.getAttribute('data-testid')).toBe('sidebar-nav-link-summary');
-    expect(navLinks[10]?.getAttribute('data-testid')).toBe('sidebar-nav-link-settings');
+    expect(navLinks[8]?.getAttribute('data-testid')).toBe('sidebar-nav-link-telegram-bot');
+    expect(navLinks[9]?.getAttribute('data-testid')).toBe('sidebar-nav-link-tradein-bot');
+    expect(navLinks[12]?.getAttribute('data-testid')).toBe('sidebar-nav-link-settings');
   });
 
-  it('2. RBAC через usePermissions(): под owner видны все 11 пунктов, под seller закрытые разделы («Аналитика», «Мониторинг цен», «Настройки») скрыты', () => {
+  it('2. RBAC через usePermissions(): под owner видны все 13 пунктов (включая Telegram-бот и Trade-in · бот), под seller и manager закрытые разделы скрыты', () => {
     const { unmount } = renderShell({ staff: OWNER_STAFF });
     expect(screen.getByTestId('sidebar-nav-link-analytics')).toBeTruthy();
     expect(screen.getByTestId('sidebar-nav-link-price-monitor')).toBeTruthy();
+    expect(screen.getByTestId('sidebar-nav-link-telegram-bot')).toBeTruthy();
+    expect(screen.getByTestId('sidebar-nav-link-tradein-bot')).toBeTruthy();
     expect(screen.getByTestId('sidebar-nav-link-settings')).toBeTruthy();
     unmount();
+
+    const managerRender = renderShell({ staff: { ...OWNER_STAFF, id: 'staff-mgr-nav', role: 'manager' } });
+    expect(screen.getByTestId('sidebar-nav-link-analytics')).toBeTruthy();
+    expect(screen.queryByTestId('sidebar-nav-link-telegram-bot')).toBeNull();
+    expect(screen.queryByTestId('sidebar-nav-link-tradein-bot')).toBeNull();
+    managerRender.unmount();
 
     renderShell({ staff: SELLER_STAFF });
     expect(screen.getByTestId('sidebar-nav-link-pos')).toBeTruthy();
     expect(screen.getByTestId('sidebar-nav-link-stock')).toBeTruthy();
     expect(screen.queryByTestId('sidebar-nav-link-analytics')).toBeNull();
     expect(screen.queryByTestId('sidebar-nav-link-price-monitor')).toBeNull();
+    expect(screen.queryByTestId('sidebar-nav-link-telegram-bot')).toBeNull();
+    expect(screen.queryByTestId('sidebar-nav-link-tradein-bot')).toBeNull();
     expect(screen.queryByTestId('sidebar-nav-link-settings')).toBeNull();
   });
 
@@ -221,6 +233,8 @@ describe('Боковое меню навигации AppShell.Navbar (отсут
     expect(normalizeNavRoutePath('/')).toBe('/pos');
     expect(normalizeNavRoutePath('/#stock/inventory?item=123')).toBe('/stock/inventory');
     expect(normalizeNavRoutePath('/print')).toBe('/printing');
+    expect(normalizeNavRoutePath('/tg-bot')).toBe('/telegram-bot');
+    expect(normalizeNavRoutePath('/tradein')).toBe('/tradein-bot');
 
     expect(isNavSectionActive('pos', '/')).toBe(true);
     expect(isNavSectionActive('summary', '/')).toBe(false);

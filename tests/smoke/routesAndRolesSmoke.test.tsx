@@ -368,6 +368,96 @@ describe('Автоматический Smoke-рендер всех 12 роуто
     originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('/telegram-price-bot/api/tradein/status')) {
+        return new Response(
+          JSON.stringify({
+            settings: {
+              revision: 1,
+              overrides: {},
+              rules: {
+                enabled: true,
+                retail_percent: 85,
+                min_profit_rub: 3000,
+                retail_reserve_rub: 1500,
+                reference_percent: 92,
+                single_reference_percent: 85,
+                reference_reserve_rub: 500,
+                good_discount_pct: 5,
+                reference_good_discount_pct: 10,
+                battery_85_discount_pct: 5,
+              },
+            },
+            rows: [
+              {
+                key: 'iphone-15-pro-256',
+                model: 'iPhone 15 Pro',
+                memory: 256,
+                generation: 15,
+                automatic: 61500,
+                effective: 61500,
+                manual: null,
+                kind: 'buyback_reference',
+                sources: {
+                  iphomania: [{ price: 67000, kind: 'buyback_reference', fresh: true }],
+                },
+              },
+            ],
+            sources: {
+              iphomania: 'Айфомания',
+            },
+            source_status: {
+              iphomania: { count: 138, checked_at: '2026-12-28T18:51:00Z', error: null },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/telegram-price-bot/api/requests/status')) {
+        return new Response(
+          JSON.stringify({
+            pending: 0,
+            delivered: 1,
+            sync: { last_error: null, last_success: '2026-12-28T18:39:00Z' },
+            recent: [{ id: 'req-1007', num: 'ЗС-1007', at: 1766947000 }],
+            photos: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/telegram-price-bot/api/status')) {
+        return new Response(
+          JSON.stringify({
+            source: '@ipro_apple77',
+            target: '@iCase52',
+            status: {
+              phase: 'waiting',
+              counts: { apple: 277, dyson: 125, samsung: 101 },
+              pages: 58,
+              last_success: '2026-12-28T18:39:00Z',
+              next_at: '2026-12-28T18:54:00Z',
+              source_complete: true,
+            },
+            settings: {
+              paused: false,
+              interval_seconds: 900,
+              pricing: {
+                delivery_rub: 500,
+                min_profit_rub: 1500,
+                fee_percent: 0,
+                tiers: [
+                  { up_to: 10000, markup_percent: 20 },
+                  { up_to: 30000, markup_percent: 15 },
+                  { up_to: 60000, markup_percent: 10 },
+                  { up_to: 100000, markup_percent: 7 },
+                  { up_to: null, markup_percent: 5 },
+                ],
+              },
+            },
+            events: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url.includes('market-prices')) {
         return new Response(
           JSON.stringify({
@@ -442,6 +532,8 @@ describe('Автоматический Smoke-рендер всех 12 роуто
         '/print',
         '/analytics',
         '/price-monitor',
+        '/telegram-bot',
+        '/tradein-bot',
         '/settings',
       ] as const;
 
@@ -583,6 +675,8 @@ describe('Автоматический Smoke-рендер всех 12 роуто
         '/settings',
         '/analytics',
         '/price-monitor',
+        '/telegram-bot',
+        '/tradein-bot',
         '/stock/inventory',
       ] as const;
 

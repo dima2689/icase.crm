@@ -135,6 +135,8 @@ const ZONE_KEY_PREFIXES: Record<string, readonly string[]> = {
   shifts: ['crm_page_shifts', 'crm_scroll_/shifts', 'icase_shifts_'],
   clients: ['crm_page_clients', 'crm_scroll_/clients', 'icase_clients_'],
   'price-monitor': ['crm_page_price', 'crm_scroll_/price-monitor', 'icase_market_'],
+  'telegram-bot': ['crm_page_telegram_bot', 'crm_scroll_/telegram-bot'],
+  'tradein-bot': ['crm_page_tradein_bot', 'crm_scroll_/tradein-bot'],
   analytics: ['crm_page_analytics', 'crm_scroll_/analytics'],
   printing: ['crm_page_printing', 'crm_scroll_/printing'],
   settings: ['crm_page_settings', 'crm_scroll_/settings'],

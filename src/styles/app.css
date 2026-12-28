@@ -687,3 +687,9 @@ body,
     font-size: 12.5px;
   }
 }
+
+/* Скрываем сырые DOM-ссылки внешнего /telegram-price-bot/nav.js, заменённые нативными Mantine-разделами CRM */
+#icase-bot-menu,
+#icase-tradein-menu {
+  display: none !important;
+}

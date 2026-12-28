@@ -96,6 +96,12 @@ const LazyClientsPage = lazyWithRetry(() =>
 const LazyPriceMonitorPage = lazyWithRetry(() =>
   import('./pages/market/PriceMonitorPage').then((m) => ({ default: m.PriceMonitorPage })),
 );
+const LazyTelegramBotPage = lazyWithRetry(() =>
+  import('./pages/bots/TelegramBotPage').then((m) => ({ default: m.TelegramBotPage })),
+);
+const LazyTradeInBotPage = lazyWithRetry(() =>
+  import('./pages/bots/TradeInBotPage').then((m) => ({ default: m.TradeInBotPage })),
+);
 const LazyAnalyticsPage = lazyWithRetry(() => import('./pages/analytics/AnalyticsPage'));
 const LazyPrintingPage = lazyWithRetry(() =>
   import('./pages/printing/PrintingPage').then((m) => ({ default: m.PrintingPage })),
@@ -126,6 +132,8 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
   'shifts',
   'clients',
   'price-monitor',
+  'telegram-bot',
+  'tradein-bot',
   'analytics',
   'printing',
   'settings',
@@ -140,6 +148,8 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   shifts: 'Смены и касса',
   clients: 'Клиенты',
   'price-monitor': 'Мониторинг цен',
+  'telegram-bot': 'Telegram-бот',
+  'tradein-bot': 'Trade-in · бот',
   analytics: 'Аналитика',
   printing: 'Редактор шаблонов',
   settings: 'Настройки',
@@ -158,6 +168,8 @@ function normalizeSectionAlias(raw: string): string {
   if (raw === 'print') return 'printing';
   if (raw === 'dashboard') return 'summary';
   if (raw === 'market' || raw === 'prices') return 'price-monitor';
+  if (raw === 'tg-bot' || raw === 'telegram-price-bot') return 'telegram-bot';
+  if (raw === 'tradein') return 'tradein-bot';
   return raw;
 }
 
@@ -266,6 +278,8 @@ function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
     'shifts',
     'clients',
     'price-monitor',
+    'telegram-bot',
+    'tradein-bot',
     'analytics',
     'printing',
     'settings',
@@ -520,6 +534,7 @@ export function App() {
   }, [hydrateSession, queryClient]);
 
   // Защита от прямого перехода по URL (#summary, /summary, #analytics, /analytics, #settings и др.)
+  // + перехват внешних ссылок /telegram-price-bot/nav.js внутри SPA без ухода из оболочки CRM
   useEffect(() => {
     if (!staff) return;
     const handleLocationChange = () => {
@@ -528,11 +543,24 @@ export function App() {
         applyGuardedRoute(staff, requested, true);
       }
     };
+    const handleLegacyBotMenuClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target.closest('a') : null;
+      if (!target) return;
+      if (target.id === 'icase-bot-menu') {
+        event.preventDefault();
+        applyGuardedRoute(staff, { section: 'telegram-bot', stockSubView: 'list' }, true, { push: true });
+      } else if (target.id === 'icase-tradein-menu') {
+        event.preventDefault();
+        applyGuardedRoute(staff, { section: 'tradein-bot', stockSubView: 'list' }, true, { push: true });
+      }
+    };
     window.addEventListener('hashchange', handleLocationChange);
     window.addEventListener('popstate', handleLocationChange);
+    document.addEventListener('click', handleLegacyBotMenuClick, true);
     return () => {
       window.removeEventListener('hashchange', handleLocationChange);
       window.removeEventListener('popstate', handleLocationChange);
+      document.removeEventListener('click', handleLegacyBotMenuClick, true);
     };
   }, [staff, applyGuardedRoute]);
 
@@ -1102,6 +1130,46 @@ export function App() {
                   applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true, { push: true });
                 }}
               />,
+            );
+          }
+
+          if (effectiveSection === 'telegram-bot') {
+            if (!canAccessSection(staff, 'telegram-bot')) {
+              return (
+                <RedirectToDefaultSection
+                  onRedirect={() => {
+                    const target = resolveDefaultSectionForProfile(staff);
+                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                  }}
+                />
+              );
+            }
+            return wrapRouteView(
+              <LazyTelegramBotPage
+                staff={staff}
+                onOpenTradeInBot={() => handleSelectSection('tradein-bot')}
+              />,
+              'Telegram-бот',
+            );
+          }
+
+          if (effectiveSection === 'tradein-bot') {
+            if (!canAccessSection(staff, 'tradein-bot')) {
+              return (
+                <RedirectToDefaultSection
+                  onRedirect={() => {
+                    const target = resolveDefaultSectionForProfile(staff);
+                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                  }}
+                />
+              );
+            }
+            return wrapRouteView(
+              <LazyTradeInBotPage
+                staff={staff}
+                onOpenTelegramBot={() => handleSelectSection('telegram-bot')}
+              />,
+              'Trade-in · бот',
             );
           }
 
