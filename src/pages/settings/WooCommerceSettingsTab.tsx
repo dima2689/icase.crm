@@ -113,6 +113,7 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
   const [connectionBadge, setConnectionBadge] = useState<WooTestConnectionResult | null>(null);
   const [lastFullSyncReport, setLastFullSyncReport] = useState<WooFullSyncResult | null>(null);
   const [unmatchedSearch, setUnmatchedSearch] = useState('');
+  const [onlyInStockUnmatched, setOnlyInStockUnmatched] = useState(false);
   const [draftSkus, setDraftSkus] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -138,16 +139,28 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
     [siteUrl, adminQuery.data?.config?.siteUrl, wpUsername, wpAppPassword],
   );
 
+  const allUnmatchedItems: WooUnmatchedProductItem[] = useMemo(
+    () => lastFullSyncReport?.unmatchedItems ?? adminQuery.data?.unmatchedItems ?? [],
+    [adminQuery.data?.unmatchedItems, lastFullSyncReport?.unmatchedItems],
+  );
+
+  const inStockUnmatchedCount = useMemo(
+    () => allUnmatchedItems.filter((it) => it.qty > 0).length,
+    [allUnmatchedItems],
+  );
+
   const displayedUnmatched: WooUnmatchedProductItem[] = useMemo(() => {
-    const rawList = lastFullSyncReport?.unmatchedItems ?? adminQuery.data?.unmatchedItems ?? [];
+    const base = onlyInStockUnmatched
+      ? allUnmatchedItems.filter((it) => it.qty > 0)
+      : allUnmatchedItems;
     const q = unmatchedSearch.trim().toLowerCase();
-    if (!q) return rawList;
-    return rawList.filter(
+    if (!q) return base;
+    return base.filter(
       (it) =>
         it.name.toLowerCase().includes(q) ||
         (it.sku && it.sku.toLowerCase().includes(q)),
     );
-  }, [adminQuery.data?.unmatchedItems, lastFullSyncReport?.unmatchedItems, unmatchedSearch]);
+  }, [allUnmatchedItems, onlyInStockUnmatched, unmatchedSearch]);
 
   const displayedLogs = useMemo(
     () => lastFullSyncReport?.logs ?? adminQuery.data?.logs ?? [],
@@ -725,21 +738,37 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
         <Paper p="md" radius="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
           <Stack gap="sm">
             <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Group gap="xs">
+              <Group gap="xs" wrap="wrap">
                 <Link2Off size={18} color="#D97706" />
                 <Text fw={700} size="md">
                   Несопоставленные товары CRM ({displayedUnmatched.length})
                 </Text>
+                <Badge
+                  size="sm"
+                  variant="light"
+                  color={inStockUnmatchedCount > 0 ? 'orange' : 'teal'}
+                >
+                  В наличии: {inStockUnmatchedCount}
+                </Badge>
               </Group>
 
-              <TextInput
-                size="xs"
-                placeholder="Поиск по названию или SKU…"
-                leftSection={<Search size={14} />}
-                value={unmatchedSearch}
-                onChange={(e) => setUnmatchedSearch(e.currentTarget.value)}
-                style={{ width: 240, maxWidth: '100%' }}
-              />
+              <Group gap="sm" wrap="wrap">
+                <Switch
+                  size="xs"
+                  color="teal"
+                  checked={onlyInStockUnmatched}
+                  onChange={(e) => setOnlyInStockUnmatched(e.currentTarget.checked)}
+                  label="Только в наличии"
+                />
+                <TextInput
+                  size="xs"
+                  placeholder="Поиск по названию или SKU…"
+                  leftSection={<Search size={14} />}
+                  value={unmatchedSearch}
+                  onChange={(e) => setUnmatchedSearch(e.currentTarget.value)}
+                  style={{ width: 240, maxWidth: '100%' }}
+                />
+              </Group>
             </Group>
 
             {adminQuery.isLoading ? (

@@ -5,6 +5,7 @@
 
 export const DEFAULT_API_TIMEOUT_MS = 12_000;
 export const AUTH_BOOT_TIMEOUT_MS = 5_000;
+export const LONG_RUNNING_EDGE_TIMEOUT_MS = 90_000;
 
 let serverTimeOffsetMs = 0;
 let hasSyncedServerTime = false;
@@ -119,6 +120,13 @@ export function isStartupAuthEndpoint(url: string): boolean {
   );
 }
 
+export function isLongRunningEdgeEndpoint(url: string): boolean {
+  return (
+    /\/functions\/v1\/(?:site-sync|moysklad|evotor|market-refresh)\b/i.test(url) ||
+    /\/ext\/(?:wp-media|wc|telegram)\b/i.test(url)
+  );
+}
+
 /**
  * Обёртка над глобальным `fetch` с жёстким `AbortController` таймаутом:
  * - `5000 мс` для стартовой проверки сессии (`/auth/v1/user`, `/rpc/pos_startup_context`),
@@ -144,7 +152,9 @@ export function createTimedFetch(baseFetch?: typeof fetch): typeof fetch {
 
     const timeoutMs = isStartupAuthEndpoint(urlStr)
       ? AUTH_BOOT_TIMEOUT_MS
-      : DEFAULT_API_TIMEOUT_MS;
+      : isLongRunningEdgeEndpoint(urlStr)
+        ? LONG_RUNNING_EDGE_TIMEOUT_MS
+        : DEFAULT_API_TIMEOUT_MS;
 
     const controller = new AbortController();
     const upstreamSignal = init?.signal;

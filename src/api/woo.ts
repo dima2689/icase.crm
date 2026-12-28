@@ -327,9 +327,11 @@ export function useRunFullWooSync() {
   return useMutation({
     mutationFn: runFullWooSyncNow,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['wooAdminState'] });
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['wooAdminState'] });
     },
   });
 }

@@ -356,6 +356,12 @@ Deno.serve(async (req) => {
       }
     }
 
+    unmatchedPreview.sort(
+      (a, b) =>
+        (b.qty > 0 ? 1 : 0) - (a.qty > 0 ? 1 : 0) ||
+        b.qty - a.qty ||
+        a.name.localeCompare(b.name, "ru"),
+    );
     return { items, unmatchedPreview };
   };
 
@@ -624,7 +630,7 @@ Deno.serve(async (req) => {
         siteUrl: resolved.siteUrl,
         consumerKey: resolved.consumerKey,
         consumerSecret: resolved.consumerSecret,
-        timeoutMs: 15_000,
+        timeoutMs: 25_000,
       });
       const service = new WooSyncService(transport);
       const { items } = await collectCrmItemsForWoo();

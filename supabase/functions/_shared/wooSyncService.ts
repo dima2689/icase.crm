@@ -412,124 +412,148 @@ export class WooSyncService {
       needSkuLookup.push({ ...item, sku: cleanSku });
     }
 
-    // Пакетный поиск в WooCommerce по SKU (до 50 SKU за один запрос)
+    // Пакетный поиск в WooCommerce по SKU (по 50 SKU, до 2 параллельных запросов)
+    const skuChunks: WooSyncItemInput[][] = [];
     for (let i = 0; i < needSkuLookup.length; i += 50) {
-      const chunk = needSkuLookup.slice(i, i + 50);
-      const skuCsv = Array.from(new Set(chunk.map((c) => c.sku))).join(",");
-      try {
-        const found = await withWooRetry(
-          () =>
-            this.transport.get<Array<{ id: number; sku?: string }>>("products", {
-              sku: skuCsv,
-              per_page: 100,
-              status: "any",
-            }),
-          this.retryOpts,
-        );
-        const wooIdBySkuLower = new Map<string, number>();
-        for (const wp of Array.isArray(found) ? found : []) {
-          if (wp?.id && wp?.sku) {
-            wooIdBySkuLower.set(String(wp.sku).trim().toLowerCase(), Number(wp.id));
-          }
-        }
+      skuChunks.push(needSkuLookup.slice(i, i + 50));
+    }
 
-        for (const candidate of chunk) {
-          const matchedWooId = wooIdBySkuLower.get(candidate.sku.toLowerCase());
-          if (matchedWooId) {
-            resolvedForUpdate.push({ item: candidate, wooId: matchedWooId });
-            if (hooks?.onLinkedWooId) {
-              await hooks.onLinkedWooId(candidate, matchedWooId);
+    for (let w = 0; w < skuChunks.length; w += 2) {
+      const wave = skuChunks.slice(w, w + 2);
+      await Promise.all(
+        wave.map(async (chunk) => {
+          const skuCsv = Array.from(new Set(chunk.map((c) => c.sku))).join(",");
+          try {
+            const found = await withWooRetry(
+              () =>
+                this.transport.get<Array<{ id: number; sku?: string }>>("products", {
+                  sku: skuCsv,
+                  per_page: 100,
+                  status: "any",
+                }),
+              this.retryOpts,
+            );
+            const wooIdBySkuLower = new Map<string, number>();
+            for (const wp of Array.isArray(found) ? found : []) {
+              if (wp?.id && wp?.sku) {
+                wooIdBySkuLower.set(String(wp.sku).trim().toLowerCase(), Number(wp.id));
+              }
             }
-          } else {
-            unmatchedItems.push({
-              crmId: candidate.crmId,
-              productId: candidate.productId,
-              kind: candidate.kind,
-              name: candidate.name,
-              sku: candidate.sku,
-              price: candidate.price,
-              qty: candidate.qty,
-              reason: "not_found_in_wc",
-            });
+
+            for (const candidate of chunk) {
+              const matchedWooId = wooIdBySkuLower.get(candidate.sku.toLowerCase());
+              if (matchedWooId) {
+                resolvedForUpdate.push({ item: candidate, wooId: matchedWooId });
+                if (hooks?.onLinkedWooId) {
+                  await hooks.onLinkedWooId(candidate, matchedWooId);
+                }
+              } else {
+                unmatchedItems.push({
+                  crmId: candidate.crmId,
+                  productId: candidate.productId,
+                  kind: candidate.kind,
+                  name: candidate.name,
+                  sku: candidate.sku,
+                  price: candidate.price,
+                  qty: candidate.qty,
+                  reason: "not_found_in_wc",
+                });
+              }
+            }
+          } catch (err) {
+            errors.push(`Ошибка поиска SKU: ${String((err as Error)?.message ?? err)}`);
           }
-        }
-      } catch (err) {
-        errors.push(`Ошибка поиска SKU: ${String((err as Error)?.message ?? err)}`);
-      }
+        }),
+      );
     }
 
     let updatedCount = 0;
 
-    // Отправка безопасного batch-обновления (по 50 товаров за пакет — лимит WooCommerce REST API v3)
-    for (let i = 0; i < resolvedForUpdate.length; i += 50) {
-      const batchSlice = resolvedForUpdate.slice(i, i + 50);
-      const updateBodies = batchSlice.map(({ item, wooId }) =>
-        buildSafePriceAndStockUpdate(item, wooId),
-      );
+    // Отправка безопасного batch-обновления (по 80 карточек за пакет в пределах лимита 100 WooCommerce REST API v3, 2 потока)
+    const updateBatches: Array<Array<{ item: WooSyncItemInput; wooId: number }>> = [];
+    for (let i = 0; i < resolvedForUpdate.length; i += 80) {
+      updateBatches.push(resolvedForUpdate.slice(i, i + 80));
+    }
 
-      try {
-        const batchRes = await withWooRetry(
-          () =>
-            this.transport.post<{
-              update?: Array<{ id?: number; error?: { code?: string; message?: string } }>;
-            }>("products/batch", { update: updateBodies }),
-          this.retryOpts,
-        );
+    for (let w = 0; w < updateBatches.length; w += 2) {
+      const wave = updateBatches.slice(w, w + 2);
+      await Promise.all(
+        wave.map(async (batchSlice) => {
+          const updateBodies = batchSlice.map(({ item, wooId }) =>
+            buildSafePriceAndStockUpdate(item, wooId),
+          );
 
-        const updateResults = Array.isArray(batchRes?.update) ? batchRes.update : [];
-        for (let k = 0; k < batchSlice.length; k += 1) {
-          const resItem = updateResults[k];
-          const srcItem = batchSlice[k].item;
-          if (!resItem?.error) {
-            updatedCount += 1;
-            continue;
-          }
+          try {
+            const batchRes = await withWooRetry(
+              () =>
+                this.transport.post<{
+                  update?: Array<{ id?: number; error?: { code?: string; message?: string } }>;
+                }>("products/batch", { update: updateBodies }),
+              this.retryOpts,
+            );
 
-          const errCode = String(resItem.error.code ?? "");
-          const errMsg = String(resItem.error.message ?? errCode);
-
-          // Самовосстановление, если сохранённый woo_id удалён на сайте, но карточка пересоздана с тем же SKU
-          if (
-            !isSystemGeneratedFallbackSku(srcItem.sku) &&
-            (errCode === "woocommerce_rest_product_invalid_id" ||
-              errCode === "woocommerce_rest_cannot_edit")
-          ) {
-            try {
-              const found = await withWooRetry(
-                () =>
-                  this.transport.get<Array<{ id: number; sku?: string }>>("products", {
-                    sku: srcItem.sku.trim(),
-                    status: "any",
-                  }),
-                this.retryOpts,
-              );
-              const freshId = found?.[0]?.id ? Number(found[0].id) : null;
-              if (freshId && freshId !== batchSlice[k].wooId) {
-                if (hooks?.onLinkedWooId) {
-                  await hooks.onLinkedWooId(srcItem, freshId);
-                }
-                await withWooRetry(
-                  () =>
-                    this.transport.put(
-                      `products/${freshId}`,
-                      buildSafePriceAndStockUpdate(srcItem, freshId),
-                    ),
-                  this.retryOpts,
-                );
+            const updateResults = Array.isArray(batchRes?.update) ? batchRes.update : [];
+            for (let k = 0; k < batchSlice.length; k += 1) {
+              const resItem = updateResults[k];
+              const srcItem = batchSlice[k].item;
+              if (!resItem?.error) {
                 updatedCount += 1;
                 continue;
               }
-            } catch {
-              // оставляем исходную ошибку ниже
-            }
-          }
 
-          errors.push(`${srcItem.sku || srcItem.name}: ${errMsg}`);
-        }
-      } catch (err) {
-        errors.push(`Пакет products/batch: ${String((err as Error)?.message ?? err)}`);
-      }
+              const errCode = String(resItem.error.code ?? "");
+              const errMsg = String(resItem.error.message ?? errCode);
+
+              if (
+                !isSystemGeneratedFallbackSku(srcItem.sku) &&
+                (errCode === "woocommerce_rest_product_invalid_id" ||
+                  errCode === "woocommerce_rest_cannot_edit")
+              ) {
+                try {
+                  const found = await withWooRetry(
+                    () =>
+                      this.transport.get<Array<{ id: number; sku?: string }>>("products", {
+                        sku: srcItem.sku.trim(),
+                        status: "any",
+                      }),
+                    this.retryOpts,
+                  );
+                  const freshId = found?.[0]?.id ? Number(found[0].id) : null;
+                  if (freshId && freshId !== batchSlice[k].wooId) {
+                    if (hooks?.onLinkedWooId) {
+                      await hooks.onLinkedWooId(srcItem, freshId);
+                    }
+                    await withWooRetry(
+                      () =>
+                        this.transport.put(
+                          `products/${freshId}`,
+                          buildSafePriceAndStockUpdate(srcItem, freshId),
+                        ),
+                      this.retryOpts,
+                    );
+                    updatedCount += 1;
+                    continue;
+                  }
+                } catch {
+                  // оставляем исходную ошибку ниже
+                }
+              }
+
+              errors.push(`${srcItem.sku || srcItem.name}: ${errMsg}`);
+            }
+          } catch (err) {
+            errors.push(`Пакет products/batch: ${String((err as Error)?.message ?? err)}`);
+          }
+        }),
+      );
     }
+
+    unmatchedItems.sort(
+      (a, b) =>
+        (b.qty > 0 ? 1 : 0) - (a.qty > 0 ? 1 : 0) ||
+        b.qty - a.qty ||
+        a.name.localeCompare(b.name, "ru"),
+    );
 
     return {
       totalChecked: items.length,
