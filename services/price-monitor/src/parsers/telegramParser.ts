@@ -6,6 +6,7 @@ import {
   extractPriceFromLine,
   extractSimVariant,
   isExcludedNoiseLine,
+  isValidPriceForDevice,
   normalizeModelLine,
 } from '../normalizer';
 import type {
@@ -81,6 +82,7 @@ function collectOffersFromPostBatch(
         identity = normalizeModelLine(`${inheritedPrefix} ${titlePart}`);
       }
       if (!identity) continue;
+      if (isExcludedNoiseLine(line) || !isValidPriceForDevice(identity, price)) continue;
 
       const simVariant = extractSimVariant(line);
       const candidate: RawParsedOffer & NormalizedDeviceIdentity = {

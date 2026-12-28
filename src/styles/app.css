@@ -508,6 +508,14 @@ body,
   padding: 1px 0;
 }
 
+.crm-pill-bar__viewport[data-can-scroll-left="true"] {
+  padding-left: 34px;
+}
+
+.crm-pill-bar__viewport[data-can-scroll-right="true"] {
+  padding-right: 34px;
+}
+
 .crm-pill-bar__viewport::-webkit-scrollbar {
   display: none;
   width: 0;

@@ -4,7 +4,9 @@ import {
   MAX_VALID_DEVICE_PRICE_RUB,
   MIN_VALID_DEVICE_PRICE_RUB,
   isExcludedNoiseLine,
+  isValidPriceForDevice,
   normalizeModelLine,
+  stripNonPriceNumbersFromText,
 } from '../normalizer';
 import { assertSafeExternalFetchUrl, type DnsLookupAllFn } from '../ssrfGuard';
 import type {
@@ -68,13 +70,15 @@ const IPHOMANIA_PATHS: readonly string[] = [
 
 function extractValidRubNumbers(rawText: string): number[] {
   if (!rawText) return [];
-  const withoutCredit = rawText
-    .replace(/в\s*кредит[\s\S]*?(?:мес\.?|$)/gi, ' ')
-    .replace(/\d[\d\s.,]*₽?\s*\/\s*мес\.?/gi, ' ')
-    .replace(/\d[\d\s.,]*балл\w*/gi, ' ')
-    .replace(/скидка\s+\d[\d\s.,]*₽/gi, ' ');
+  const withoutCredit = stripNonPriceNumbersFromText(
+    rawText
+      .replace(/в\s*кредит[\s\S]*?(?:мес\.?|$)/gi, ' ')
+      .replace(/\d[\d\s.,]*₽?\s*\/\s*мес\.?/gi, ' ')
+      .replace(/\d[\d\s.,]*балл\w*/gi, ' ')
+      .replace(/скидка\s+\d[\d\s.,]*₽/gi, ' '),
+  );
 
-  const matches = withoutCredit.match(/\d{1,3}(?:[\s\u00A0.,]\d{3})+|\d{5,6}/g) ?? [];
+  const matches = withoutCredit.match(/[1-9]\d{0,2}(?:[\s\u00A0.,]\d{3})+|[1-9]\d{4,5}/g) ?? [];
   const results: number[] = [];
   for (const token of matches) {
     const num = Number(token.replace(/[\s\u00A0.,]/g, ''));
@@ -96,8 +100,11 @@ function extractValidRubNumbers(rawText: string): number[] {
 export function extractDiscountedPriceFromCard(
   $: cheerio.CheerioAPI,
   cardNode: AnyNode,
+  identity?: Pick<NormalizedDeviceIdentity, 'category' | 'model'>,
 ): { price: number | null; oldPrice: number | null } {
   const $card = $(cardNode).clone();
+  const filterNums = (nums: number[]) =>
+    identity ? nums.filter((n) => isValidPriceForDevice(identity, n)) : nums;
 
   $card
     .find(
@@ -110,7 +117,7 @@ export function extractDiscountedPriceFromCard(
     'del, s, strike, .old-price, .price-old, .price__old, .product-price__old, [class*="old-price"], [class*="old_price"], [class*="price-old"], [class*="crossed"], [style*="line-through"]';
   const oldPrices: number[] = [];
   $card.find(oldPriceSelector).each((_, el) => {
-    oldPrices.push(...extractValidRubNumbers($(el).text()));
+    oldPrices.push(...filterNums(extractValidRubNumbers($(el).text())));
   });
   const oldPrice = oldPrices.length > 0 ? Math.max(...oldPrices) : null;
 
@@ -122,7 +129,7 @@ export function extractDiscountedPriceFromCard(
     'ins .woocommerce-Price-amount, ins, .sale-price, .price-new, .new-price, .price__new, .price--sale, .discount-price, .product-price__current, [class*="sale-price"], [class*="new-price"], [class*="current-price"]';
   const explicitSaleNumbers: number[] = [];
   $card.find(salePrioritySelector).each((_, el) => {
-    explicitSaleNumbers.push(...extractValidRubNumbers($(el).text()));
+    explicitSaleNumbers.push(...filterNums(extractValidRubNumbers($(el).text())));
   });
   if (explicitSaleNumbers.length > 0) {
     return {
@@ -136,7 +143,7 @@ export function extractDiscountedPriceFromCard(
     '.woocommerce-Price-amount, .price, .product-price, .product-card__price, .catalog-card__price, [class*="price"]';
   const remainingPriceNumbers: number[] = [];
   $card.find(genericPriceSelector).each((_, el) => {
-    remainingPriceNumbers.push(...extractValidRubNumbers($(el).text()));
+    remainingPriceNumbers.push(...filterNums(extractValidRubNumbers($(el).text())));
   });
   if (remainingPriceNumbers.length > 0) {
     return {
@@ -146,7 +153,7 @@ export function extractDiscountedPriceFromCard(
   }
 
   // 4. Резерв: если карточка компактная и цена записана прямо в тексте ссылки
-  const fallbackNumbers = extractValidRubNumbers($card.text());
+  const fallbackNumbers = filterNums(extractValidRubNumbers($card.text()));
   if (fallbackNumbers.length > 0) {
     return {
       price: Math.min(...fallbackNumbers),
@@ -161,9 +168,21 @@ function registerOffer(
   byKey: Map<string, RawParsedOffer & NormalizedDeviceIdentity>,
   candidate: RawParsedOffer & NormalizedDeviceIdentity,
 ): void {
-  const prev = byKey.get(candidate.normalizedKey);
-  if (!prev || candidate.price < prev.price) {
-    byKey.set(candidate.normalizedKey, candidate);
+  if (!isValidPriceForDevice(candidate, candidate.price)) {
+    return;
+  }
+  const cleanCandidate: RawParsedOffer & NormalizedDeviceIdentity = {
+    ...candidate,
+    oldPrice:
+      candidate.oldPrice &&
+      candidate.oldPrice > candidate.price &&
+      isValidPriceForDevice(candidate, candidate.oldPrice)
+        ? candidate.oldPrice
+        : null,
+  };
+  const prev = byKey.get(cleanCandidate.normalizedKey);
+  if (!prev || cleanCandidate.price < prev.price) {
+    byKey.set(cleanCandidate.normalizedKey, cleanCandidate);
   }
 }
 
@@ -279,7 +298,7 @@ export function parseWebsiteCatalogHtml(
     const identity = normalizeModelLine(titleText);
     if (!identity) return;
 
-    const { price, oldPrice } = extractDiscountedPriceFromCard($, cardEl);
+    const { price, oldPrice } = extractDiscountedPriceFromCard($, cardEl, identity);
     if (!price) return;
 
     let resolvedUrl = pageUrl;
@@ -320,7 +339,7 @@ export function parseWebsiteCatalogHtml(
     const identity = normalizeModelLine(text);
     if (!identity) return;
 
-    const nums = extractValidRubNumbers(text);
+    const nums = extractValidRubNumbers(text).filter((n) => isValidPriceForDevice(identity, n));
     if (nums.length === 0) return;
 
     const activeDiscountedPrice = Math.min(...nums);

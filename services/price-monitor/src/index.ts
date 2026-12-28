@@ -1,6 +1,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
+  isExcludedNoiseLine,
+  isValidPriceForDevice,
+  normalizeModelLine,
+} from './normalizer';
+import {
   normalizeTelegramUsername,
   parseTelegramSource,
 } from './parsers/telegramParser';
@@ -288,6 +293,79 @@ export function writeMarketPricesSnapshot(
   }
 }
 
+
+/**
+ * Очищает существующий снимок цен от устаревших ложных срабатываний (склейки "15 128" -> 15128 ₽,
+ * чехлов, ноутбуков Windows/MacBook в слоте iPhone и промо-строк по 10 000 ₽).
+ */
+export function sanitizeMarketSnapshot(snapshot: MarketPricesSnapshot): MarketPricesSnapshot {
+  if (!snapshot || !Array.isArray(snapshot.items)) return snapshot;
+  const cleanedItems: NormalizedMarketItem[] = [];
+
+  for (const item of snapshot.items) {
+    if (!item || isExcludedNoiseLine(item.displayName || item.model || '')) continue;
+    const identity = { category: item.category, model: item.model };
+
+    const validSuppliers = (item.suppliers ?? []).filter((sup) => {
+      if (!sup || !isValidPriceForDevice(identity, sup.price)) return false;
+      if (sup.rawLine) {
+        if (isExcludedNoiseLine(sup.rawLine)) return false;
+        const reNorm = normalizeModelLine(sup.rawLine);
+        if (reNorm && reNorm.category !== item.category) return false;
+      }
+      return true;
+    });
+    validSuppliers.sort((a, b) => a.price - b.price);
+    const bestSup = validSuppliers[0] ?? null;
+
+    const validCompetitors: Record<string, number | undefined> = {};
+    const validCompDetails: Record<string, CompetitorOfferDetail> = {};
+    let minCompPrice: number | null = null;
+    let minCompName: string | null = null;
+
+    for (const [compKey, rawVal] of Object.entries(item.competitors ?? {})) {
+      if (typeof rawVal !== 'number' || !isValidPriceForDevice(identity, rawVal)) continue;
+      validCompetitors[compKey] = rawVal;
+      const det = item.competitorDetails?.[compKey];
+      if (det) {
+        validCompDetails[compKey] = {
+          ...det,
+          price: rawVal,
+          oldPrice:
+            det.oldPrice && det.oldPrice > rawVal && isValidPriceForDevice(identity, det.oldPrice)
+              ? det.oldPrice
+              : null,
+        };
+      }
+      const label = det?.sourceName || compKey;
+      if (minCompPrice === null || rawVal < minCompPrice) {
+        minCompPrice = rawVal;
+        minCompName = label;
+      }
+    }
+
+    if (validSuppliers.length === 0 && minCompPrice === null) {
+      continue;
+    }
+
+    cleanedItems.push({
+      ...item,
+      bestSupplierPrice: bestSup ? bestSup.price : null,
+      bestSupplierName: bestSup ? bestSup.sourceName : null,
+      suppliers: validSuppliers,
+      competitors: validCompetitors,
+      competitorDetails: validCompDetails,
+      minCompetitorPrice: minCompPrice,
+      minCompetitorName: minCompName,
+    });
+  }
+
+  return {
+    ...snapshot,
+    items: cleanedItems,
+  };
+}
+
 export function readExistingMarketPricesSnapshot(
   outputPath = OUTPUT_JSON_PATH,
 ): MarketPricesSnapshot | null {
@@ -302,7 +380,7 @@ export function readExistingMarketPricesSnapshot(
       const raw = fs.readFileSync(filePath, 'utf-8');
       const parsed = JSON.parse(raw) as MarketPricesSnapshot;
       if (parsed && Array.isArray(parsed.items)) {
-        return parsed;
+        return sanitizeMarketSnapshot(parsed);
       }
     } catch {
       // try next candidate

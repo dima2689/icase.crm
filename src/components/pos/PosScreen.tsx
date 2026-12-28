@@ -2491,7 +2491,7 @@ export function PosScreen({
                     color={inCartCount > 0 ? 'blue' : 'gray'}
                     leftSection={<Wrench size={11} />}
                     styles={{
-                      root: { maxWidth: 'calc(50% - 3px)', flexShrink: 0 },
+                      root: { maxWidth: '100%', flexShrink: 0 },
                       section: { marginInlineEnd: 4 },
                       label: {
                         display: 'inline-flex',
@@ -3392,7 +3392,7 @@ export function PosScreen({
                   size="sm"
                   placeholder="Модель, штрихкод или IMEI…"
                   leftSection={<Search size={16} color="#2563EB" />}
-                  rightSectionWidth={isBelowDesktop ? (searchQuery ? 30 : 4) : searchQuery ? 74 : 42}
+                  rightSectionWidth={isBelowDesktop ? (searchQuery ? 32 : 8) : searchQuery ? 84 : 54}
                   styles={{ input: { height: 36, minHeight: 36 } }}
                   rightSection={
                     <Group gap={4} wrap="nowrap">
@@ -3574,15 +3574,21 @@ export function PosScreen({
                       Своя услуга
                     </Button>
                   )}
-                  <Text
-                    size="xs"
-                    c="dimmed"
-                    className="tabular-nums"
-                    visibleFrom="sm"
-                    style={{ flexShrink: 0 }}
+                  <Tooltip
+                    label="Количество карточек моделей в выборке (в пилюлях категорий указано общее число штук на остатке)"
+                    openDelay={300}
+                    withArrow
                   >
-                    Позиций: <b>{visibleCatalog.length}</b>
-                  </Text>
+                    <Text
+                      size="xs"
+                      c="dimmed"
+                      className="tabular-nums"
+                      visibleFrom="sm"
+                      style={{ flexShrink: 0, cursor: 'help' }}
+                    >
+                      Позиций: <b>{visibleCatalog.length}</b>
+                    </Text>
+                  </Tooltip>
                 </Group>
               </Group>
 

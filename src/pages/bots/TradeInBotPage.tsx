@@ -431,7 +431,7 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
       {
         accessorKey: 'model',
         header: 'Модель и память',
-        size: 220,
+        size: 195,
         Cell: ({ row }) => {
           const item = row.original;
           return (
@@ -449,7 +449,7 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
       {
         accessorKey: 'automatic',
         header: 'Автооценка',
-        size: 135,
+        size: 120,
         Cell: ({ row }) => (
           <Text size="sm" fw={600} className="tabular-nums">
             {formatRub(row.original.automatic)}
@@ -459,7 +459,7 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
       {
         accessorKey: 'effective',
         header: 'Цена выкупа в боте',
-        size: 170,
+        size: 150,
         Cell: ({ row }) => {
           const item = row.original;
           const isManual = item.manual != null && item.manual > 0;
@@ -490,7 +490,7 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
       {
         id: 'crmUsedStock',
         header: 'Б/У на складе CRM',
-        size: 175,
+        size: 150,
         accessorFn: (r) => r.crmUsed?.usedQty ?? 0,
         Cell: ({ row }) => {
           const item = row.original;
@@ -523,7 +523,7 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
       {
         id: 'manualControl',
         header: 'Ручная цена выкупа, ₽',
-        size: 290,
+        size: 265,
         enableSorting: false,
         Cell: ({ row }) => {
           const item = row.original;
@@ -685,8 +685,25 @@ export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
             <Group gap="xs" align="center" wrap="wrap">
               <Repeat size={22} color="#2563EB" />
               <Title order={3}>Trade-in · бот и матрица выкупа</Title>
-              <Badge variant="light" color={isEnabled ? 'teal' : 'orange'}>
-                {isEnabled ? 'Выкуп активен' : 'На паузе'}
+              <Badge
+                variant="light"
+                color={
+                  tradeInQuery.isError && !data
+                    ? 'orange'
+                    : tradeInQuery.isLoading && !data
+                      ? 'gray'
+                      : isEnabled
+                        ? 'teal'
+                        : 'orange'
+                }
+              >
+                {tradeInQuery.isError && !data
+                  ? 'Ожидание связи'
+                  : tradeInQuery.isLoading && !data
+                    ? 'Загрузка…'
+                    : isEnabled
+                      ? 'Выкуп активен'
+                      : 'На паузе'}
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>

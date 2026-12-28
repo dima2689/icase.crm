@@ -7,9 +7,10 @@ import {
   OUTPUT_JSON_PATH,
   aggregateSourceResults,
   loadSourcesConfig,
+  sanitizeMarketSnapshot,
   writeMarketPricesSnapshot,
 } from './index';
-import { extractCanonicalStorage, normalizeModelLine } from './normalizer';
+import { extractCanonicalStorage, extractPriceFromLine, isValidPriceForDevice, normalizeModelLine } from './normalizer';
 import { parseTelegramChannelHtml } from './parsers/telegramParser';
 import {
   fetchTextSafe,
@@ -73,6 +74,82 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   // Шумовые и Б/У строки должны отсекаться
   assert.equal(normalizeModelLine('[Б/У] iPhone 16 Pro 256 ГБ АКБ 91%'), null);
   assert.equal(normalizeModelLine('Защитное стекло 3D Remax iPhone 16 Pro'), null);
+  assert.equal(
+    normalizeModelLine('Apple iPhone 18 Pro TechWoven Case with MagSafe - Sienna (MGF34)'),
+    null,
+  );
+  assert.equal(normalizeModelLine('Rimowa Aluminium для iPhone 17/18 Pro Black'), null);
+  assert.equal(normalizeModelLine('Magic Keyboard для iPad Pro 13 M4'), null);
+  assert.equal(
+    normalizeModelLine('Ноутбук MSI Raider 18 HX A14V 18" QHD+ 2TB Код вендора: 9S7-182411-010'),
+    null,
+  );
+  assert.equal(
+    normalizeModelLine('Совершить покупку от 10 000 ₽ на AirPods Max и получить скидку'),
+    null,
+  );
+  assert.equal(
+    normalizeModelLine('Air 15 16/512 Midnight MDVH4')?.category,
+    'MacBook',
+  );
+  assert.equal(
+    normalizeModelLine('Pro 14 M4 Pro 24/512 Black MDE14')?.category,
+    'MacBook',
+  );
+  assert.equal(
+    normalizeModelLine('Pro 16 24/512 Space Black MX2X3')?.category,
+    'MacBook',
+  );
+  assert.equal(
+    normalizeModelLine('Neo 13 8/256 Silver MHFF4')?.category,
+    'MacBook',
+  );
+
+  // Защита от склейки поколения модели и памяти ("iPhone 15 128 ГБ" не должно давать 15 128 ₽)
+  assert.equal(extractPriceFromLine('Смартфон Apple iPhone 15 128 ГБ').price, null);
+  assert.equal(extractPriceFromLine('Смартфон Apple iPhone 16 256 ГБ — 64 990 ₽').price, 64_990);
+  assert.equal(isValidPriceForDevice({ category: 'iPhone', model: 'iPhone 15' }, 15_128), false);
+  assert.equal(isValidPriceForDevice({ category: 'AirPods', model: 'AirPods Pro 2 USB-C' }, 319_490), false);
+  assert.equal(isValidPriceForDevice({ category: 'AirPods', model: 'AirPods Max' }, 10_000), false);
+  assert.equal(isValidPriceForDevice({ category: 'Samsung', model: 'Samsung Galaxy Z Fold 7' }, 10_000), false);
+
+  // Проверка компактных строк iphomania.com ("iPhone 15 128 ГБ 64 990 ₽" -> строго 64 990, а не 15 128)
+  const iphomaniaInline = parseWebsiteCatalogHtml(
+    '<ul><li><a href="/catalog/15/">Смартфон Apple iPhone 15 128 ГБ 64 990 ₽</a></li></ul>',
+    'https://iphomania.com/catalog/15/',
+    { id: 'iphomania', name: 'iphomania', type: 'website', target: 'https://iphomania.com/', enabled: true },
+    'competitor',
+  );
+  assert.equal(iphomaniaInline.length, 1);
+  assert.equal(iphomaniaInline[0]?.price, 64_990);
+
+  // Санитизация устаревшего кэша market-prices.json на лету
+  const sanitized = sanitizeMarketSnapshot({
+    updatedAt: '2026-12-28T20:00:00.000Z',
+    sourcesStatus: [],
+    items: [
+      {
+        normalizedKey: 'apple_iphone_15_128gb',
+        brand: 'Apple',
+        category: 'iPhone',
+        model: 'iPhone 15',
+        storage: '128GB',
+        displayName: 'iPhone 15 128GB',
+        bestSupplierPrice: 52_000,
+        bestSupplierName: '@ipro_apple77',
+        suppliers: [{ sourceId: 'ipro', sourceName: '@ipro_apple77', price: 52_000, rawLine: '15 128 Black - 52000' }],
+        competitors: { iphomania: 15_128, iphoriya: 57_500 },
+        competitorDetails: {
+          iphomania: { sourceId: 'iphomania', sourceName: 'iphomania', price: 15_128 },
+          iphoriya: { sourceId: 'iphoriya', sourceName: 'iphoriya', price: 57_500 },
+        },
+        minCompetitorPrice: 15_128,
+        minCompetitorName: 'iphomania',
+      },
+    ],
+  });
+  assert.equal(sanitized.items[0]?.minCompetitorPrice, 57_500);
+  assert.equal(sanitized.items[0]?.competitors.iphomania, undefined);
 
   // 1b. Проверка SSRF-защиты и DNS-rebinding фильтра
   assert.equal(isBlockedIpAddress('127.0.0.1'), true);

@@ -267,7 +267,7 @@ export function ClientsPage({
       {
         accessorKey: 'name',
         header: 'Имя / ФИО',
-        size: 250,
+        size: 215,
         Cell: ({ row }) => {
           const c = row.original;
           const matchedCode = searchedWithMatches.matchedCodeById.get(c.id);
@@ -316,7 +316,7 @@ export function ClientsPage({
       {
         accessorKey: 'phone',
         header: 'Телефон',
-        size: 195,
+        size: 185,
         Cell: ({ row }) => {
           const c = row.original;
           if (!c.phoneDisplay) {
@@ -330,7 +330,7 @@ export function ClientsPage({
           const copyVal = key10.length === 10 ? `+7${key10}` : c.phoneDisplay;
           return (
             <Group gap={6} wrap="nowrap">
-              <Text size="sm" fw={500} className="tabular-nums">
+              <Text size="sm" fw={500} className="tabular-nums" style={{ whiteSpace: 'nowrap' }}>
                 {c.phoneDisplay}
               </Text>
               <CopyButton value={copyVal} timeout={1400}>
@@ -359,7 +359,7 @@ export function ClientsPage({
         id: 'activityCounters',
         accessorFn: (r) => r.purchasesCount + r.repairsCount,
         header: 'Покупок / Ремонтов',
-        size: 190,
+        size: 170,
         Cell: ({ row }) => {
           const c = row.original;
           return (
@@ -391,8 +391,8 @@ export function ClientsPage({
       },
       {
         accessorKey: 'totalPurchasesAmount',
-        header: 'Общая сумма покупок',
-        size: 175,
+        header: 'Сумма покупок',
+        size: 145,
         Cell: ({ row }) => {
           const amt = row.original.totalPurchasesAmount;
           return (
@@ -410,7 +410,7 @@ export function ClientsPage({
       {
         accessorKey: 'lastVisitAt',
         header: 'Последний визит',
-        size: 145,
+        size: 130,
         Cell: ({ row }) => (
           <Text size="sm" c="dark.7" className="tabular-nums">
             {formatDateShort(row.original.lastVisitAt)}
@@ -420,7 +420,7 @@ export function ClientsPage({
       {
         accessorKey: 'note',
         header: 'Заметка',
-        size: 240,
+        size: 175,
         Cell: ({ row }) => {
           const c = row.original;
           if (!c.note && c.tags.length === 0) {
@@ -558,8 +558,8 @@ export function ClientsPage({
             radius="md"
             style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
-            <Group justify="space-between" align="flex-start">
-              <Box>
+            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+              <Box style={{ minWidth: 0 }}>
                 <Text size="xs" c="dimmed" fw={600} tt="uppercase">
                   Всего клиентов
                 </Text>
@@ -567,7 +567,7 @@ export function ClientsPage({
                   {kpiMetrics.totalClients}
                 </Text>
               </Box>
-              <Avatar size={36} radius="md" color="blue" variant="light">
+              <Avatar size={36} radius="md" color="blue" variant="light" style={{ flexShrink: 0 }}>
                 <Users size={18} />
               </Avatar>
             </Group>
@@ -578,8 +578,8 @@ export function ClientsPage({
             radius="md"
             style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
-            <Group justify="space-between" align="flex-start">
-              <Box>
+            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+              <Box style={{ minWidth: 0 }}>
                 <Text size="xs" c="dimmed" fw={600} tt="uppercase">
                   С покупками
                 </Text>
@@ -587,7 +587,7 @@ export function ClientsPage({
                   {kpiMetrics.withPurchases}
                 </Text>
               </Box>
-              <Avatar size={36} radius="md" color="teal" variant="light">
+              <Avatar size={36} radius="md" color="teal" variant="light" style={{ flexShrink: 0 }}>
                 <ShoppingBag size={18} />
               </Avatar>
             </Group>
@@ -598,8 +598,8 @@ export function ClientsPage({
             radius="md"
             style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
-            <Group justify="space-between" align="flex-start">
-              <Box>
+            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+              <Box style={{ minWidth: 0 }}>
                 <Text size="xs" c="dimmed" fw={600} tt="uppercase">
                   С ремонтами
                 </Text>
@@ -607,7 +607,7 @@ export function ClientsPage({
                   {kpiMetrics.withRepairs}
                 </Text>
               </Box>
-              <Avatar size={36} radius="md" color="indigo" variant="light">
+              <Avatar size={36} radius="md" color="indigo" variant="light" style={{ flexShrink: 0 }}>
                 <Wrench size={18} />
               </Avatar>
             </Group>
@@ -618,16 +618,23 @@ export function ClientsPage({
             radius="md"
             style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
           >
-            <Group justify="space-between" align="flex-start">
-              <Box>
+            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+              <Box style={{ minWidth: 0 }}>
                 <Text size="xs" c="dimmed" fw={600} tt="uppercase">
                   Сумма покупок базы
                 </Text>
-                <Text fw={700} size="xl" mt={4} className="tabular-nums" c="blue.7">
+                <Text
+                  fw={700}
+                  size="xl"
+                  mt={4}
+                  className="tabular-nums"
+                  c="blue.7"
+                  style={{ whiteSpace: 'nowrap' }}
+                >
                   {formatMoney(kpiMetrics.totalPurchasesAmount)}
                 </Text>
               </Box>
-              <Avatar size={36} radius="md" color="blue" variant="light">
+              <Avatar size={36} radius="md" color="blue" variant="light" style={{ flexShrink: 0 }}>
                 <TrendingUp size={18} />
               </Avatar>
             </Group>
@@ -644,7 +651,7 @@ export function ClientsPage({
             <TextInput
               size="sm"
               style={{ flex: '1 1 240px', minWidth: 0, width: isMobile ? '100%' : 'auto' }}
-              placeholder="Поиск по имени, телефону (+7 / 8 / без маски), IMEI / IMEI 2 или S/N…"
+              placeholder="Поиск по имени, телефону, IMEI или S/N…"
               leftSection={<Search size={16} />}
               value={searchInput}
               onChange={(e) => handleClientSearchChange(e.currentTarget.value)}

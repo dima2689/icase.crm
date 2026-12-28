@@ -355,11 +355,11 @@ export function AnalyticsPage({
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
               {/* Карточка 1: Выручка */}
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-                <Group justify="space-between" align="flex-start" mb={6}>
+                <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                     Выручка
                   </Text>
-                  <ThemeIcon size={30} radius="md" variant="light" color="blue">
+                  <ThemeIcon size={30} radius="md" variant="light" color="blue" style={{ flexShrink: 0 }}>
                     <TrendingUp size={16} />
                   </ThemeIcon>
                 </Group>
@@ -380,11 +380,11 @@ export function AnalyticsPage({
 
               {/* Карточка 2: Валовая маржа */}
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-                <Group justify="space-between" align="flex-start" mb={6}>
+                <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                     Валовая маржа
                   </Text>
-                  <ThemeIcon size={30} radius="md" variant="light" color="teal">
+                  <ThemeIcon size={30} radius="md" variant="light" color="teal" style={{ flexShrink: 0 }}>
                     <Wallet size={16} />
                   </ThemeIcon>
                 </Group>
@@ -423,11 +423,11 @@ export function AnalyticsPage({
 
               {/* Карточка 3: Продажи и средний чек */}
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-                <Group justify="space-between" align="flex-start" mb={6}>
+                <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                     Продажи и средний чек
                   </Text>
-                  <ThemeIcon size={30} radius="md" variant="light" color="indigo">
+                  <ThemeIcon size={30} radius="md" variant="light" color="indigo" style={{ flexShrink: 0 }}>
                     <Receipt size={16} />
                   </ThemeIcon>
                 </Group>
@@ -458,7 +458,7 @@ export function AnalyticsPage({
                     transition: 'border-color 140ms ease, transform 140ms ease',
                   }}
                 >
-                  <Group justify="space-between" align="flex-start" mb={6}>
+                  <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                       Залежавшийся товар (30+ дн.)
                     </Text>
@@ -467,6 +467,7 @@ export function AnalyticsPage({
                       radius="md"
                       variant="light"
                       color={kpis.deadStock60Count > 0 ? 'red' : 'orange'}
+                      style={{ flexShrink: 0 }}
                     >
                       <Clock size={16} />
                     </ThemeIcon>
@@ -493,13 +494,13 @@ export function AnalyticsPage({
                       </Badge>
                     </Group>
                   )}
-                  <Group justify="space-between" align="center" mt={6} gap={4}>
-                    <Text size="xs" c="dimmed" className="tabular-nums">
+                  <Group justify="space-between" align="center" wrap="nowrap" mt={6} gap={6}>
+                    <Text size="xs" c="dimmed" className="tabular-nums" style={{ minWidth: 0 }}>
                       {kpis.deadStock60Count > 0
                         ? `Критично 60+ дн.: ${kpis.deadStock60Count} поз.`
                         : 'Открыть фильтр 30+ дн. на Складе'}
                     </Text>
-                    <ArrowRight size={14} color="#EA580C" />
+                    <ArrowRight size={14} color="#EA580C" style={{ flexShrink: 0 }} />
                   </Group>
                 </Paper>
               </UnstyledButton>

@@ -245,9 +245,11 @@ export function DailySummaryPage({
     currentStore?.cashWh ?? null,
   );
 
+  const repairsEnabled = Boolean(canSeeRepairs && (currentStore?.id || visibleStores.length === 0));
   const repairsQuery = useRepairsList(
     canSeeRepairs ? (currentStore?.id ?? null) : null,
     visibleStores,
+    repairsEnabled,
   );
 
   const stockQuery = useStockList(staff);
@@ -745,9 +747,13 @@ export function DailySummaryPage({
             </ThemeIcon>
           </Group>
 
-          <Text size={isMobile ? 'lg' : 'xl'} fw={800} c="blue.7" className="tabular-nums">
-            {formatMoney(todayKpis.revenueRub)}
-          </Text>
+          {todayReceiptsQuery.isLoading && analyticsToday.isLoading && todayKpis.revenueRub === 0 ? (
+            <Skeleton height={28} width={115} radius="sm" />
+          ) : (
+            <Text size={isMobile ? 'lg' : 'xl'} fw={800} c="blue.7" className="tabular-nums">
+              {formatMoney(todayKpis.revenueRub)}
+            </Text>
+          )}
 
           <Progress
             mt={8}
@@ -801,9 +807,13 @@ export function DailySummaryPage({
             </ThemeIcon>
           </Group>
 
-          <Text size={isMobile ? 'lg' : 'xl'} fw={800} className="tabular-nums">
-            {todayKpis.receiptsCount}
-          </Text>
+          {todayReceiptsQuery.isLoading && analyticsToday.isLoading && todayKpis.receiptsCount === 0 ? (
+            <Skeleton height={28} width={64} radius="sm" />
+          ) : (
+            <Text size={isMobile ? 'lg' : 'xl'} fw={800} className="tabular-nums">
+              {todayKpis.receiptsCount}
+            </Text>
+          )}
 
           <Text
             size={isMobile ? '10.5px' : '11px'}
@@ -983,7 +993,13 @@ export function DailySummaryPage({
                               ? ` · ${order.customerPhoneDisplay}`
                               : ''}
                           </Text>
-                          <Text size="xs" fw={700} c="blue.7" className="tabular-nums">
+                          <Text
+                            size="xs"
+                            fw={700}
+                            c="blue.7"
+                            className="tabular-nums"
+                            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                          >
                             К доплате: {formatMoney(order.remainingAmount)}
                           </Text>
                         </Group>
@@ -1056,7 +1072,7 @@ export function DailySummaryPage({
               </Badge>
             </Group>
 
-            {repairsQuery.isLoading ? (
+            {repairsEnabled && repairsQuery.isLoading && !repairsQuery.isError ? (
               <Stack gap="xs">
                 <Skeleton height={68} radius="md" />
                 <Skeleton height={68} radius="md" />

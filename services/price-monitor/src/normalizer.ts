@@ -1,25 +1,131 @@
 import type { BrandKey, NormalizedDeviceIdentity } from './types';
 
 export const MIN_VALID_DEVICE_PRICE_RUB = 5_000;
-export const MAX_VALID_DEVICE_PRICE_RUB = 450_000;
+export const MAX_VALID_DEVICE_PRICE_RUB = 550_000;
 
 const WB_START = '(?:^|[^A-Za-zА-Яа-яЁё0-9])';
 const WB_END = '(?=$|[^A-Za-zА-Яа-яЁё0-9])';
 
 const NOISE_OR_USED_PATTERNS: readonly RegExp[] = [
-  new RegExp(`${WB_START}(?:б\\/у|б\\.у\\.|used|бу|витрин[аы]?|реф|ref|refurb|обменк[аи]?|активирован\\w*|уценк[аи]?)${WB_END}`, 'i'),
+  new RegExp(
+    `${WB_START}(?:б\\/у|б\\.у\\.|used|бу|витрин[аы]?|реф|ref|refurb|обменк[аи]?|активирован\\w*|уценк[аи]?)${WB_END}`,
+    'i',
+  ),
   new RegExp(`${WB_START}акб\\s*\\d{2,3}\\s*%`, 'i'),
-  new RegExp(`${WB_START}(?:замена|ремонт|скупка|выкуп|аренда|рассрочк\\w*|кредит\\s+от)${WB_END}`, 'i'),
-  new RegExp(`${WB_START}(?:чехол|чехлы|стекло|стёкла|стекла|защитн[а-яё]+\\s+стекл[а-яё]*|защита\\s+линз|плёнк[аи]|пленк[аи]|кабель|шнур|ремешок|брелок|переходник|держатель)${WB_END}`, 'i'),
+  new RegExp(
+    `${WB_START}(?:замена|ремонт|скупка|выкуп|аренда|рассрочк\\w*|кредит\\s+от)${WB_END}`,
+    'i',
+  ),
+  // Чехлы, стёкла, ремешки, кабели, клавиатуры, стилусы (RU + EN)
+  new RegExp(
+    `${WB_START}(?:чехол|чехлы|стекло|стёкла|стекла|защитн[а-яё]+\\s+стекл[а-яё]*|защита\\s+линз|плёнк[аи]|пленк[аи]|кабель|шнур|ремешок|брелок|переходник|держатель|адаптер|сзу|блок\\s+питания|док-станц[а-яё]*|повербанк|аккумулятор|батаре[яи]|клавиатур[аы]|стилус)${WB_END}`,
+    'i',
+  ),
+  new RegExp(
+    `\\b(?:case|cover|bumper|pouch|sleeve|folio|wallet|techwoven|finewoven|rimowa|pitaka|spigen|uag|benks|uniq|remax|baseus|anker|belkin|ugreen|screen\\s*protector|tempered\\s*glass|magic\\s*keyboard|smart\\s*keyboard|apple\\s*pencil|airtag|power\\s*bank|magsafe\\s*charger|charger|adapter|strap|band)\\b`,
+    'i',
+  ),
+  new RegExp(
+    `(?:^|\\s)(?:для|for)\\s+(?:apple\\s+|samsung\\s+)?(?:iphone|ipad|airpods|macbook|apple\\s*watch|watch|galaxy)\\b`,
+    'i',
+  ),
+  // Windows / PC ноутбуки, консоли и сторонние гаджеты, содержащие числа 14/15/16/18 и 512GB/1TB/2TB
+  new RegExp(
+    `\\b(?:intel|core\\s+i[3579]|core\\s+ultra|ryzen|geforce|rtx\\s*\\d{3,4}|gtx\\s*\\d{3,4}|windows\\s*1[01]|freedos|msi|asus|acer|lenovo|legion|thinkpad|ideapad|vivobook|zenbook|rog|tuf|omen|victus|alienware|gigabyte|aorus|thunderobot|machinike|huawei\\s*matebook|honor\\s*magicbook|playstation|ps5|xbox|steam\\s*deck|nintendo)\\b`,
+    'i',
+  ),
+  /код\s+вендора/i,
+  // Рекламные акции и условия скидок в Telegram-постах
+  /(?:совершить\s+покупку|получи(?:те)?\s+скидк|скидк[ауи]\s+(?:от|до|на)\s+\d|подарок\s+при\s+покупке|розыгрыш|конкурс\s+в)/i,
 ];
 
 /**
- * Отсекает Б/У позиции, услуги ремонта, скупку и мелкие аксессуары.
+ * Отсекает Б/У позиции, услуги ремонта, скупку, чехлы/клавиатуры, Windows-ноутбуки и промо-строки.
  */
 export function isExcludedNoiseLine(rawText: string): boolean {
   const clean = rawText.trim();
   if (clean.length < 4) return true;
   return NOISE_OR_USED_PATTERNS.some((rx) => rx.test(clean));
+}
+
+/**
+ * Проверяет адекватность рублевой цены нового устройства для конкретной категории и линейки.
+ * Исключает склейки модели и памяти ("15 128" -> 15128 ₽), промо-скидки (10 000 ₽ на Fold 7 / AirPods Max)
+ * и случайные цены дорогих комплектов (319 490 ₽ на AirPods Pro 2).
+ */
+export function isValidPriceForDevice(
+  identity: Pick<NormalizedDeviceIdentity, 'category' | 'model'>,
+  price: number,
+): boolean {
+  if (!Number.isFinite(price) || price < MIN_VALID_DEVICE_PRICE_RUB || price > MAX_VALID_DEVICE_PRICE_RUB) {
+    return false;
+  }
+
+  const cat = identity.category;
+  const model = identity.model;
+
+  if (cat === 'iPhone') {
+    return price >= 28_000 && price <= 350_000;
+  }
+  if (cat === 'AirPods') {
+    if (/\bmax\b/i.test(model)) {
+      return price >= 32_000 && price <= 110_000;
+    }
+    return price >= 7_500 && price <= 48_000;
+  }
+  if (cat === 'Apple Watch') {
+    return price >= 14_000 && price <= 145_000;
+  }
+  if (cat === 'iPad') {
+    return price >= 22_000 && price <= 340_000;
+  }
+  if (cat === 'MacBook') {
+    return price >= 48_000 && price <= 550_000;
+  }
+  if (cat === 'Dyson') {
+    return price >= 18_000 && price <= 135_000;
+  }
+  if (cat === 'Samsung' || cat === 'Samsung Galaxy') {
+    if (/\bbuds/i.test(model)) {
+      return price >= 5_500 && price <= 38_000;
+    }
+    if (/\bz\s*(?:fold|flip)/i.test(model)) {
+      return price >= 45_000 && price <= 290_000;
+    }
+    if (/\bs2[3456]/i.test(model)) {
+      return price >= 32_000 && price <= 250_000;
+    }
+    if (/\ba[35][56]/i.test(model)) {
+      return price >= 14_000 && price <= 75_000;
+    }
+    return price >= 14_000 && price <= 290_000;
+  }
+
+  return price >= MIN_VALID_DEVICE_PRICE_RUB && price <= MAX_VALID_DEVICE_PRICE_RUB;
+}
+
+/**
+ * Вырезает из текста объёмы памяти ("15 128 ГБ", "16 256GB", "12/256"), артикулы вендоров и телефоны,
+ * чтобы регулярное выражение цен с разделителем тысяч не склеивало поколение модели и память ("15 128" -> 15128).
+ */
+export function stripNonPriceNumbersFromText(rawText: string): string {
+  if (!rawText) return '';
+  return rawText
+    .replace(/код\s*вендора[\s:]*[A-Za-z0-9-]+/gi, ' | ')
+    .replace(/\b[A-Za-z0-9]{2,5}-\d{5,7}(?:-\d+)?\b/g, ' | ')
+    .replace(/(?:\+7|8)\s*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}/g, ' | ')
+    .replace(
+      /\b(?:8|12|16|18|24|32|36|48|64|96|128)\s*\/\s*(?:64|128|256|512|1024)\s*(?:ГБ|гб|гиг\w*|GB|gb|G)?(?=$|[^A-Za-zА-Яа-яЁё0-9])/g,
+      ' | ',
+    )
+    .replace(
+      /(?:^|[^\d])(?:64|128|256|512|1024)\s*(?:ГБ|гб|гиг\w*|GB|gb|G)(?=$|[^A-Za-zА-Яа-яЁё0-9])/g,
+      ' | ',
+    )
+    .replace(
+      /\b(iphone|айфон|ipad|айпад|s2[3456]|fold|flip)\s*(1[1-9]|[5-8])\s+(64|128|256|512|1024)(?!\s*\d{3}\b)(?=$|[\s.,)-]|[^\d])/gi,
+      '$1 $2 | ',
+    );
 }
 
 function slugifyToken(input: string): string {
@@ -218,13 +324,25 @@ export function normalizeModelLine(
     };
   }
 
-  // 3. Apple MacBook
-  if (/\bmacbook\b|\bmba\s*1[35]\b|\bmbp\s*1[46]\b/i.test(cleaned)) {
-    const isPro = /\bmacbook\s+pro\b|\bmbp\b/i.test(cleaned);
-    const line = isPro ? 'MacBook Pro' : 'MacBook Air';
+  // 3. Apple MacBook (включая оптовые сокращения Горбушки: "Air 15 MDVH4", "Pro 14 M4 16/512", "Pro 16 MX2X3", "Neo 13 MHFF4")
+  const hasMacIndicator =
+    /\bm[123456](?:\s*(?:pro|max))?\b/i.test(cleaned) ||
+    /\b(?:8|16|18|24|32|36|48|64|96|128)\s*\/\s*(?:256|512|1024|[1248]\s*tb)\b/i.test(cleaned) ||
+    /\bM[A-Z0-9]{3}[234]\b/.test(cleaned) ||
+    /\bneo\s*1[35]\b/i.test(cleaned);
+
+  const isShorthandMac =
+    !/\b(?:iphone|ipad)\b/i.test(cleaned) &&
+    hasMacIndicator &&
+    /\b(?:(?:air|neo)\s*1[35]|pro\s*1[46])\b/i.test(cleaned);
+
+  if (/\bmacbook\b|\bmba\s*1[35]\b|\bmbp\s*1[46]\b/i.test(cleaned) || isShorthandMac) {
+    const isNeo = /\bmacbook\s+neo\b|\bneo\s*1[35]\b/i.test(cleaned);
+    const isPro = !isNeo && (/\bmacbook\s+pro\b|\bmbp\b|\bpro\s*1[46]\b/i.test(cleaned));
+    const line = isNeo ? 'MacBook Neo' : isPro ? 'MacBook Pro' : 'MacBook Air';
     const screenMatch = /\b(13|14|15|16)(?:[.,]\d)?(?:"|''|”|\s|$)/i.exec(cleaned);
     const screen = screenMatch ? ` ${screenMatch[1]}` : isPro ? ' 14' : ' 13';
-    const chipMatch = /\b(m[12345])(?:\s*(pro|max))?\b/i.exec(cleaned);
+    const chipMatch = /\b(m[123456])(?:\s*(pro|max))?\b/i.exec(cleaned);
     const chip = chipMatch
       ? ` ${chipMatch[1].toUpperCase()}${chipMatch[2] ? ` ${chipMatch[2][0].toUpperCase()}${chipMatch[2].slice(1).toLowerCase()}` : ''}`
       : '';
@@ -304,7 +422,10 @@ export function normalizeModelLine(
   }
 
   // 5b. Samsung Galaxy Buds
-  if (/\b(?:galaxy\s+|samsung\s+)?buds\s*(?:[234]|fe|pro|live)\b|\bbuds[234]\b/i.test(cleaned) && !/\bredmi|xiaomi|huawei|freebuds|oneplus|nothing\b/i.test(cleaned)) {
+  if (
+    /\b(?:galaxy\s+|samsung\s+)?buds\s*(?:[234]|fe|pro|live)\b|\bbuds[234]\b/i.test(cleaned) &&
+    !/\bredmi|xiaomi|huawei|freebuds|oneplus|nothing\b/i.test(cleaned)
+  ) {
     let model = '';
     const isPro = /\bpro\b/i.test(cleaned);
     if (/\bbuds\s*4\b/i.test(cleaned)) {
@@ -329,7 +450,10 @@ export function normalizeModelLine(
   }
 
   // 6. Apple Watch
-  if (/\b(?:apple\s+)?watch\b|\baw\s*(?:s?\d{1,2}|ultra|se)\b/i.test(cleaned) && !/\bgalaxy|huawei|pixel|honor|oneplus\b/i.test(cleaned)) {
+  if (
+    /\b(?:apple\s+)?watch\b|\baw\s*(?:s?\d{1,2}|ultra|se)\b/i.test(cleaned) &&
+    !/\bgalaxy|huawei|pixel|honor|oneplus\b/i.test(cleaned)
+  ) {
     const mmMatch = /\b(40|41|42|44|45|46|49)\s*(?:mm|мм)?\b/i.exec(cleaned);
     const size = mmMatch ? `${mmMatch[1]}mm` : '';
     let model = '';
@@ -369,10 +493,17 @@ export function normalizeModelLine(
     );
   const iphoneAirExplicit = /\biphone\s*(?:17\s*)?air\b/i.exec(cleaned);
 
+  // Исключаем ноутбучные строки вида '18" QHD+', 'Air 15', 'Pro 14', 'Neo 13' или '16/512' из беспрефиксного shorthand iPhone
+  const looksLikeNonPhoneLaptopSpec =
+    /\b1[345678](?:[.,]\d)?\s*(?:"|''|”|дюйм)/i.test(cleaned) ||
+    /\b(?:air|neo)\s*1[35]\b|\bpro\s*1[46]\b/i.test(cleaned) ||
+    /\b(?:16|18|24|32|36|48|64|96|128)\s*\/\s*(?:256|512|1024|[1248]\s*tb)\b/i.test(cleaned) ||
+    /\bноутбук\b/i.test(cleaned);
+
   let iphoneShorthand: RegExpExecArray | null = null;
-  if (!iphoneExplicit && !iphoneAirExplicit) {
+  if (!iphoneExplicit && !iphoneAirExplicit && !looksLikeNonPhoneLaptopSpec) {
     const shorthandCandidate =
-      /(?:^|[^A-Za-zА-Яа-яЁё0-9/])(1[345678])(?:(e)|[\s-]*(pro\s*max|pm|pro|plus|\+|air|mini))?(?=$|[^A-Za-z0-9/])/i.exec(
+      /(?:^|[^A-Za-zА-Яа-яЁё0-9/-])(1[345678])(?:(e)|[\s-]*(pro\s*max|pm|pro|plus|\+|air|mini))?(?=$|[^A-Za-z0-9/"”'-])/i.exec(
         cleaned,
       );
     if (shorthandCandidate) {
@@ -433,7 +564,7 @@ export function normalizeModelLine(
 }
 
 /**
- * Извлекает рублевую цену (от 5 000 до 450 000 ₽) из строки прайса, игнорируя память (128/256/512) и ежемесячные платежи кредита.
+ * Извлекает рублевую цену (от 5 000 до 550 000 ₽) из строки прайса, игнорируя память ("15 128", 128/256/512) и ежемесячные платежи кредита.
  */
 export function extractPriceFromLine(rawLine: string): {
   price: number | null;
@@ -444,15 +575,18 @@ export function extractPriceFromLine(rawLine: string): {
     return { price: null, titlePart: line };
   }
 
+  // Заменяем не-ценовые числа пробелами с сохранением позиций или ищем в очищенной строке
+  const sanitizedForPrice = stripNonPriceNumbersFromText(line);
+
   // Форматы цен в прайсах: "98500", "98 500", "58.500₽", "104,990 р.", "- 98500🇺🇸", "— 103 500"
   const priceRegex =
-    /(?:[-—–:=]\s*|\s)(?:от\s*)?(\d{2,3}(?:[\s\u00A0.,]\d{3})+|\d{5,6})\s*(?:₽|руб\.?|р\.?)?(?=\s*(?:$|[^\dA-Za-zА-Яа-яЁё/]))/gi;
+    /(?:[-—–:=]\s*|\s)(?:от\s*)?([1-9]\d{1,2}(?:[\s\u00A0.,]\d{3})+|[1-9]\d{4,5})\s*(?:₽|руб\.?|р\.?)?(?=\s*(?:$|[^\dA-Za-zА-Яа-яЁё/]))/gi;
 
   let chosenPrice: number | null = null;
-  let chosenIndex = -1;
+  let chosenRawToken = '';
   let match: RegExpExecArray | null;
 
-  while ((match = priceRegex.exec(line)) !== null) {
+  while ((match = priceRegex.exec(sanitizedForPrice)) !== null) {
     const rawNum = match[1].replace(/[\s\u00A0.,]/g, '');
     const numeric = Number(rawNum);
     if (
@@ -460,9 +594,8 @@ export function extractPriceFromLine(rawLine: string): {
       numeric >= MIN_VALID_DEVICE_PRICE_RUB &&
       numeric <= MAX_VALID_DEVICE_PRICE_RUB
     ) {
-      // Берём последнее валидное вхождение цены в строке (в прайсах цена идёт после модели и памяти)
       chosenPrice = numeric;
-      chosenIndex = match.index;
+      chosenRawToken = match[1];
     }
   }
 
@@ -470,7 +603,15 @@ export function extractPriceFromLine(rawLine: string): {
     return { price: null, titlePart: line };
   }
 
-  const beforePrice = chosenIndex > 0 ? line.slice(0, chosenIndex).trim() : line;
+  const tokenIdx = chosenRawToken ? line.lastIndexOf(chosenRawToken) : -1;
+  const beforePrice =
+    tokenIdx > 0
+      ? line
+          .slice(0, tokenIdx)
+          .replace(/[-—–:=\s]+$/, '')
+          .trim()
+      : line;
+
   return {
     price: chosenPrice,
     titlePart: beforePrice || line,

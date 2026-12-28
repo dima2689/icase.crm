@@ -325,7 +325,16 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                       </Badge>
                     )}
                   </Group>
-                  <Badge variant="outline" color="gray" size="sm" className="tabular-nums">
+                  <Badge
+                    variant="outline"
+                    color="gray"
+                    size="sm"
+                    className="tabular-nums"
+                    styles={{
+                      root: { flexShrink: 0 },
+                      label: { whiteSpace: 'nowrap', overflow: 'visible' },
+                    }}
+                  >
                     {tpl.widthMm}×{tpl.heightMm} мм
                   </Badge>
                 </Group>
@@ -365,11 +374,13 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
                 <Group justify="space-between" wrap="nowrap" gap={6}>
                   {canEditPrintTemplates && (
                     <Button
-                      size="xs"
+                      size="compact-sm"
+                      px={10}
                       color="blue"
                       variant="light"
-                      leftSection={<Edit3 size={14} />}
-                      style={{ flex: 1 }}
+                      leftSection={<Edit3 size={13} />}
+                      style={{ flex: 1, minWidth: 0 }}
+                      styles={{ label: { whiteSpace: 'nowrap', overflow: 'visible' } }}
                       onClick={() => onEditTemplate(tpl)}
                     >
                       Открыть в редакторе

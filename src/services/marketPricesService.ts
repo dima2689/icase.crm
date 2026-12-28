@@ -670,14 +670,20 @@ export function matchMarketItemsWithCrmCatalog(
   const groupedCandidates = new Map<string, CrmFuseCandidate>();
 
   for (const prod of stockData.products) {
+    const fullText = [prod.brand, prod.name, prod.model, prod.memory].filter(Boolean).join(' ');
     if (
       isUsedConditionLabel(prod.condition) ||
       isUsedConditionLabel(prod.name) ||
-      isAccessoryOrSparePartName(prod.name)
+      isAccessoryOrSparePartName(fullText) ||
+      /\b(?:case|cover|bumper|sleeve|folio|techwoven|finewoven|rimowa|pitaka|spigen|uag|benks|strap|band|protector|glass)\b/i.test(
+        fullText,
+      ) ||
+      /(?<![a-zа-яё0-9])(для|чехол|стекло|ремешок|кабель|адаптер|пленка|плёнка|брелок|держатель)(?![a-zа-яё0-9])/iu.test(
+        fullText,
+      )
     ) {
       continue;
     }
-    const fullText = [prod.brand, prod.name, prod.model, prod.memory].filter(Boolean).join(' ');
     const storageToken = canonicalizeStorageToken(fullText);
     const cleanLabel = stripColorAndNoiseForMatching(fullText);
     if (!cleanLabel) continue;
@@ -687,7 +693,8 @@ export function matchMarketItemsWithCrmCatalog(
     const prodUnits = unitIdsByProductId.get(prod.id) ?? [];
     const effectivePrice =
       prod.price > 0 ? prod.price : (livePriceByProductId.get(prod.id) ?? 0);
-    if (effectivePrice <= 0) continue;
+    // Все отслеживаемые новые устройства (iPhone, AirPods, Watch, iPad, MacBook, Samsung, Dyson) стоят от 5 000 ₽
+    if (effectivePrice < 5_000) continue;
 
     const existing = groupedCandidates.get(groupKey);
     if (!existing) {
@@ -752,6 +759,11 @@ export function matchMarketItemsWithCrmCatalog(
         targetTokens.length === cand.modelTokens.length &&
         targetTokens.every((t, i) => t === cand.modelTokens[i]);
       if (!sameTokens) continue;
+
+      const refMarketPrice = item.minCompetitorPrice ?? item.bestSupplierPrice ?? null;
+      if (refMarketPrice != null && refMarketPrice > 0 && cand.ourPrice < refMarketPrice * 0.35) {
+        continue;
+      }
 
       bestCandidate = cand;
       break;

@@ -331,7 +331,7 @@ export function RepairsPage({
       {
         accessorKey: 'num',
         header: '№ заказа и дата',
-        size: 155,
+        size: 135,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={700} className="tabular-nums">
@@ -346,7 +346,7 @@ export function RepairsPage({
       {
         accessorKey: 'customerName',
         header: 'Клиент и телефон',
-        size: 175,
+        size: 155,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={600} lineClamp={1}>
@@ -367,7 +367,7 @@ export function RepairsPage({
       {
         accessorKey: 'device',
         header: 'Устройство (IMEI / S/N)',
-        size: 215,
+        size: 185,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={600} lineClamp={1}>
@@ -408,7 +408,7 @@ export function RepairsPage({
       {
         accessorKey: 'problem',
         header: 'Неисправность',
-        size: 240,
+        size: 200,
         Cell: ({ row }) => {
           const parsed = parseProblemField(row.original.problem);
           return (
@@ -435,7 +435,7 @@ export function RepairsPage({
       {
         accessorKey: 'status',
         header: 'Статус',
-        size: 135,
+        size: 120,
         Cell: ({ row }) => {
           const meta = REPAIR_STATUS_META[row.original.status];
           return (
@@ -448,7 +448,7 @@ export function RepairsPage({
       {
         accessorKey: 'computedTotal',
         header: 'Сумма',
-        size: 135,
+        size: 120,
         Cell: ({ row }) => {
           const r = row.original;
           const isEstimated =
@@ -481,7 +481,7 @@ export function RepairsPage({
       {
         accessorKey: 'masterName',
         header: 'Мастер',
-        size: 140,
+        size: 125,
         Cell: ({ row }) => (
           <Text
             size="xs"

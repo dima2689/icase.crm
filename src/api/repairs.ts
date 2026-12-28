@@ -937,10 +937,11 @@ function invalidateRepairsAndShift(queryClient: QueryClient) {
 
 /* ── Хуки TanStack Query ──────────────────────────────────────────────────── */
 
-export function useRepairsList(pointId: string | null, points: StorePoint[]) {
+export function useRepairsList(pointId: string | null, points: StorePoint[], enabled = true) {
   return useQuery({
     queryKey: ['repairs', 'list', pointId],
     queryFn: () => fetchRepairsList({ pointId, points }),
+    enabled,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   });

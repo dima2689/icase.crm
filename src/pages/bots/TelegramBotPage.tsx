@@ -548,6 +548,8 @@ export function TelegramBotPage({
     const map = new Map<string, CrmCatalogMatchSummary>();
     for (const row of stockQuery.data?.rows ?? []) {
       if (row.status === 'sold') continue;
+      if (row.price > 0 && row.price < 5000) continue;
+      if (/(?<![a-zа-яё0-9])(чехол|чехлы|стекло|стекла|пленк|кабель|шнур|ремешок|адаптер|держатель|брелок|запчаст|аккумулятор)(?![a-zа-яё0-9])/iu.test(`${row.model} ${row.categoryName || ''}`)) continue;
       const fullSpec = [row.model, row.memory, row.color].filter(Boolean).join(' ');
       const keys = [normalizeModelMatchKey(fullSpec), normalizeModelMatchKey(row.model)];
       for (const k of keys) {
@@ -767,7 +769,7 @@ export function TelegramBotPage({
       {
         accessorKey: 'name',
         header: 'Модель в канале',
-        size: 270,
+        size: 220,
         Cell: ({ row }) => {
           const item = row.original;
           const brandLabel = TG_BOT_BRAND_LABELS[item.brand] || item.brand;
@@ -793,7 +795,7 @@ export function TelegramBotPage({
       {
         accessorKey: 'cost',
         header: `Закуп (@${sourceChannelClean})`,
-        size: 145,
+        size: 135,
         Cell: ({ row }) => (
           <Stack gap={2}>
             <Text size="sm" fw={700} className="tabular-nums">
@@ -808,7 +810,7 @@ export function TelegramBotPage({
       {
         accessorKey: 'retail',
         header: `В канале @${targetChannelClean}`,
-        size: 165,
+        size: 145,
         Cell: ({ row }) => {
           const item = row.original;
           const margin = item.marginRub;
@@ -834,7 +836,7 @@ export function TelegramBotPage({
       {
         accessorKey: 'minCompetitorPrice',
         header: 'Конкуренты НН',
-        size: 165,
+        size: 145,
         Cell: ({ row }) => {
           const item = row.original;
           if (item.minCompetitorPrice == null) {
@@ -878,7 +880,7 @@ export function TelegramBotPage({
       {
         id: 'crmStock',
         header: 'Склад CRM',
-        size: 155,
+        size: 140,
         accessorFn: (r) => r.crmMatch?.totalQty ?? -1,
         Cell: ({ row }) => {
           const match = row.original.crmMatch;
@@ -904,7 +906,7 @@ export function TelegramBotPage({
       {
         id: 'actions',
         header: 'Действия',
-        size: 230,
+        size: 195,
         enableSorting: false,
         Cell: ({ row }) => {
           const item = row.original;
@@ -1321,8 +1323,25 @@ export function TelegramBotPage({
             <Group gap="xs" align="center" wrap="wrap">
               <Send size={22} color="#2563EB" />
               <Title order={3}>Telegram-бот канала и заявок</Title>
-              <Badge variant="light" color={isPausedNow ? 'orange' : 'teal'}>
-                {isPausedNow ? 'На паузе' : phaseLabel}
+              <Badge
+                variant="light"
+                color={
+                  hasApiError && !botData
+                    ? 'orange'
+                    : botStatusQuery.isLoading && !botData
+                      ? 'gray'
+                      : isPausedNow
+                        ? 'orange'
+                        : 'teal'
+                }
+              >
+                {hasApiError && !botData
+                  ? 'Ожидание связи'
+                  : botStatusQuery.isLoading && !botData
+                    ? 'Загрузка…'
+                    : isPausedNow
+                      ? 'На паузе'
+                      : phaseLabel}
               </Badge>
               <Badge variant="light" color="blue" className="tabular-nums">
                 @{sourceChannelClean} → @{targetChannelClean}

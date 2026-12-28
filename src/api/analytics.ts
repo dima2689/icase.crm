@@ -1046,6 +1046,10 @@ export function useAnalyticsData({
     };
 
     const warehousePointMap = new Map<string, string | null>();
+    for (const st of stores ?? []) {
+      if (st.cashWh) warehousePointMap.set(st.cashWh, st.id);
+      if (st.serviceWh) warehousePointMap.set(st.serviceWh, st.id);
+    }
     for (const w of warehouses) {
       warehousePointMap.set(w.id, w.pointId);
       if (w.pointId && w.pointName && !pointNameMap.has(w.pointId)) {

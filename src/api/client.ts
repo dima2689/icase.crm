@@ -229,21 +229,30 @@ export const SAFE_UNIT_COLUMNS =
   'id,product_id,imei,imei2,serial_no,part_no,warehouse_id,status,condition,battery_health,diagnostics,kit,price,note,sale_item_id,last_ref,origin_ref,woo_id,on_site,attrs,created_at,updated_at';
 
 let cachedAllowedColumns: Record<string, string> | null = null;
+let inFlightAllowedColumnsPromise: Promise<Record<string, string>> | null = null;
 
 export async function resolveAllowedColumns(): Promise<Record<string, string>> {
   if (cachedAllowedColumns) return cachedAllowedColumns;
-  try {
-    const { data, error } = await supabase.rpc('api_cols', {
-      p_tables: ['products', 'units', 'sale_items', 'stock_doc_lines', 'repair_parts'],
-    });
-    if (!error && data && typeof data === 'object' && Object.keys(data as object).length > 0) {
-      cachedAllowedColumns = data as Record<string, string>;
-      return cachedAllowedColumns;
+  if (inFlightAllowedColumnsPromise) return inFlightAllowedColumnsPromise;
+
+  inFlightAllowedColumnsPromise = (async () => {
+    try {
+      const { data, error } = await supabase.rpc('api_cols', {
+        p_tables: ['products', 'units', 'sale_items', 'stock_doc_lines', 'repair_parts'],
+      });
+      if (!error && data && typeof data === 'object' && Object.keys(data as object).length > 0) {
+        cachedAllowedColumns = data as Record<string, string>;
+        return cachedAllowedColumns;
+      }
+    } catch {
+      // fallback на явные списки разрешённых колонок без себестоимости
+    } finally {
+      inFlightAllowedColumnsPromise = null;
     }
-  } catch {
-    // fallback на явные списки разрешённых колонок без себестоимости
-  }
-  return {};
+    return {};
+  })();
+
+  return inFlightAllowedColumnsPromise;
 }
 
 export function mapBackendError(err: unknown, context?: string): Error {

@@ -86,7 +86,7 @@ import {
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
-import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
+import { formatDateTime, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
 import {
   CashOperationModal,
@@ -830,7 +830,56 @@ export function ShiftsScreen({
     ),
   });
 
-  const nonCashTotal = metrics.cardSales + metrics.sbpSales;
+  const closedPeriodMetrics = useMemo(() => {
+    let netRevK = 0;
+    let cashK = 0;
+    let cardK = 0;
+    let sbpK = 0;
+    let refundsK = 0;
+    let tradeInK = 0;
+    let validCount = 0;
+
+    for (const rec of allReceipts) {
+      const totalK = toKopeks(rec.total);
+      const retK = toKopeks(rec.returnedAmountTotal);
+      netRevK += Math.max(0, totalK - retK);
+      refundsK += retK;
+      tradeInK += toKopeks(rec.tradeInAmount);
+      if (rec.status !== 'returned') {
+        validCount += 1;
+      }
+      if (rec.payments && rec.payments.length > 0) {
+        for (const p of rec.payments) {
+          const pk = toKopeks(p.amount);
+          if (p.method === 'cash') cashK += pk;
+          else if (p.method === 'card') cardK += pk;
+          else if (p.method === 'sbp' || p.method === 'transfer') sbpK += pk;
+        }
+      } else if (rec.paymentSummaryMode === 'cash') {
+        cashK += totalK;
+      } else if (rec.paymentSummaryMode === 'card') {
+        cardK += totalK;
+      } else if (rec.paymentSummaryMode === 'sbp') {
+        sbpK += totalK;
+      }
+    }
+
+    const avgK = validCount > 0 ? Math.round(netRevK / validCount) : 0;
+    return {
+      ...EMPTY_SHIFT_METRICS,
+      receiptsCount: validCount,
+      revenueTotal: fromKopeks(netRevK),
+      averageCheck: fromKopeks(avgK),
+      cashSales: fromKopeks(cashK),
+      cardSales: fromKopeks(cardK),
+      sbpSales: fromKopeks(sbpK),
+      refundsTotal: fromKopeks(refundsK),
+      tradeInTotal: fromKopeks(tradeInK),
+    };
+  }, [allReceipts]);
+
+  const displayMetrics = currentShift ? metrics : closedPeriodMetrics;
+  const nonCashTotal = displayMetrics.cardSales + displayMetrics.sbpSales;
 
   return (
     <Stack gap="md" className="crm-page-shell">
@@ -937,56 +986,76 @@ export function ShiftsScreen({
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
         {/* Карточка 1: Общая выручка */}
         <Paper p="md">
-          <Group justify="space-between" align="flex-start" mb={6}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-              Общая выручка
+              {currentShift ? 'Общая выручка' : `Выручка (${PERIOD_LABELS[periodFilter]})`}
             </Text>
-            <ThemeIcon size={30} radius="md" variant="light" color="blue">
+            <ThemeIcon size={30} radius="md" variant="light" color="blue" style={{ flexShrink: 0 }}>
               <TrendingUp size={16} />
             </ThemeIcon>
           </Group>
           <Text size="xl" fw={800} c="blue.7" className="tabular-nums">
-            {formatMoney(metrics.revenueTotal)}
+            {formatMoney(displayMetrics.revenueTotal)}
           </Text>
           <Text size="xs" c="dimmed" mt={6} className="tabular-nums">
-            Чеков за смену: <b>{metrics.receiptsCount}</b> · Средний чек:{' '}
-            <b>{formatMoney(metrics.averageCheck)}</b>
+            {currentShift ? 'Чеков за смену' : 'Проведено чеков'}:{' '}
+            <b>{displayMetrics.receiptsCount}</b> · Средний чек:{' '}
+            <b>{formatMoney(displayMetrics.averageCheck)}</b>
           </Text>
         </Paper>
 
         {/* Карточка 2: Наличные в ящике (с учётом инкассации и хозрасходов) */}
         <Paper p="md">
-          <Group justify="space-between" align="flex-start" mb={6}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
               Наличные в ящике
             </Text>
-            <ThemeIcon size={30} radius="md" variant="light" color="teal">
+            <ThemeIcon size={30} radius="md" variant="light" color="teal" style={{ flexShrink: 0 }}>
               <Banknote size={16} />
             </ThemeIcon>
           </Group>
-          <Text size="xl" fw={800} c="teal.7" className="tabular-nums">
-            {formatMoney(drawerSummary.currentCashInDrawer)}
+          <Text
+            size="xl"
+            fw={800}
+            c={currentShift ? 'teal.7' : 'dimmed'}
+            className="tabular-nums"
+          >
+            {formatMoney(currentShift ? drawerSummary.currentCashInDrawer : 0)}
           </Text>
-          <Text size="xs" c="dimmed" mt={6} className="tabular-nums">
-            Старт: {formatMoney(drawerSummary.openCash)} + Нал:{' '}
-            <b>{formatMoney(drawerSummary.cashSales)}</b>
-            {drawerSummary.cashInTotal > 0 && ` + Внесено: ${formatMoney(drawerSummary.cashInTotal)}`}
-            {drawerSummary.cashRefundsTotal > 0 &&
-              ` − Возвраты: ${formatMoney(drawerSummary.cashRefundsTotal)}`}
-            {drawerSummary.encashmentTotal > 0 &&
-              ` − Инкасс.: ${formatMoney(drawerSummary.encashmentTotal)}`}
-            {drawerSummary.expensesTotal > 0 &&
-              ` − Расходы: ${formatMoney(drawerSummary.expensesTotal)}`}
-          </Text>
+          {currentShift ? (
+            <Text size="xs" c="dimmed" mt={6} className="tabular-nums">
+              Старт: {formatMoney(drawerSummary.openCash)} + Нал:{' '}
+              <b>{formatMoney(drawerSummary.cashSales)}</b>
+              {drawerSummary.cashInTotal > 0 &&
+                ` + Внесено: ${formatMoney(drawerSummary.cashInTotal)}`}
+              {drawerSummary.cashRefundsTotal > 0 &&
+                ` − Возвраты: ${formatMoney(drawerSummary.cashRefundsTotal)}`}
+              {drawerSummary.encashmentTotal > 0 &&
+                ` − Инкасс.: ${formatMoney(drawerSummary.encashmentTotal)}`}
+              {drawerSummary.expensesTotal > 0 &&
+                ` − Расходы: ${formatMoney(drawerSummary.expensesTotal)}`}
+            </Text>
+          ) : (
+            <Text size="xs" c="dimmed" mt={6} className="tabular-nums">
+              Смена закрыта · Нал ({PERIOD_LABELS[periodFilter]}):{' '}
+              <b>{formatMoney(displayMetrics.cashSales)}</b>
+            </Text>
+          )}
         </Paper>
 
         {/* Карточка 3: Безнал (Карта + СБП) */}
         <Paper p="md">
-          <Group justify="space-between" align="flex-start" mb={6}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
               Безнал (Карта + СБП)
             </Text>
-            <ThemeIcon size={30} radius="md" variant="light" color="indigo">
+            <ThemeIcon
+              size={30}
+              radius="md"
+              variant="light"
+              color="indigo"
+              style={{ flexShrink: 0 }}
+            >
               <CreditCard size={16} />
             </ThemeIcon>
           </Group>
@@ -995,40 +1064,47 @@ export function ShiftsScreen({
           </Text>
           <Stack gap={1} mt={4}>
             <Text size="xs" c="dimmed" className="tabular-nums">
-              Банковская карта: <b>{formatMoney(metrics.cardSales)}</b>
+              Банковская карта: <b>{formatMoney(displayMetrics.cardSales)}</b>
             </Text>
             <Text size="xs" c="dimmed" className="tabular-nums">
-              СБП / Перевод: <b>{formatMoney(metrics.sbpSales)}</b>
+              СБП / Перевод: <b>{formatMoney(displayMetrics.sbpSales)}</b>
             </Text>
           </Stack>
         </Paper>
 
         {/* Карточка 4: Возвраты и Trade-In */}
         <Paper p="md">
-          <Group justify="space-between" align="flex-start" mb={6}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
               Возвраты и Trade-In
             </Text>
-            <ThemeIcon size={30} radius="md" variant="light" color="orange">
+            <ThemeIcon
+              size={30}
+              radius="md"
+              variant="light"
+              color="orange"
+              style={{ flexShrink: 0 }}
+            >
               <RotateCcw size={16} />
             </ThemeIcon>
           </Group>
           <Text
             size="xl"
             fw={800}
-            c={metrics.refundsTotal > 0 ? 'red.7' : 'dark'}
+            c={displayMetrics.refundsTotal > 0 ? 'red.7' : 'dark'}
             className="tabular-nums"
           >
-            {metrics.refundsTotal > 0
-              ? `−${formatMoney(metrics.refundsTotal)}`
+            {displayMetrics.refundsTotal > 0
+              ? `−${formatMoney(displayMetrics.refundsTotal)}`
               : formatMoney(0)}
           </Text>
           <Stack gap={1} mt={4}>
             <Text size="xs" c="dimmed" className="tabular-nums">
-              Возвраты за смену: <b>{formatMoney(metrics.refundsTotal)}</b>
+              {currentShift ? 'Возвраты за смену' : 'Возвраты за период'}:{' '}
+              <b>{formatMoney(displayMetrics.refundsTotal)}</b>
             </Text>
             <Text size="xs" c="dimmed" className="tabular-nums">
-              Зачёты Trade-In: <b>{formatMoney(metrics.tradeInTotal)}</b>
+              Зачёты Trade-In: <b>{formatMoney(displayMetrics.tradeInTotal)}</b>
             </Text>
           </Stack>
         </Paper>

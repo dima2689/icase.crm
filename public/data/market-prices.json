@@ -538,7 +538,6 @@
       ],
       "competitors": {
         "GStore52": 58990,
-        "iphomania": 15128,
         "iphoriya": 57500
       },
       "competitorDetails": {
@@ -549,14 +548,6 @@
           "oldPrice": null,
           "postedAt": "2026-12-24T06:17:01.135Z"
         },
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 15128,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -566,8 +557,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 15128,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 57500,
+      "minCompetitorName": "iphoriya"
     },
     {
       "normalizedKey": "apple_iphone_15_256gb",
@@ -589,18 +580,9 @@
         }
       ],
       "competitors": {
-        "iphomania": 15256,
         "iphoriya": 68500
       },
       "competitorDetails": {
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 15256,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -610,8 +592,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 15256,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 68500,
+      "minCompetitorName": "iphoriya"
     },
     {
       "normalizedKey": "apple_iphone_16_128gb",
@@ -662,7 +644,6 @@
       ],
       "competitors": {
         "GStore52": 65990,
-        "iphomania": 16128,
         "iphoriya": 64500
       },
       "competitorDetails": {
@@ -673,14 +654,6 @@
           "oldPrice": null,
           "postedAt": "2026-12-24T06:17:01.135Z"
         },
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 16128,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -690,8 +663,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 16128,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 64500,
+      "minCompetitorName": "iphoriya"
     },
     {
       "normalizedKey": "apple_iphone_16_256gb",
@@ -721,7 +694,6 @@
       ],
       "competitors": {
         "GStore52": 75990,
-        "iphomania": 16256,
         "iphoriya": 75500
       },
       "competitorDetails": {
@@ -732,14 +704,6 @@
           "oldPrice": null,
           "postedAt": "2026-12-24T06:17:01.135Z"
         },
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 16256,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -749,8 +713,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 16256,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 75500,
+      "minCompetitorName": "iphoriya"
     },
     {
       "normalizedKey": "apple_iphone_16_plus_128gb",
@@ -1419,21 +1383,10 @@
           "postedAt": "2026-12-24T06:00:01.135Z"
         }
       ],
-      "competitors": {
-        "iphomania": 25256
-      },
-      "competitorDetails": {
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 25256,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        }
-      },
-      "minCompetitorPrice": 25256,
-      "minCompetitorName": "iphomania"
+      "competitors": {},
+      "competitorDetails": {},
+      "minCompetitorPrice": null,
+      "minCompetitorName": null
     },
     {
       "normalizedKey": "samsung_galaxy_s25_ultra_256gb",
@@ -1580,18 +1533,9 @@
         }
       ],
       "competitors": {
-        "iphomania": 5395,
         "iphoriya": 39900
       },
       "competitorDetails": {
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 5395,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -1601,8 +1545,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 5395,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 39900,
+      "minCompetitorName": "iphoriya"
     },
     {
       "normalizedKey": "dyson_airwrap_i_d_hs08",
@@ -1631,7 +1575,6 @@
       ],
       "competitors": {
         "GStore52": 40990,
-        "iphomania": 8401,
         "iphoriya": 41900
       },
       "competitorDetails": {
@@ -1642,14 +1585,6 @@
           "oldPrice": null,
           "postedAt": "2026-12-24T06:17:01.135Z"
         },
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 8401,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -1659,8 +1594,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 8401,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 40990,
+      "minCompetitorName": "GStore52"
     },
     {
       "normalizedKey": "dyson_supersonic_hd07",
@@ -1680,21 +1615,10 @@
           "postedAt": "2026-12-24T05:44:01.135Z"
         }
       ],
-      "competitors": {
-        "iphomania": 7338
-      },
-      "competitorDetails": {
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 7338,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        }
-      },
-      "minCompetitorPrice": 7338,
-      "minCompetitorName": "iphomania"
+      "competitors": {},
+      "competitorDetails": {},
+      "minCompetitorPrice": null,
+      "minCompetitorName": null
     },
     {
       "normalizedKey": "dyson_supersonic_nural_hd16",
@@ -1716,7 +1640,6 @@
       ],
       "competitors": {
         "GStore52": 34990,
-        "iphomania": 16345,
         "iphoriya": 35500
       },
       "competitorDetails": {
@@ -1727,14 +1650,6 @@
           "oldPrice": null,
           "postedAt": "2026-12-24T06:17:01.135Z"
         },
-        "iphomania": {
-          "sourceId": "iphomania",
-          "sourceName": "iphomania",
-          "price": 16345,
-          "oldPrice": null,
-          "url": "https://iphomania.com/catalog/",
-          "postedAt": "2026-12-24T06:51:01.167Z"
-        },
         "iphoriya": {
           "sourceId": "iphoriya",
           "sourceName": "iphoriya",
@@ -1744,8 +1659,8 @@
           "postedAt": "2026-12-24T06:51:01.193Z"
         }
       },
-      "minCompetitorPrice": 16345,
-      "minCompetitorName": "iphomania"
+      "minCompetitorPrice": 34990,
+      "minCompetitorName": "GStore52"
     }
   ]
 }

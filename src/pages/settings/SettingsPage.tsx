@@ -15,6 +15,7 @@ import {
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useResponsive } from '../../hooks/useResponsive';
 import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
 import { FlagsAndDiagnosticsTab } from './FlagsAndDiagnosticsTab';
 import { LocationsSettingsTab } from './LocationsSettingsTab';
@@ -39,6 +40,7 @@ export function SettingsPage({
   onSelectStore,
 }: SettingsPageProps) {
   const perms = usePermissions(staff);
+  const { isMobile } = useResponsive();
   const defaultTab = perms.canManageSettings ? 'locations' : 'workstation';
   const [activeTab, setActiveTab] = usePersistedState<string>('crm_page_settings_tab', defaultTab);
 
@@ -76,8 +78,8 @@ export function SettingsPage({
         radius="md"
         keepMounted={false}
       >
-        <Box className="crm-scroll-strip" mb="md">
-          <Tabs.List style={{ flexWrap: 'nowrap' }}>
+        <Box className={isMobile ? 'crm-scroll-strip' : undefined} mb="md">
+          <Tabs.List style={{ flexWrap: isMobile ? 'nowrap' : 'wrap', rowGap: 4 }}>
             {perms.canManageSettings && (
               <Tabs.Tab value="locations" leftSection={<Building2 size={15} />}>
                 Точки и склады

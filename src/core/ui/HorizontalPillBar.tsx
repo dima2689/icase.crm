@@ -186,6 +186,8 @@ export function HorizontalPillBar({
       <div
         ref={viewportRef}
         className="crm-pill-bar__viewport crm-scroll-strip"
+        data-can-scroll-left={canScrollLeft ? 'true' : 'false'}
+        data-can-scroll-right={canScrollRight ? 'true' : 'false'}
         data-testid={dataTestId ? `${dataTestId}-viewport` : undefined}
       >
         {normalizedItems.map((item) => {

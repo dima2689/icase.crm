@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -14,6 +18,7 @@ import type { StaffProfile } from '../../src/api/types';
 import { checkSectionAccessForStaff, PermissionsProvider } from '../../src/auth/permissions';
 import { TelegramBotPage } from '../../src/pages/bots/TelegramBotPage';
 import { TradeInBotPage } from '../../src/pages/bots/TradeInBotPage';
+import { matchMarketItemsWithCrmCatalog } from '../../src/services/marketPricesService';
 import { crmTheme } from '../../src/theme';
 
 const OWNER_STAFF: StaffProfile = {
@@ -372,5 +377,118 @@ describe('Нативные разделы «Telegram-бот» и «Trade-in · �
       expect(screen.getByTestId('tradein-bot-page')).toHaveTextContent('Айфомания');
       expect(screen.getByTestId('tradein-bot-page')).toHaveTextContent('RepairMyApple');
     });
+  });
+
+  it('6. Honest status badges: показывает «Ожидание связи» вместо зелёного статуса при недоступном прокси бота', async () => {
+    setTelegramPriceBotFetcherForTests((async () =>
+      new Response('<!doctype html><html><body>SPA</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      })) as typeof fetch);
+
+    renderWithCrmProviders(<TelegramBotPage staff={OWNER_STAFF} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('telegram-bot-page')).toHaveTextContent('Ожидание связи');
+      expect(screen.getByTestId('telegram-bot-page')).not.toHaveTextContent('Работает');
+    });
+
+    cleanup();
+
+    renderWithCrmProviders(<TradeInBotPage staff={OWNER_STAFF} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('tradein-bot-page')).toHaveTextContent('Ожидание связи');
+      expect(screen.getByTestId('tradein-bot-page')).not.toHaveTextContent('Выкуп активен');
+    });
+  });
+
+  it('7. deploy/patch-caddy-bots.py: проходит py_compile и корректно прописывает прокси /telegram-price-bot/api/* в Caddyfile', () => {
+    const repoRoot = path.resolve(__dirname, '../..');
+    const scriptPath = path.join(repoRoot, 'deploy/patch-caddy-bots.py');
+    const baseCaddy = path.join(repoRoot, 'deploy/Caddyfile');
+    execFileSync('python3', ['-m', 'py_compile', scriptPath], { stdio: 'pipe' });
+
+    const tmpOut = path.join(os.tmpdir(), `icase-caddy-test-${Date.now()}.Caddyfile`);
+    try {
+      execFileSync(
+        'python3',
+        [
+          scriptPath,
+          baseCaddy,
+          tmpOut,
+          '--upstream',
+          'host.docker.internal:14091',
+          '--skip-config-scan',
+        ],
+        { stdio: 'pipe' },
+      );
+      const rendered = fs.readFileSync(tmpOut, 'utf-8');
+      expect(rendered).toContain('handle /telegram-price-bot/api/*');
+      expect(rendered).toContain('uri strip_prefix /telegram-price-bot');
+      expect(rendered).toContain('reverse_proxy host.docker.internal:14091');
+      expect(rendered).toContain('handle /telegram-price-bot/nav.js');
+      expect(rendered).toContain('redir @tg_tradein_legacy /#tradein-bot 302');
+      expect(rendered).toContain('redir @tg_bot_legacy /#telegram-bot 302');
+    } finally {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    }
+  });
+
+  it('8. matchMarketItemsWithCrmCatalog: отсекает дешёвые аксессуары (< 5 000 ₽) от сопоставления с AirPods 4', () => {
+    const rows = matchMarketItemsWithCrmCatalog(
+      [
+        {
+          normalizedKey: 'apple_airpods_4',
+          brand: 'Apple',
+          category: 'AirPods',
+          model: 'AirPods 4',
+          storage: '',
+          displayName: 'AirPods 4',
+          bestSupplierPrice: 9_100,
+          bestSupplierName: '@ipro_apple77',
+          suppliers: [],
+          competitors: { iphoriya: 9_900 },
+          competitorDetails: {},
+          minCompetitorPrice: 9_900,
+          minCompetitorName: 'iphoriya',
+        },
+      ],
+      {
+        warehouses: [],
+        categories: [],
+        rows: [],
+        products: [
+          {
+            id: 'acc-case-1',
+            name: 'AirPods 4',
+            categoryId: 'cat-1',
+            brand: 'Apple',
+            condition: 'new',
+            sku: 'CASE-AP4',
+            barcode: '',
+            serial: '',
+            price: 1_500,
+            oldPrice: null,
+            cost: 400,
+            minQty: 0,
+            warrantyMonths: 0,
+            batteryHealth: null,
+            diagnostics: '',
+            kit: '',
+            trackSerial: false,
+            model: 'AirPods 4',
+            memory: '',
+            color: '',
+            wooId: null,
+            onSite: false,
+            isArchived: false,
+            createdAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.crmMatch).toBeNull();
+    expect(rows[0]?.ourPrice).toBeNull();
   });
 });

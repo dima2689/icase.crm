@@ -836,10 +836,10 @@ export function PreordersPage({
                   <Table.Th>№ / Дата</Table.Th>
                   <Table.Th>Клиент</Table.Th>
                   <Table.Th>Товар</Table.Th>
-                  <Table.Th ta="right">Цена</Table.Th>
-                  <Table.Th ta="right">Предоплата</Table.Th>
-                  <Table.Th ta="right">Остаток к доплате</Table.Th>
-                  <Table.Th>Статус</Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>Цена</Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>Предоплата</Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>К доплате</Table.Th>
+                  <Table.Th style={{ whiteSpace: 'nowrap', minWidth: 112 }}>Статус</Table.Th>
                   <Table.Th ta="right">Действия</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -930,8 +930,16 @@ export function PreordersPage({
                         </Text>
                       </Table.Td>
 
-                      <Table.Td>
-                        <Badge size="sm" variant="light" color={statusMeta.color}>
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={statusMeta.color}
+                          styles={{
+                            root: { flexShrink: 0 },
+                            label: { whiteSpace: 'nowrap', overflow: 'visible' },
+                          }}
+                        >
                           {statusMeta.label}
                         </Badge>
                         {order.fulfilledSaleNum && (

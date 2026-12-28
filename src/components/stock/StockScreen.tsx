@@ -1248,7 +1248,7 @@ export function StockScreen({
       {
         accessorKey: 'model',
         header: 'Модель',
-        size: 265,
+        size: 225,
         Cell: ({ row }) => {
           const item = row.original;
           const isUsed = item.conditionKind === 'used';
@@ -1374,7 +1374,7 @@ export function StockScreen({
       {
         accessorKey: 'codeDisplay',
         header: 'IMEI / S/N',
-        size: 190,
+        size: 165,
         Cell: ({ row }) => {
           const item = row.original;
           const copyValue = item.imei || item.serialNo;
@@ -1421,7 +1421,7 @@ export function StockScreen({
       {
         accessorKey: 'conditionLabel',
         header: 'Состояние',
-        size: 145,
+        size: 125,
         Cell: ({ row }) => {
           const item = row.original;
           return (
@@ -1451,7 +1451,7 @@ export function StockScreen({
       {
         accessorKey: 'pointName',
         header: 'Точка',
-        size: 185,
+        size: 145,
         Cell: ({ row }) => {
           const item = row.original;
           const st = STOCK_STATUS_LABELS[item.status];
@@ -1485,7 +1485,7 @@ export function StockScreen({
       {
         id: 'daysInStock',
         header: 'На складе',
-        size: 125,
+        size: 105,
         accessorFn: (row) => {
           if (row.status === 'sold' || row.qty <= 0) return -1;
           return getDaysInStock(row.createdAt) ?? -1;
@@ -1545,7 +1545,7 @@ export function StockScreen({
       list.push({
         accessorKey: 'cost',
         header: 'Себестоимость',
-        size: 135,
+        size: 115,
         Cell: ({ row }) => (
           <Text size="sm" c="dimmed" fw={500} className="tabular-nums">
             {row.original.cost != null ? formatMoney(row.original.cost) : '—'}
@@ -1558,7 +1558,7 @@ export function StockScreen({
       {
         accessorKey: 'price',
         header: 'Цена продажи',
-        size: 140,
+        size: 120,
         Cell: ({ row }) => (
           <Text size="sm" fw={700} className="tabular-nums">
             {formatMoney(row.original.price)}
@@ -1568,7 +1568,7 @@ export function StockScreen({
       {
         accessorKey: 'qty',
         header: 'Остаток',
-        size: 105,
+        size: 90,
         Cell: ({ row }) => {
           const qty = row.original.qty;
           return (
@@ -1586,7 +1586,7 @@ export function StockScreen({
       {
         id: 'rowActions',
         header: 'Действия',
-        size: 310,
+        size: 250,
         enableSorting: false,
         enableColumnFilter: false,
         Cell: ({ row }) => {
