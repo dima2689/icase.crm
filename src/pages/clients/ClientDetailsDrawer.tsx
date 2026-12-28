@@ -1,5 +1,6 @@
 import { usePermissions } from '../../auth/permissions';
 import { useEffect, useState } from 'react';
+import { SafeDrawer } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -10,7 +11,6 @@ import {
   Button,
   CopyButton,
   Divider,
-  Drawer,
   Group,
   Paper,
   ScrollArea,
@@ -196,7 +196,7 @@ export function ClientDetailsDrawer({
       : 0;
 
   return (
-    <Drawer
+    <SafeDrawer
       opened={opened}
       onClose={onClose}
       position="right"
@@ -915,6 +915,6 @@ export function ClientDetailsDrawer({
           </Group>
         </Box>
       )}
-    </Drawer>
+    </SafeDrawer>
   );
 }

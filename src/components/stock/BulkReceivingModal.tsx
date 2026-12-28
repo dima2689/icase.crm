@@ -28,7 +28,6 @@ import {
   Progress,
   ScrollArea,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -4397,7 +4396,7 @@ export function BulkReceivingModal({
                           <Text size="xs" fw={600} mb={4} c="#334155">
                             Категория
                           </Text>
-                          <Select
+                          <SafeSelect
                             size="sm"
                             aria-label="Категория"
                             placeholder="Все категории"

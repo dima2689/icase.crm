@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
+import { SafeMultiSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
   Box,
   Group,
-  MultiSelect,
   Paper,
   Stack,
   Switch,
@@ -169,7 +169,7 @@ export function PosSerialPromptSettingsCard({ staff }: PosSerialPromptSettingsCa
           description="Для услуг и серийных экземпляров с уже выбранным IMEI окно не показывается. Кассир всегда может нажать «Пропустить» или дозаполнить номер кнопкой «+ S/N» в корзине."
         />
 
-        <MultiSelect
+        <SafeMultiSelect
           label="Категории-исключения (добавлять в чек сразу без окна IMEI / S/N)"
           description="Выберите категории мелких аксессуаров, для которых не требуется запрашивать серийный номер при продаже"
           placeholder="Например: Чехлы, Кабели, Защитные стёкла, Аксессуары"

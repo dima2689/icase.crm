@@ -1,5 +1,6 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useEffect, useMemo, useState } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -7,11 +8,9 @@ import {
   Button,
   Divider,
   Group,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -403,8 +402,7 @@ export function EditStockItemModal({
   };
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened && Boolean(row)}
       onClose={onClose}
       fullScreen={isMobile}
@@ -468,7 +466,7 @@ export function EditStockItemModal({
                   control={control}
                   name="categoryId"
                   render={({ field }) => (
-                    <Select
+                    <SafeSelect
                       label="Категория"
                       size={isMobile ? 'md' : 'sm'}
                       data={categoryOptions}
@@ -884,6 +882,6 @@ export function EditStockItemModal({
           </Box>
         </form>
       )}
-    </Modal>
+    </SafeModal>
   );
 }

@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Badge,
   Box,
   Button,
   Group,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -276,8 +275,7 @@ export function QuickCreateProductModal({
   const isBusy = createProductMutation.isPending || receiveStockMutation.isPending;
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -323,7 +321,7 @@ export function QuickCreateProductModal({
             </Badge>
           )}
 
-          <Select
+          <SafeSelect
             label="Категория"
             placeholder="Выберите категорию"
             searchable
@@ -516,6 +514,6 @@ export function QuickCreateProductModal({
           </Group>
         </Box>
       </Box>
-    </Modal>
+    </SafeModal>
   );
 }

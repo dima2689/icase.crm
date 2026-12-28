@@ -1,5 +1,8 @@
 import { normalizeUserRole } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
+
+const ALL_POINTS_SENTINEL = '__all_points__';
 import {
   ActionIcon,
   Alert,
@@ -12,10 +15,8 @@ import {
   CopyButton,
   Divider,
   Group,
-  Modal,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -210,7 +211,7 @@ function CreateStaffModal({
       .filter((s) => s.isActive)
       .map((s) => ({ value: String(s.id), label: s.name }));
     if (selectedRole === 'manager') {
-      return [{ value: '', label: 'Все торговые точки сети' }, ...active];
+      return [{ value: ALL_POINTS_SENTINEL, label: 'Все торговые точки сети' }, ...active];
     }
     return active;
   }, [stores, selectedRole]);
@@ -256,8 +257,7 @@ function CreateStaffModal({
   });
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -350,7 +350,7 @@ function CreateStaffModal({
                 name="role"
                 control={control}
                 render={({ field }) => (
-                  <Select
+                  <SafeSelect
                     label="Роль в CRM"
                     withAsterisk
                     data={[
@@ -376,13 +376,13 @@ function CreateStaffModal({
                 name="pointId"
                 control={control}
                 render={({ field }) => (
-                  <Select
+                  <SafeSelect
                     label="Привязанная торговая точка"
                     withAsterisk={selectedRole !== 'manager'}
                     placeholder="Выберите точку"
                     data={pointOptions}
-                    value={field.value ?? ''}
-                    onChange={(v) => field.onChange(v ?? '')}
+                    value={field.value ? String(field.value) : selectedRole === 'manager' ? ALL_POINTS_SENTINEL : null}
+                    onChange={(v) => field.onChange(!v || v === ALL_POINTS_SENTINEL ? '' : v)}
                     error={errors.pointId?.message}
                   />
                 )}
@@ -475,7 +475,7 @@ function CreateStaffModal({
           </Stack>
         </form>
       )}
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -537,7 +537,7 @@ function EditStaffModal({
       label: s.isActive ? s.name : `${s.name} (закрыта)`,
     }));
     if (watchedRole === 'owner' || watchedRole === 'manager') {
-      return [{ value: '', label: 'Все торговые точки сети' }, ...base];
+      return [{ value: ALL_POINTS_SENTINEL, label: 'Все торговые точки сети' }, ...base];
     }
     return base;
   }, [stores, watchedRole]);
@@ -573,8 +573,7 @@ function EditStaffModal({
   });
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened}
       onClose={onClose}
       fullScreen={isMobile}
@@ -617,7 +616,7 @@ function EditStaffModal({
                     name="role"
                     control={control}
                     render={({ field }) => (
-                      <Select
+                      <SafeSelect
                         label="Роль сотрудника"
                         data={[
                           { value: 'manager', label: 'Управляющий' },
@@ -638,12 +637,12 @@ function EditStaffModal({
                     name="pointId"
                     control={control}
                     render={({ field }) => (
-                      <Select
+                      <SafeSelect
                         label="Привязанная торговая точка"
                         withAsterisk={['seller', 'master', 'storekeeper'].includes(watchedRole)}
                         data={pointOptions}
-                        value={field.value ?? ''}
-                        onChange={(v) => field.onChange(v ?? '')}
+                        value={field.value ? String(field.value) : watchedRole === 'owner' || watchedRole === 'manager' ? ALL_POINTS_SENTINEL : null}
+                        onChange={(v) => field.onChange(!v || v === ALL_POINTS_SENTINEL ? '' : v)}
                         error={errors.pointId?.message}
                       />
                     )}
@@ -714,7 +713,7 @@ function EditStaffModal({
           </Stack>
         </form>
       )}
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -991,7 +990,7 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
                 style={{ flex: 1, minWidth: 220, maxWidth: 380 }}
               />
 
-              <Select
+              <SafeSelect
                 size="sm"
                 value={roleFilter}
                 onChange={(v) => setRoleFilter(v || 'all')}

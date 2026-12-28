@@ -1,6 +1,7 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { notifications } from '@mantine/notifications';
 import { Suspense, useMemo, useState } from 'react';
+import { SafeDrawer, SafeModal } from '../../core/ui';
 import {
   ActionIcon,
   Badge,
@@ -8,12 +9,10 @@ import {
   Button,
   CopyButton,
   Divider,
-  Drawer,
   Group,
   Image,
   Loader,
   Menu,
-  Modal,
   Paper,
   SimpleGrid,
   Skeleton,
@@ -190,7 +189,7 @@ export function ImeiHistoryDrawer({
 
   return (
     <>
-      <Drawer
+      <SafeDrawer
         opened={Boolean(row)}
         onClose={onClose}
         position="right"
@@ -680,7 +679,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <Pencil size={17} color="#334155" />
-                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                      <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         Редакт.
                       </Text>
                     </UnstyledButton>
@@ -709,7 +708,7 @@ export function ImeiHistoryDrawer({
                         }}
                       >
                         <BookmarkX size={17} color="#CA8A04" />
-                        <Text size="11px" fw={600} lh={1.15} ta="center">
+                        <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                           Резерв
                         </Text>
                       </UnstyledButton>
@@ -737,7 +736,7 @@ export function ImeiHistoryDrawer({
                         }}
                       >
                         <Bookmark size={17} color="#CA8A04" />
-                        <Text size="11px" fw={600} lh={1.15} ta="center">
+                        <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                           Резерв
                         </Text>
                       </UnstyledButton>
@@ -777,7 +776,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <ArrowLeftRight size={17} color="#2563EB" />
-                      <Text size="10.5px" fw={600} lh={1.15} ta="center">
+                      <Text size="10.5px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         Переместить
                       </Text>
                     </UnstyledButton>
@@ -809,7 +808,7 @@ export function ImeiHistoryDrawer({
                           <Printer size={17} color="#0D9488" />
                         )}
                         <Group gap={2} wrap="nowrap" justify="center">
-                          <Text size="11px" fw={600} lh={1.15}>
+                          <Text size="11px" fw={600} lh={1.15} style={{ whiteSpace: 'nowrap' }}>
                             Печать
                           </Text>
                           <ChevronDown size={11} color="#64748B" />
@@ -853,7 +852,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <Send size={17} color="#0891B2" />
-                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                      <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         Telegram
                       </Text>
                     </UnstyledButton>
@@ -881,7 +880,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <Sparkles size={17} color="#4D7C0F" />
-                      <Text size="11px" fw={700} lh={1.15} ta="center">
+                      <Text size="11px" fw={700} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         Авито
                       </Text>
                     </UnstyledButton>
@@ -911,7 +910,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <Wrench size={17} color="#EA580C" />
-                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                      <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         В ремонт
                       </Text>
                     </UnstyledButton>
@@ -938,7 +937,7 @@ export function ImeiHistoryDrawer({
                       }}
                     >
                       <Trash2 size={17} color="#DC2626" />
-                      <Text size="11px" fw={600} lh={1.15} ta="center">
+                      <Text size="11px" fw={600} lh={1.15} ta="center" style={{ whiteSpace: 'nowrap' }}>
                         Списать
                       </Text>
                     </UnstyledButton>
@@ -963,10 +962,9 @@ export function ImeiHistoryDrawer({
             </Box>
           </Stack>
         )}
-      </Drawer>
+      </SafeDrawer>
 
-      <Modal
-        closeOnClickOutside={false}
+      <SafeModal
         opened={Boolean(zoomedPhotoUrl)}
         onClose={() => setZoomedPhotoUrl(null)}
         title="Фотография устройства"
@@ -983,7 +981,7 @@ export function ImeiHistoryDrawer({
             mah="75vh"
           />
         )}
-      </Modal>
+      </SafeModal>
 
       {priceTagModalOpen && Boolean(row) && (
         <CrmErrorBoundary compact sectionTitle="Печать ценника">

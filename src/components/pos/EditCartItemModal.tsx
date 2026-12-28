@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -6,11 +7,9 @@ import {
   Button,
   Chip,
   Group,
-  Modal,
   NumberInput,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -260,8 +259,7 @@ export function EditCartItemModal({
   };
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened && Boolean(line)}
       onClose={onClose}
       fullScreen={isMobile}
@@ -308,7 +306,7 @@ export function EditCartItemModal({
                 control={control}
                 name="unitId"
                 render={({ field }) => (
-                  <Select
+                  <SafeSelect
                     label="Экземпляр устройства на точке (IMEI / S/N)"
                     description={`Свободных экземпляров этой модели на кассе: ${selectableUnits.length}`}
                     data={unitSelectData}
@@ -553,6 +551,6 @@ export function EditCartItemModal({
           </Stack>
         </form>
       )}
-    </Modal>
+    </SafeModal>
   );
 }

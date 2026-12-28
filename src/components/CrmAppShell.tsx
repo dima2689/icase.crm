@@ -20,6 +20,7 @@ import {
   Group,
   Kbd,
   NavLink,
+  ScrollArea,
   Stack,
   Text,
   ThemeIcon,
@@ -496,7 +497,7 @@ export function CrmAppShell({
         </AppShell.Header>
 
         <AppShell.Navbar p="sm">
-          <AppShell.Section grow>
+          <AppShell.Section grow component={ScrollArea} scrollbarSize={6} type="hover">
             <Stack gap={4}>
               <Text size="11px" fw={700} c="dimmed" tt="uppercase" px="sm" py={6}>
                 Разделы CRM

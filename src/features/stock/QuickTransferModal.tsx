@@ -1,4 +1,5 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   useCallback,
   useEffect,
@@ -14,11 +15,9 @@ import {
   Box,
   Button,
   Group,
-  Modal,
   Paper,
   Progress,
   ScrollArea,
-  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -632,8 +631,7 @@ export function QuickTransferModal({
 
   return (
     <>
-      <Modal
-      closeOnClickOutside={false}
+      <SafeModal
         opened={opened}
         onClose={onClose}
         fullScreen={isMobile}
@@ -694,7 +692,7 @@ export function QuickTransferModal({
               </Group>
 
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                <Select
+                <SafeSelect
                   size="xs"
                   label="Откуда (склад отправления)"
                   placeholder="Выберите склад"
@@ -707,7 +705,7 @@ export function QuickTransferModal({
                   onChange={handleChangeFromWarehouse}
                 />
 
-                <Select
+                <SafeSelect
                   size="xs"
                   label="Куда (целевая точка)"
                   placeholder={
@@ -1030,7 +1028,7 @@ export function QuickTransferModal({
             </Group>
           </Box>
         </Stack>
-      </Modal>
+      </SafeModal>
 
       <CameraScannerModal
         opened={cameraOpen}

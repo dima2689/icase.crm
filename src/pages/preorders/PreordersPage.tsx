@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
+import { MoneyInput, SafeModal } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -7,8 +8,6 @@ import {
   Box,
   Button,
   Group,
-  Modal,
-  NumberInput,
   Paper,
   Radio,
   SegmentedControl,
@@ -662,7 +661,7 @@ export function PreordersPage({
       ) : isMobile ? (
         <Stack gap="xs">
           {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
-            const statusMeta = PREORDER_STATUS_META[order.status];
+            const statusMeta = PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
             const dueMeta = formatDueDateBadge(order.dueDate);
 
             return (
@@ -808,7 +807,7 @@ export function PreordersPage({
               </Table.Thead>
               <Table.Tbody>
                 {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
-                  const statusMeta = PREORDER_STATUS_META[order.status];
+                  const statusMeta = PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
                   const dueMeta = formatDueDateBadge(order.dueDate);
 
                   return (
@@ -953,8 +952,7 @@ export function PreordersPage({
       />
 
       {/* Модалка выбора поступившего IMEI перед выдачей в POS */}
-      <Modal
-      closeOnClickOutside={false}
+      <SafeModal
         opened={Boolean(unitPickerOrder)}
         onClose={() => setUnitPickerOrder(null)}
         fullScreen={isMobile}
@@ -1100,11 +1098,10 @@ export function PreordersPage({
             </Group>
           </Stack>
         )}
-      </Modal>
+      </SafeModal>
 
       {/* Модалка отмены предзаказа с предупреждением о возврате предоплаты */}
-      <Modal
-      closeOnClickOutside={false}
+      <SafeModal
         opened={Boolean(cancellingOrder)}
         onClose={() => setCancellingOrder(null)}
         fullScreen={isMobile}
@@ -1139,18 +1136,15 @@ export function PreordersPage({
 
             {cancellingOrder.depositPaid > 0 && (
               <>
-                <NumberInput
+                <MoneyInput
                   size="sm"
                   label="Сумма возврата предоплаты клиенту (₽)"
-                  thousandSeparator=" "
-                  allowNegative={false}
                   min={0}
                   max={cancellingOrder.depositPaid}
                   decimalScale={2}
                   hideControls
-                  className="tabular-nums"
                   value={refundAmount}
-                  onChange={(v) => setRefundAmount(Number(v) || 0)}
+                  onChange={(safeVal) => setRefundAmount(safeVal)}
                 />
 
                 {refundAmount > 0 && (
@@ -1198,7 +1192,7 @@ export function PreordersPage({
             </Group>
           </Stack>
         )}
-      </Modal>
+      </SafeModal>
     </Stack>
   );
 }

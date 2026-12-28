@@ -7,7 +7,6 @@ import {
   Button,
   Divider,
   Group,
-  NumberInput,
   Paper,
   SegmentedControl,
   SimpleGrid,
@@ -308,7 +307,7 @@ export function EditPreorderModal({
     }
   };
 
-  const statusMeta = PREORDER_STATUS_META[status] ?? PREORDER_STATUS_META[order.status];
+  const statusMeta = PREORDER_STATUS_META[status] ?? PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
   const safePointValue =
     pointId && storeOptions.some((o) => o.value === String(pointId))
       ? String(pointId)
@@ -359,7 +358,7 @@ export function EditPreorderModal({
           {isClosed && (
             <Alert color="gray" variant="light" icon={<CalendarCheck size={16} />}>
               <Text size="xs">
-                Предзаказ закрыт ({PREORDER_STATUS_META[order.status].label}
+                Предзаказ закрыт ({(PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting).label}
                 {order.fulfilledSaleNum ? ` · Чек №${order.fulfilledSaleNum}` : ''}). Просмотр в
                 режиме чтения.
               </Text>
@@ -539,12 +538,12 @@ export function EditPreorderModal({
               onChange={(safeVal) => setPrice(safeVal)}
             />
 
-            <NumberInput
+            <MoneyInput
               label="Предоплата (₽)"
               size="sm"
               min={order.depositPaid}
               max={Math.max(price, order.depositPaid)}
-              thousandSeparator=" "
+              decimalScale={0}
               suffix=" ₽"
               hideControls
               disabled={isClosed}
@@ -555,7 +554,7 @@ export function EditPreorderModal({
               }
               classNames={{ input: 'tabular-nums' }}
               value={deposit}
-              onChange={(val) => setDeposit(Math.max(0, Number(val) || 0))}
+              onChange={(safeVal) => setDeposit(safeVal)}
             />
 
             <Paper

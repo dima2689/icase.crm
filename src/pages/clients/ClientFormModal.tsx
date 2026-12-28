@@ -1,5 +1,6 @@
 import { usePermissions } from '../../auth/permissions';
 import { useEffect, useMemo } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -7,9 +8,7 @@ import {
   Button,
   Divider,
   Group,
-  Modal,
   NumberInput,
-  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -207,8 +206,7 @@ export function ClientFormModal({
   }, [editingClient?.source]);
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened}
       onClose={() => {
         if (!isPending) onClose();
@@ -307,7 +305,7 @@ export function ClientFormModal({
               control={control}
               name="source"
               render={({ field }) => (
-                <Select
+                <SafeSelect
                   label="Откуда узнал"
                   data={sourceSelectData}
                   value={field.value || 'Магазин'}
@@ -444,6 +442,6 @@ export function ClientFormModal({
           </Group>
         </Box>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }

@@ -7,6 +7,7 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "dev": "vite",
     "check:arch": "node scripts/arch-guard.mjs",
+    "check:blast-radius": "node scripts/check-blast-radius.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run check:arch && tsc --noEmit && vite build",
     "verify": "npm run check:arch && tsc --noEmit && vitest run tests/contracts tests/smoke tests/unit && vite build",

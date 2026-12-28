@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { SafeModal, SafeSelect } from '../../core/ui';
 import {
   Box,
   Button,
   Group,
-  Modal,
   NumberInput,
   Paper,
-  Select,
   Stack,
   Switch,
   Text,
@@ -254,8 +253,7 @@ export function QuickCreateModelModal({
     categoryId && categoryIdSet.has(String(categoryId)) ? String(categoryId) : null;
 
   return (
-    <Modal
-      closeOnClickOutside={false}
+    <SafeModal
       opened={opened}
       onClose={onClose}
       size="sm"
@@ -303,7 +301,7 @@ export function QuickCreateModelModal({
             error={nameError}
           />
 
-          <Select
+          <SafeSelect
             label="Категория"
             placeholder="Выберите категорию"
             size="sm"
@@ -411,6 +409,6 @@ export function QuickCreateModelModal({
           </Group>
         </Stack>
       </form>
-    </Modal>
+    </SafeModal>
   );
 }
