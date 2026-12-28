@@ -6,6 +6,7 @@ import {
   isExcludedNoiseLine,
   normalizeModelLine,
 } from '../normalizer';
+import { assertSafeExternalFetchUrl, type DnsLookupAllFn } from '../ssrfGuard';
 import type {
   NormalizedDeviceIdentity,
   PriceSourceConfig,
@@ -18,7 +19,12 @@ const DEFAULT_BROWSER_UA =
   process.env.PRICE_MONITOR_USER_AGENT ||
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const REQUEST_TIMEOUT_MS = Math.max(3_000, Number(process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 12_000));
+const REQUEST_TIMEOUT_MS = Math.max(
+  3_000,
+  Number(process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 12_000),
+);
+const MAX_EXTERNAL_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_SAFE_REDIRECTS = 3;
 
 const IPHORIYA_PATHS: readonly string[] = [
   '/sale/',
@@ -62,7 +68,6 @@ const IPHOMANIA_PATHS: readonly string[] = [
 
 function extractValidRubNumbers(rawText: string): number[] {
   if (!rawText) return [];
-  // Убираем блоки ежемесячных платежей в кредит/рассрочку ("В кредит от 4 455 ₽/мес.") и баллы лояльности
   const withoutCredit = rawText
     .replace(/в\s*кредит[\s\S]*?(?:мес\.?|$)/gi, ' ')
     .replace(/\d[\d\s.,]*₽?\s*\/\s*мес\.?/gi, ' ')
@@ -94,7 +99,6 @@ export function extractDiscountedPriceFromCard(
 ): { price: number | null; oldPrice: number | null } {
   const $card = $(cardNode).clone();
 
-  // Удаляем блоки ежемесячного платежа в кредит/рассрочку
   $card
     .find(
       '[class*="credit"], [class*="installment"], [class*="rassroch"], [class*="cashback"], [class*="bonus"]',
@@ -110,7 +114,7 @@ export function extractDiscountedPriceFromCard(
   });
   const oldPrice = oldPrices.length > 0 ? Math.max(...oldPrices) : null;
 
-  // Жёстко удаляем все зачёркнутые / старые цены из клона карточки!
+  // Жёстко удаляем все зачёркнутые / старые цены из клона карточки
   $card.find(oldPriceSelector).remove();
 
   // 2. Приоритет №1: явные теги скидочной цены (<ins>, .sale-price, .new-price, .price--sale, .discount-price)
@@ -121,61 +125,32 @@ export function extractDiscountedPriceFromCard(
     explicitSaleNumbers.push(...extractValidRubNumbers($(el).text()));
   });
   if (explicitSaleNumbers.length > 0) {
-    const salePrice = Math.min(...explicitSaleNumbers);
     return {
-      price: salePrice,
-      oldPrice: oldPrice && oldPrice > salePrice ? oldPrice : null,
+      price: Math.min(...explicitSaleNumbers),
+      oldPrice,
     };
   }
 
-  // 3. Приоритет №2: микроразметка Schema.org itemprop="price" / itemprop="lowPrice"
-  const schemaPrices: number[] = [];
-  $card.find('[itemprop="lowPrice"], [itemprop="price"]').each((_, el) => {
-    const contentAttr = $(el).attr('content');
-    if (contentAttr) {
-      const parsed = Math.round(Number(contentAttr.replace(/[^\d.]/g, '')));
-      if (parsed >= MIN_VALID_DEVICE_PRICE_RUB && parsed <= MAX_VALID_DEVICE_PRICE_RUB) {
-        schemaPrices.push(parsed);
-      }
-    }
-    schemaPrices.push(...extractValidRubNumbers($(el).text()));
-  });
-  if (schemaPrices.length > 0) {
-    const bestSchema = Math.min(...schemaPrices);
-    return {
-      price: bestSchema,
-      oldPrice: oldPrice && oldPrice > bestSchema ? oldPrice : null,
-    };
-  }
-
-  // 4. Приоритет №3: оставшиеся ценовые контейнеры после удаления <del> / .old-price.
-  // Если в блоке рядом остались две цены без тега <del> (например, "11 990 ₽ 8 990 ₽"), берём меньшую (скидочную)!
+  // 3. Приоритет №2: стандартные контейнеры цены после удаления <del>/<s>/.old-price
   const genericPriceSelector =
-    '.woocommerce-Price-amount, .price, [class*="price"], [class*="cost"]';
-  const remainingPrices: number[] = [];
+    '.woocommerce-Price-amount, .price, .product-price, .product-card__price, .catalog-card__price, [class*="price"]';
+  const remainingPriceNumbers: number[] = [];
   $card.find(genericPriceSelector).each((_, el) => {
-    remainingPrices.push(...extractValidRubNumbers($(el).text()));
+    remainingPriceNumbers.push(...extractValidRubNumbers($(el).text()));
   });
-  if (remainingPrices.length > 0) {
-    const minActive = Math.min(...remainingPrices);
-    const inferredOld =
-      oldPrice ??
-      (remainingPrices.length > 1 && Math.max(...remainingPrices) > minActive
-        ? Math.max(...remainingPrices)
-        : null);
+  if (remainingPriceNumbers.length > 0) {
     return {
-      price: minActive,
-      oldPrice: inferredOld && inferredOld > minActive ? inferredOld : null,
+      price: Math.min(...remainingPriceNumbers),
+      oldPrice,
     };
   }
 
-  // 5. Фолбэк на текст компактной карточки (для минималистичных плиток вроде iphomania "iPhone 16 Pro от 87 990 ₽")
-  const fallbackNums = extractValidRubNumbers($card.text());
-  if (fallbackNums.length > 0) {
-    const minFallback = Math.min(...fallbackNums);
+  // 4. Резерв: если карточка компактная и цена записана прямо в тексте ссылки
+  const fallbackNumbers = extractValidRubNumbers($card.text());
+  if (fallbackNumbers.length > 0) {
     return {
-      price: minFallback,
-      oldPrice: oldPrice && oldPrice > minFallback ? oldPrice : null,
+      price: Math.min(...fallbackNumbers),
+      oldPrice,
     };
   }
 
@@ -330,7 +305,6 @@ export function parseWebsiteCatalogHtml(
   });
 
   // В) Текстовые строки матриц объёмов памяти на страницах моделей iphomania.com
-  // Пример: "iPhone 16 Pro 128 ГБ — от 87 990 ₽", "iPhone 16 Pro 1 ТБ — от 132 990 ₽"
   $('li, p, tr, .variant-row, .model-price-row, a').each((_, rowEl) => {
     const $el = $(rowEl);
     if ($el.children().length > 5) return;
@@ -416,7 +390,6 @@ export function parseWooStoreApiProducts(
     const currentPrice = parseMinor(raw.prices?.price);
     const regularPrice = parseMinor(raw.prices?.regular_price);
 
-    // Строго берём цену со скидкой (sale_price), если она задана и меньше обычной
     const activePrice =
       salePrice && (!currentPrice || salePrice <= currentPrice)
         ? salePrice
@@ -439,19 +412,78 @@ export function parseWooStoreApiProducts(
   return Array.from(byKey.values());
 }
 
-async function fetchTextSafe(url: string): Promise<string | null> {
+async function readResponseTextBounded(
+  res: Response,
+  maxBytes = MAX_EXTERNAL_RESPONSE_BYTES,
+): Promise<string | null> {
+  const contentLength = Number(res.headers.get('content-length') || 0);
+  if (contentLength > maxBytes) {
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    return Buffer.byteLength(text, 'utf-8') <= maxBytes ? text : null;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
   try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'User-Agent': DEFAULT_BROWSER_UA,
-        Accept: 'text/html,application/json,application/xhtml+xml,*/*;q=0.8',
-        'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.7',
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-    return await res.text();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf-8');
+}
+
+/**
+ * Безопасная загрузка внешней веб-страницы с защитой от SSRF, проверкой каждого редиректа и лимитом памяти 4 МБ.
+ */
+export async function fetchTextSafe(
+  rawUrl: string,
+  options?: { fetcher?: typeof fetch; dnsLookup?: DnsLookupAllFn },
+): Promise<string | null> {
+  const fetcher = options?.fetcher ?? fetch;
+  let currentUrl = rawUrl;
+
+  try {
+    for (let hop = 0; hop <= MAX_SAFE_REDIRECTS; hop += 1) {
+      const safeUrl = await assertSafeExternalFetchUrl(currentUrl, options?.dnsLookup);
+      const res = await fetcher(safeUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': DEFAULT_BROWSER_UA,
+          Accept: 'text/html,application/json,application/xhtml+xml,*/*;q=0.8',
+          'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.7',
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || hop === MAX_SAFE_REDIRECTS) return null;
+        currentUrl = new URL(location, safeUrl).toString();
+        continue;
+      }
+
+      if (!res.ok) return null;
+      return await readResponseTextBounded(res);
+    }
+    return null;
   } catch {
     return null;
   }
@@ -460,24 +492,23 @@ async function fetchTextSafe(url: string): Promise<string | null> {
 export async function parseWebsiteSource(
   source: PriceSourceConfig,
   role: SourceRole,
+  options?: { fetcher?: typeof fetch; dnsLookup?: DnsLookupAllFn },
 ): Promise<SourceParseResult> {
-  let baseOrigin: string;
+  let validatedBaseUrl: URL;
   try {
-    const parsedUrl = new URL(
-      source.target.startsWith('http') ? source.target : `https://${source.target}`,
-    );
-    baseOrigin = parsedUrl.origin;
-  } catch {
+    validatedBaseUrl = await assertSafeExternalFetchUrl(source.target, options?.dnsLookup);
+  } catch (err) {
     return {
       source,
       role,
       ok: false,
       offers: [],
-      error: `Некорректный URL сайта: ${source.target}`,
+      error: err instanceof Error ? err.message : `Запрещённый или некорректный URL: ${source.target}`,
     };
   }
 
-  const host = new URL(baseOrigin).hostname.toLowerCase();
+  const baseOrigin = validatedBaseUrl.origin;
+  const host = validatedBaseUrl.hostname.toLowerCase();
   const mergedByKey = new Map<string, RawParsedOffer & NormalizedDeviceIdentity>();
   let anyResponseOk = false;
 
@@ -486,7 +517,7 @@ export async function parseWebsiteSource(
     if (host.includes('iphoriya.ru') || !host.includes('iphomania.com')) {
       for (let page = 1; page <= 4; page += 1) {
         const apiUrl = `${baseOrigin}/wp-json/wc/store/v1/products?per_page=100&page=${page}`;
-        const rawJson = await fetchTextSafe(apiUrl);
+        const rawJson = await fetchTextSafe(apiUrl, options);
         if (!rawJson) break;
         try {
           const parsed = JSON.parse(rawJson) as unknown;
@@ -507,16 +538,15 @@ export async function parseWebsiteSource(
       ? IPHORIYA_PATHS
       : host.includes('iphomania.com')
         ? IPHOMANIA_PATHS
-        : [new URL(source.target).pathname || '/'];
+        : [validatedBaseUrl.pathname || '/'];
 
-    // Загружаем страницы небольшими пакетами по 4 параллельных запроса с вежливым таймаутом 10s
     const batchSize = 4;
     for (let i = 0; i < pathsToScan.length; i += batchSize) {
       const slice = pathsToScan.slice(i, i + batchSize);
       const htmlBatch = await Promise.all(
         slice.map(async (relPath) => {
           const fullUrl = new URL(relPath, baseOrigin).toString();
-          const html = await fetchTextSafe(fullUrl);
+          const html = await fetchTextSafe(fullUrl, options);
           return { fullUrl, html };
         }),
       );

@@ -72,7 +72,13 @@ module.exports = {
         PRICE_MONITOR_HTTP_TIMEOUT_MS: process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || '12000',
         PRICE_MONITOR_TELEGRAM_TIMEOUT_MS:
           process.env.PRICE_MONITOR_TELEGRAM_TIMEOUT_MS || '15000',
-        PRICE_MONITOR_MAX_BODY_BYTES: process.env.PRICE_MONITOR_MAX_BODY_BYTES || '26214400',
+        PRICE_MONITOR_REQUIRE_AUTH: process.env.PRICE_MONITOR_REQUIRE_AUTH || '1',
+        PRICE_MONITOR_MAX_BODY_BYTES: process.env.PRICE_MONITOR_MAX_BODY_BYTES || '65536',
+        ...(process.env.SUPABASE_URL ? { SUPABASE_URL: process.env.SUPABASE_URL } : {}),
+        ...(process.env.SUPABASE_ANON_KEY ? { SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY } : {}),
+        ...(process.env.PRICE_MONITOR_ALLOWED_ORIGIN
+          ? { PRICE_MONITOR_ALLOWED_ORIGIN: process.env.PRICE_MONITOR_ALLOWED_ORIGIN }
+          : {}),
         ...(process.env.PRICE_MONITOR_SOURCES_PATH
           ? { PRICE_MONITOR_SOURCES_PATH: process.env.PRICE_MONITOR_SOURCES_PATH }
           : {}),

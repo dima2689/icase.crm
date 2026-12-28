@@ -385,14 +385,31 @@ export async function fetchMarketPrices(): Promise<MarketPricesPayload> {
  * Запускает живой пересбор прайсов через `POST /api/market-prices/refresh` (таймаут до 45 сек.),
  * а если локальный воркер не запущен — перечитывает свежий `/data/market-prices.json` и возвращает флаг `usedStaticFallback: true`.
  */
+async function getWorkerAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token?.trim();
+    if (token) {
+      return { Authorization: `Bearer ${token}` };
+    }
+  } catch {
+    // ignore in offline / unauthenticated fallback mode
+  }
+  return {};
+}
+
 export async function triggerMarketPricesRefresh(): Promise<{
   payload: MarketPricesPayload;
   usedStaticFallback: boolean;
 }> {
+  const authHeaders = await getWorkerAuthHeaders();
   for (const endpoint of getCandidateWorkerEndpoints('/api/market-prices/refresh')) {
     const refreshed = await fetchJsonEndpoint<MarketPricesPayload>(
       endpoint,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        headers: authHeaders,
+      },
       45_000,
     );
     if (refreshed && Array.isArray(refreshed.items)) {
@@ -422,13 +439,17 @@ export async function saveMarketSourcesConfig(nextSources: MarketSourcesConfig):
   syncedToWorker: boolean;
 }> {
   saveLocalSourcesOverride(nextSources);
+  const authHeaders = await getWorkerAuthHeaders();
 
   for (const endpoint of getCandidateWorkerEndpoints('/api/market-prices/sources')) {
     const res = await fetchJsonEndpoint<{ ok?: boolean; sources?: MarketSourcesConfig }>(
       endpoint,
       {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
         body: JSON.stringify(nextSources),
       },
       6_000,

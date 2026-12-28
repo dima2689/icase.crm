@@ -668,6 +668,10 @@ Deno.serve(async (req) => {
       if (!resolved.isConfigured) {
         return json({ ok: true, skipped: true, reason: "unconfigured" });
       }
+      // Если выгрузка остатков выключена и нет точечного обновления статуса интернет-заказа — не захватываем очередь integration_jobs
+      if (!resolved.syncEnabled && !body.wcOrderId) {
+        return json({ ok: true, skipped: true, reason: "sync_disabled" });
+      }
 
       const transport = createOfficialWooTransport({
         siteUrl: resolved.siteUrl,
@@ -688,11 +692,15 @@ Deno.serve(async (req) => {
       const reasonKey = String(body.reason || "pos_sale");
       const eventTitle = reasonLabels[reasonKey] || "Фоновая синхронизация CRM → WooCommerce";
 
+      let didExchange = false;
+      let syncLogError: string | null = null;
+
       // 5a. Обратная отправка статуса заказа (PUT /wp-json/wc/v3/orders/{wc_order_id})
       if (body.wcOrderId) {
         const desiredStatus = body.orderStatus === "cancelled" ? "cancelled" : "completed";
         try {
           const ordRes = await service.updateOrderStatus(body.wcOrderId, desiredStatus);
+          didExchange = true;
           await appendLog({
             direction: "CRM→WC",
             event: `${eventTitle} (#${ordRes.id})`,
@@ -700,17 +708,22 @@ Deno.serve(async (req) => {
             details: `Статус заказа WooCommerce #${ordRes.id} обновлён на «${ordRes.status}»`,
           });
         } catch (err) {
+          const errMsg = String((err as Error)?.message ?? err);
+          syncLogError = errMsg;
+          didExchange = true;
           await appendLog({
             direction: "CRM→WC",
             event: `${eventTitle} (#${body.wcOrderId})`,
             status: "ERROR",
-            details: String((err as Error)?.message ?? err),
+            details: errMsg,
           });
         }
       }
 
-      // 5b. Также разбираем накопленные задания integration_jobs (order_status + sync_product)
-      const pendingJobs: any[] = await rpc("site_jobs_take", { p_limit: 50 }).catch(() => []);
+      // 5b. Разбираем накопленные задания integration_jobs только когда выгрузка включена
+      const pendingJobs: any[] = resolved.syncEnabled
+        ? await rpc("site_jobs_take", { p_limit: 50 }).catch(() => [])
+        : [];
       const deliveryToken = pendingJobs[0]?.delivery;
       const doneJobIds: number[] = [];
       const failedJobs: Array<{ id: number; error: string }> = [];
@@ -725,9 +738,13 @@ Deno.serve(async (req) => {
             j.payload.woo_id,
             j.payload.status === "cancelled" ? "cancelled" : "completed",
           );
+          didExchange = true;
           doneJobIds.push(j.id);
         } catch (err) {
-          failedJobs.push({ id: j.id, error: String((err as Error)?.message ?? err) });
+          const errMsg = String((err as Error)?.message ?? err);
+          syncLogError = syncLogError || errMsg;
+          didExchange = true;
+          failedJobs.push({ id: j.id, error: errMsg });
         }
       }
 
@@ -763,6 +780,10 @@ Deno.serve(async (req) => {
         }
 
         if (syncRes.matchedCount > 0 || hasErr) {
+          didExchange = true;
+          if (hasErr && syncRes.updatedCount === 0) {
+            syncLogError = syncLogError || syncRes.errors[0];
+          }
           await appendLog({
             direction: "CRM→WC",
             event: eventTitle,
@@ -771,10 +792,6 @@ Deno.serve(async (req) => {
               ? syncRes.errors[0]
               : `Обновлено карточек в WooCommerce: ${syncRes.updatedCount}`,
           });
-        }
-      } else {
-        for (const pj of pendingJobs.filter((x) => x.action !== "order_status")) {
-          doneJobIds.push(pj.id);
         }
       }
 
@@ -791,6 +808,10 @@ Deno.serve(async (req) => {
             p_failed: failedJobs,
           }).catch(() => undefined);
         }
+      }
+
+      if (didExchange) {
+        await rpc("site_sync_log", { p_error: syncLogError }).catch(() => undefined);
       }
 
       return json({ ok: true, updatedCount });

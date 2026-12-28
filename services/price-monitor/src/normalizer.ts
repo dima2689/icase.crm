@@ -7,10 +7,10 @@ const WB_START = '(?:^|[^A-Za-zА-Яа-яЁё0-9])';
 const WB_END = '(?=$|[^A-Za-zА-Яа-яЁё0-9])';
 
 const NOISE_OR_USED_PATTERNS: readonly RegExp[] = [
-  new RegExp(`${WB_START}(?:б\/у|б\.у\.|used|бу|витрин[аы]?|реф|ref|refurb|обменк[аи]?|активирован\w*|уценк[аи]?)${WB_END}`, 'i'),
-  new RegExp(`${WB_START}акб\s*\d{2,3}\s*%`, 'i'),
-  new RegExp(`${WB_START}(?:замена|ремонт|скупка|выкуп|аренда|рассрочк\w*|кредит\s+от)${WB_END}`, 'i'),
-  new RegExp(`${WB_START}(?:чехол|чехлы|стекло|стёкла|стекла|защитн[а-яё]+\s+стекл[а-яё]*|защита\s+линз|плёнк[аи]|пленк[аи]|кабель|шнур|ремешок|брелок|переходник|держатель)${WB_END}`, 'i'),
+  new RegExp(`${WB_START}(?:б\\/у|б\\.у\\.|used|бу|витрин[аы]?|реф|ref|refurb|обменк[аи]?|активирован\\w*|уценк[аи]?)${WB_END}`, 'i'),
+  new RegExp(`${WB_START}акб\\s*\\d{2,3}\\s*%`, 'i'),
+  new RegExp(`${WB_START}(?:замена|ремонт|скупка|выкуп|аренда|рассрочк\\w*|кредит\\s+от)${WB_END}`, 'i'),
+  new RegExp(`${WB_START}(?:чехол|чехлы|стекло|стёкла|стекла|защитн[а-яё]+\\s+стекл[а-яё]*|защита\\s+линз|плёнк[аи]|пленк[аи]|кабель|шнур|ремешок|брелок|переходник|держатель)${WB_END}`, 'i'),
 ];
 
 /**
@@ -31,11 +31,12 @@ function slugifyToken(input: string): string {
 
 /**
  * Извлекает канонический объём памяти (например: "128GB", "256GB", "512GB", "1TB", "2TB" или "16/512GB" для MacBook).
+ * Учитывает, что `\b` в JS-регулярках не работает после кириллических «ГБ» / «ТБ».
  */
 export function extractCanonicalStorage(text: string, allowRamSlash = false): string {
   const normalized = text
-    .replace(/(\d)\s*(?:гб|gb|g)\b/gi, '$1GB')
-    .replace(/(\d)\s*(?:тб|tb|t)\b/gi, '$1TB');
+    .replace(/(\d)\s*(?:гб|гиг\w*|gb|g)(?=$|[^A-Za-zА-Яа-яЁё0-9])/gi, '$1GB')
+    .replace(/(\d)\s*(?:тб|тер\w*|tb|t)(?=$|[^A-Za-zА-Яа-яЁё0-9])/gi, '$1TB');
 
   if (allowRamSlash) {
     const ramSsd = /\b(8|16|18|24|32|36|48|64|96|128)\s*\/\s*(256|512|1024)\s*(?:GB)?\b/i.exec(
@@ -58,7 +59,7 @@ export function extractCanonicalStorage(text: string, allowRamSlash = false): st
     return phoneRamRom[1] === '1024' ? '1TB' : `${phoneRamRom[1]}GB`;
   }
 
-  const tbMatch = /\b(1|2|4|8)\s*TB\b/i.exec(normalized);
+  const tbMatch = /(?:^|[^0-9])(1|2|4|8)\s*TB\b/i.exec(normalized);
   if (tbMatch) {
     return `${tbMatch[1]}TB`;
   }
@@ -67,12 +68,14 @@ export function extractCanonicalStorage(text: string, allowRamSlash = false): st
     return '1TB';
   }
 
-  const explicitGb = /\b(64|128|256|512)\s*GB\b/i.exec(normalized);
+  const explicitGb = /(?:^|[^0-9])(64|128|256|512)\s*GB\b/i.exec(normalized);
   if (explicitGb) {
     return `${explicitGb[1]}GB`;
   }
 
-  const bareStorage = /(?:^|[\s/(-])(64|128|256|512)(?=$|[\s/.,)-])/i.exec(normalized);
+  const bareStorage = /(?:^|[\s/(-])(64|128|256|512)(?=$|[\s/.,)-]|[^\dA-Za-zА-Яа-яЁё])/i.exec(
+    normalized,
+  );
   if (bareStorage) {
     return `${bareStorage[1]}GB`;
   }
@@ -111,10 +114,17 @@ export function extractSimVariant(raw: string): string | undefined {
   return undefined;
 }
 
+export interface NormalizeModelOptions {
+  allowHeaderShorthand?: boolean;
+}
+
 /**
  * Приводит сырое название из Telegram-прайса или карточки сайта конкурента к единому `normalizedKey`.
  */
-export function normalizeModelLine(rawInput: string): NormalizedDeviceIdentity | null {
+export function normalizeModelLine(
+  rawInput: string,
+  options?: NormalizeModelOptions,
+): NormalizedDeviceIdentity | null {
   const cleaned = normalizeCyrillicAliases(
     String(rawInput ?? '')
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -351,19 +361,29 @@ export function normalizeModelLine(rawInput: string): NormalizedDeviceIdentity |
     };
   }
 
-  // 7. Apple iPhone (как с префиксом "iPhone", так и сокращённые строки опта Горбушки: "16 Pro 256 Desert - 98500")
+  // 7. Apple iPhone (с префиксом "iPhone" и сокращённые строки опта Горбушки: "16 Pro 256GB Desert", "📱17PM 256", "16 Pro Black 256")
+  const storage = extractCanonicalStorage(cleaned, false);
   const iphoneExplicit =
-    /\biphone\s*(1[345678])\s*(e|pro\s*max|pm|pro|plus|\+|air|mini)?\b/i.exec(cleaned);
+    /\biphone\s*(1[345678])\s*(e|pro\s*max|pm|pro|plus|\+|air|mini)?(?=$|[^A-Za-z0-9])/i.exec(
+      cleaned,
+    );
   const iphoneAirExplicit = /\biphone\s*(?:17\s*)?air\b/i.exec(cleaned);
-  const iphoneShorthand =
-    !iphoneExplicit && !iphoneAirExplicit
-      ? /(?:^|[\s🇺🇸🇯🇵🇦🇪🇭🇰🇨🇳🇪🇺🇮🇳🇰🇿🔥⚡•-])(1[345678])(e)?(?:\s+(pro\s*max|pm|pro|plus|\+|air|mini))?(?=\s+(?:64|128|256|512|1024|1\s*tb|2\s*tb)\b|\s*\/)/i.exec(
-          cleaned,
-        )
-      : null;
+
+  let iphoneShorthand: RegExpExecArray | null = null;
+  if (!iphoneExplicit && !iphoneAirExplicit) {
+    const shorthandCandidate =
+      /(?:^|[^A-Za-zА-Яа-яЁё0-9/])(1[345678])(?:(e)|[\s-]*(pro\s*max|pm|pro|plus|\+|air|mini))?(?=$|[^A-Za-z0-9/])/i.exec(
+        cleaned,
+      );
+    if (shorthandCandidate) {
+      const hasVariantToken = Boolean(shorthandCandidate[2] || shorthandCandidate[3]);
+      if (storage || (options?.allowHeaderShorthand && hasVariantToken)) {
+        iphoneShorthand = shorthandCandidate;
+      }
+    }
+  }
 
   if (iphoneExplicit || iphoneAirExplicit || iphoneShorthand) {
-    const storage = extractCanonicalStorage(cleaned, false);
     let model = '';
 
     if (iphoneAirExplicit && !iphoneExplicit) {
@@ -424,16 +444,16 @@ export function extractPriceFromLine(rawLine: string): {
     return { price: null, titlePart: line };
   }
 
-  // Форматы цен в прайсах: "98500", "98 500", "58.500₽", "104,990 р.", "- 98500"
+  // Форматы цен в прайсах: "98500", "98 500", "58.500₽", "104,990 р.", "- 98500🇺🇸", "— 103 500"
   const priceRegex =
-    /(?:[-—–:=]\s*|\s)(?:от\s*)?(\d{2,3}(?:[\s.,]\d{3})+|\d{5,6})\s*(?:₽|руб\.?|р\.?)?(?=\s*(?:$|[^\dA-Za-zА-Яа-я/]))/gi;
+    /(?:[-—–:=]\s*|\s)(?:от\s*)?(\d{2,3}(?:[\s\u00A0.,]\d{3})+|\d{5,6})\s*(?:₽|руб\.?|р\.?)?(?=\s*(?:$|[^\dA-Za-zА-Яа-яЁё/]))/gi;
 
   let chosenPrice: number | null = null;
   let chosenIndex = -1;
   let match: RegExpExecArray | null;
 
   while ((match = priceRegex.exec(line)) !== null) {
-    const rawNum = match[1].replace(/[\s.,]/g, '');
+    const rawNum = match[1].replace(/[\s\u00A0.,]/g, '');
     const numeric = Number(rawNum);
     if (
       Number.isFinite(numeric) &&

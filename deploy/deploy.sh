@@ -127,7 +127,13 @@ if [ $CI_MODE = 0 ]; then
       -v "$ROOT/services/price-monitor:/app:ro" \
       -v "$PM_DATA:/var/lib/icase/price-monitor" \
       -v "$OUT_PARENT:/srv-crm-parent" \
+      -e NODE_ENV=production \
       -e PRICE_MONITOR_PORT=4090 \
+      -e PRICE_MONITOR_REQUIRE_AUTH=1 \
+      -e PRICE_MONITOR_MAX_BODY_BYTES=65536 \
+      -e "PRICE_MONITOR_ALLOWED_ORIGIN=${CRM_DOMAIN:+https://$CRM_DOMAIN}" \
+      -e SUPABASE_URL=http://api-gw:8000 \
+      -e "SUPABASE_ANON_KEY=$ANON" \
       -e PRICE_MONITOR_SOURCES_PATH=/var/lib/icase/price-monitor/sources.json \
       -e PRICE_MONITOR_OUTPUT_PATH=/var/lib/icase/price-monitor/market-prices.json \
       -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \

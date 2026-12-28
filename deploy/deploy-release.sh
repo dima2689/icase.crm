@@ -247,7 +247,8 @@ rollback_to_previous() {
     return 1
   fi
 
-  local broken_dir="${STATIC_ROOT}.broken-$(date +%Y%m%d%H%M%S)"
+  local broken_dir
+  broken_dir="${STATIC_ROOT}.broken-$(date +%Y%m%d%H%M%S)"
   if [[ -d "$STATIC_ROOT" ]]; then
     mv "$STATIC_ROOT" "$broken_dir"
   fi

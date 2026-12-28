@@ -54,7 +54,7 @@ services:
       - ops-net
 
   metabase:
-    image: metabase/metabase:latest
+    image: metabase/metabase:${METABASE_IMAGE_TAG:-v0.52.9}
     container_name: ops-metabase
     restart: unless-stopped
     depends_on:
@@ -80,7 +80,7 @@ services:
       - ops-net
 
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:${N8N_IMAGE_TAG:-1.76.1}
     container_name: ops-n8n
     restart: unless-stopped
     depends_on:
@@ -109,7 +109,7 @@ services:
       - ops-net
 
   glitchtip-migrate:
-    image: glitchtip/glitchtip:latest
+    image: glitchtip/glitchtip:${GLITCHTIP_IMAGE_TAG:-v4.2.2}
     container_name: ops-glitchtip-migrate
     restart: "no"
     command: ./manage.py migrate
@@ -126,7 +126,7 @@ services:
       - ops-net
 
   glitchtip-web:
-    image: glitchtip/glitchtip:latest
+    image: glitchtip/glitchtip:${GLITCHTIP_IMAGE_TAG:-v4.2.2}
     container_name: ops-glitchtip-web
     restart: unless-stopped
     depends_on:
@@ -146,7 +146,7 @@ services:
       - ops-net
 
   glitchtip-worker:
-    image: glitchtip/glitchtip:latest
+    image: glitchtip/glitchtip:${GLITCHTIP_IMAGE_TAG:-v4.2.2}
     container_name: ops-glitchtip-worker
     restart: unless-stopped
     command: ./bin/run-celery-with-beat.sh

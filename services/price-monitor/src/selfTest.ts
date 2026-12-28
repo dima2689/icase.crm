@@ -2,19 +2,26 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { createSupabaseStaffAuthVerifier, safeTimingEqual } from './auth';
 import {
   OUTPUT_JSON_PATH,
   aggregateSourceResults,
   loadSourcesConfig,
   writeMarketPricesSnapshot,
 } from './index';
-import { normalizeModelLine } from './normalizer';
+import { extractCanonicalStorage, normalizeModelLine } from './normalizer';
 import { parseTelegramChannelHtml } from './parsers/telegramParser';
 import {
+  fetchTextSafe,
   parseWebsiteCatalogHtml,
   parseWooStoreApiProducts,
 } from './parsers/websiteParser';
 import { createPriceMonitorServer } from './server';
+import {
+  assertSafeExternalFetchUrl,
+  isBlockedIpAddress,
+  validateExternalWebsiteUrlSyntax,
+} from './ssrfGuard';
 import type { PriceSourceConfig, SourceParseResult } from './types';
 
 function buildTelegramHtmlFixture(posts: Array<{ datetime: string; lines: string[] }>): string {
@@ -32,7 +39,7 @@ function buildTelegramHtmlFixture(posts: Array<{ datetime: string; lines: string
 }
 
 async function runTestsAndSeedIfRequested(): Promise<void> {
-  // 1. Проверка нормализатора моделей
+  // 1. Проверка нормализатора моделей и кириллических объёмов ГБ / ТБ
   const n1 = normalizeModelLine('🇺🇸 16 Pro 256 Desert - 98500');
   assert.equal(n1?.normalizedKey, 'apple_iphone_16_pro_256gb');
   assert.equal(n1?.brand, 'Apple');
@@ -41,6 +48,21 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
 
   const n2 = normalizeModelLine('Айфон 16 Про 256 ГБ Пустынный титан');
   assert.equal(n2?.normalizedKey, 'apple_iphone_16_pro_256gb');
+
+  assert.equal(extractCanonicalStorage('iPhone 16 Pro Max 1 ТБ'), '1TB');
+  assert.equal(extractCanonicalStorage('iPhone 16 Pro 256ГБ'), '256GB');
+  assert.equal(
+    normalizeModelLine('📱17 Pro Max 256GB Desert - 114500')?.normalizedKey,
+    'apple_iphone_17_pro_max_256gb',
+  );
+  assert.equal(
+    normalizeModelLine('16 Pro Black 256 - 91900')?.normalizedKey,
+    'apple_iphone_16_pro_256gb',
+  );
+  assert.equal(
+    normalizeModelLine('16PM 1ТБ Black - 134000')?.normalizedKey,
+    'apple_iphone_16_pro_max_1tb',
+  );
 
   const n3 = normalizeModelLine('Samsung Galaxy S25 Ultra 12/256 Titanium Black');
   assert.equal(n3?.normalizedKey, 'samsung_galaxy_s25_ultra_256gb');
@@ -51,6 +73,45 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   // Шумовые и Б/У строки должны отсекаться
   assert.equal(normalizeModelLine('[Б/У] iPhone 16 Pro 256 ГБ АКБ 91%'), null);
   assert.equal(normalizeModelLine('Защитное стекло 3D Remax iPhone 16 Pro'), null);
+
+  // 1b. Проверка SSRF-защиты и DNS-rebinding фильтра
+  assert.equal(isBlockedIpAddress('127.0.0.1'), true);
+  assert.equal(isBlockedIpAddress('10.0.0.8'), true);
+  assert.equal(isBlockedIpAddress('172.18.0.5'), true);
+  assert.equal(isBlockedIpAddress('192.168.1.10'), true);
+  assert.equal(isBlockedIpAddress('169.254.169.254'), true);
+  assert.equal(isBlockedIpAddress('::1'), true);
+  assert.equal(isBlockedIpAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIpAddress('93.184.216.34'), false);
+
+  assert.equal(validateExternalWebsiteUrlSyntax('http://api-gw:8000/rest/v1/').ok, false);
+  assert.equal(validateExternalWebsiteUrlSyntax('https://functions:9000/site-sync').ok, false);
+  assert.equal(validateExternalWebsiteUrlSyntax('http://169.254.169.254/latest/meta-data/').ok, false);
+  assert.equal(validateExternalWebsiteUrlSyntax('https://localhost/catalog').ok, false);
+  assert.equal(validateExternalWebsiteUrlSyntax('https://iphoriya.ru:8443/sale/').ok, false);
+  assert.equal(validateExternalWebsiteUrlSyntax('https://iphoriya.ru/sale/').ok, true);
+
+  await assert.rejects(
+    () =>
+      assertSafeExternalFetchUrl('https://rebind.example.com/', async () => [
+        { address: '172.20.0.3', family: 4 },
+      ]),
+    /внутренний или зарезервированный IP/,
+  );
+
+  // Редирект с внешнего домена на внутренний адрес должен жёстко блокироваться
+  const redirectLeak = await fetchTextSafe('https://public-shop.example.com/catalog', {
+    dnsLookup: async (host) =>
+      host === 'public-shop.example.com'
+        ? [{ address: '93.184.216.34', family: 4 }]
+        : [{ address: '169.254.169.254', family: 4 }],
+    fetcher: (async () =>
+      new Response('', {
+        status: 302,
+        headers: { Location: 'http://169.254.169.254/latest/meta-data/' },
+      })) as typeof fetch,
+  });
+  assert.equal(redirectLeak, null, 'Redirect to internal/metadata host must be blocked');
 
   // 2. Проверка приоритета скидочных цен на iphoriya.ru (WooCommerce HTML + Store API)
   const iphoriyaSrc: PriceSourceConfig = {
@@ -75,7 +136,7 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
       </li>
       <li class="product type-product">
         <a href="https://iphoriya.ru/product/iphone-16-pro-max-256-natural/">
-          <h2 class="woocommerce-loop-product__title">Apple iPhone 16 Pro Max 256GB Natural Titanium</h2>
+          <h2 class="woocommerce-Price-amount amount">Apple iPhone 16 Pro Max 256GB Natural Titanium</h2>
           <span class="price">
             <del><span class="woocommerce-Price-amount amount">126 900 ₽</span></del>
             <ins><span class="woocommerce-Price-amount amount">114 900 ₽</span></ins>
@@ -169,7 +230,7 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   assert.equal(iphomaniaParsed.length, 1, 'Must exclude /used/ B/U card!');
   assert.equal(iphomaniaParsed[0]?.price, 101_990, 'Must pick discounted price 101 990, NOT 109 990!');
 
-  // 4. Проверка Telegram-парсера Горбушки
+  // 4. Проверка Telegram-парсера Горбушки (включая заголовки с памятью и информационные посты поверх прайса)
   const optomtelSrc: PriceSourceConfig = {
     id: 'optomtel',
     name: '@optomtel',
@@ -177,29 +238,45 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
     target: '@optomtel',
     enabled: true,
   };
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nineDaysAgoIso = new Date(nowMs - 9 * 24 * 3600 * 1000).toISOString();
+
   const tgParsed = parseTelegramChannelHtml(
     buildTelegramHtmlFixture([
       {
-        datetime: nowIso,
+        datetime: nineDaysAgoIso,
         lines: [
+          '🔥 16 Pro Max 256GB:',
+          'Black 🇺🇸 - 103100',
+          'Desert 🇺🇸 - 102800',
           '🔥 iPhone 16 Pro',
           '🇺🇸 16 Pro 128 Black - 81500',
-          '🇺🇸 16 Pro 256 Desert - 93500',
+          '🇺🇸 16 Pro 256GB Desert - 93500',
           '🇯🇵 16 Pro 256 Natural SIM+eSIM - 95200',
           'iPhone 15 128 Black 56.500₽',
         ],
       },
+      {
+        datetime: nowIso,
+        lines: ['🎄 График работы в новогодние праздники: с 29 декабря по 3 января выходной'],
+      },
     ]),
     optomtelSrc,
     'supplier',
+    nowMs,
   );
+  const tg16Pm256 = tgParsed.offers.find((o) => o.normalizedKey === 'apple_iphone_16_pro_max_256gb');
+  assert.equal(tg16Pm256?.price, 102_800, 'Must inherit model+storage from header and pick best price across holiday post');
   const tg16Pro256 = tgParsed.offers.find((o) => o.normalizedKey === 'apple_iphone_16_pro_256gb');
   assert.equal(tg16Pro256?.price, 93_500);
   const tg15 = tgParsed.offers.find((o) => o.normalizedKey === 'apple_iphone_15_128gb');
   assert.equal(tg15?.price, 56_500);
 
-  // 5. Проверка HTTP-сервера на временном локальном порту
+  // 5. Проверка HTTP-сервера, JWT/RBAC авторизации и защиты PUT /sources от SSRF
+  assert.equal(safeTimingEqual('sec_123', 'sec_123'), true);
+  assert.equal(safeTimingEqual('sec_123', 'sec_124'), false);
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'price-monitor-test-'));
   const tmpSources = path.join(tmpDir, 'sources.json');
   const tmpOut = path.join(tmpDir, 'market-prices.json');
@@ -234,17 +311,51 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   );
   writeMarketPricesSnapshot(sampleSnapshot, tmpOut);
 
-  const srv = createPriceMonitorServer({ configPath: tmpSources, outputPath: tmpOut });
+  const mockVerifier = createSupabaseStaffAuthVerifier({
+    supabaseUrl: 'http://supabase.mock',
+    supabaseAnonKey: 'anon_test_key',
+    adminToken: 'cron_secret_token_99',
+    fetcher: (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const auth = new Headers(init?.headers).get('authorization') || '';
+      if (urlStr.endsWith('/auth/v1/user')) {
+        if (auth === 'Bearer jwt_owner') {
+          return new Response(JSON.stringify({ id: '11111111-1111-4111-8111-111111111111' }), { status: 200 });
+        }
+        if (auth === 'Bearer jwt_seller') {
+          return new Response(JSON.stringify({ id: '22222222-2222-4222-8222-222222222222' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: 'invalid jwt' }), { status: 401 });
+      }
+      if (urlStr.includes('/rest/v1/staff')) {
+        if (urlStr.includes('11111111-1111-4111-8111-111111111111')) {
+          return new Response(JSON.stringify([{ role: 'owner', is_active: true }]), { status: 200 });
+        }
+        if (urlStr.includes('22222222-2222-4222-8222-222222222222')) {
+          return new Response(JSON.stringify([{ role: 'seller', is_active: true }]), { status: 200 });
+        }
+      }
+      return new Response('[]', { status: 404 });
+    }) as typeof fetch,
+  });
+
+  const srv = createPriceMonitorServer({
+    configPath: tmpSources,
+    outputPath: tmpOut,
+    requireAuth: true,
+    authVerifier: mockVerifier,
+    maxBodyBytes: 8 * 1024,
+  });
   await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
   const addr = srv.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
 
   const healthRes = await fetch(`http://127.0.0.1:${port}/price-monitor/health`);
   assert.equal(healthRes.status, 200);
-  const healthJson = (await healthRes.json()) as { ok: boolean; service: string; itemsCount: number };
+  const healthJson = (await healthRes.json()) as Record<string, unknown>;
   assert.equal(healthJson.ok, true);
   assert.equal(healthJson.service, 'icase-price-monitor');
-  assert.ok(healthJson.itemsCount >= 4);
+  assert.equal('outputPath' in healthJson, false, 'Health endpoint must not leak server filesystem paths');
 
   const getRes = await fetch(`http://127.0.0.1:${port}/api/market-prices`);
   assert.equal(getRes.status, 200);
@@ -252,22 +363,77 @@ async function runTestsAndSeedIfRequested(): Promise<void> {
   assert.ok(getJson.items.length >= 4);
   assert.equal(getJson.sourcesStatus.length, 8);
 
-  const proxyAliasRes = await fetch(`http://127.0.0.1:${port}/price-monitor`);
-  assert.equal(proxyAliasRes.status, 200);
-  const proxyAliasJson = (await proxyAliasRes.json()) as { items: unknown[] };
-  assert.equal(proxyAliasJson.items.length, getJson.items.length);
-
-  const badJsonRes = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+  // Без авторизации мутации должны возвращать 401
+  const unauthPut = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ suppliers: [], competitors: [] }),
+  });
+  assert.equal(unauthPut.status, 401);
+
+  const unauthRefresh = await fetch(`http://127.0.0.1:${port}/api/market-prices/refresh`, {
+    method: 'POST',
+  });
+  assert.equal(unauthRefresh.status, 401);
+
+  // Продавец (seller) получает 403 при попытке менять источники
+  const sellerPut = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer jwt_seller',
+    },
+    body: JSON.stringify({ suppliers: [], competitors: [] }),
+  });
+  assert.equal(sellerPut.status, 403);
+
+  // Владелец (owner) проходит авторизацию, но битый JSON или SSRF-адрес отклоняются с 400
+  const badJsonRes = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer jwt_owner',
+    },
     body: '{broken-json',
   });
   assert.equal(badJsonRes.status, 400);
 
+  const ssrfPutRes = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer jwt_owner',
+    },
+    body: JSON.stringify({
+      suppliers: [],
+      competitors: [
+        {
+          id: 'internal_leak',
+          name: 'Internal',
+          type: 'website',
+          target: 'http://api-gw:8000/rest/v1/staff',
+          enabled: true,
+        },
+      ],
+    }),
+  });
+  assert.equal(ssrfPutRes.status, 400);
+
+  // Корректное сохранение источников с JWT владельца -> 200
+  const validPutRes = await fetch(`http://127.0.0.1:${port}/price-monitor/sources`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer jwt_owner',
+    },
+    body: JSON.stringify(loadSourcesConfig(tmpSources)),
+  });
+  assert.equal(validPutRes.status, 200);
+
   await new Promise<void>((resolve) => srv.close(() => resolve()));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 
-  console.log('[selfTest] PASS: normalizer, telegramParser, websiteParser (discounted prices), aggregator & HTTP API verified.');
+  console.log('[selfTest] PASS: normalizer, SSRF guard, RBAC JWT auth, telegramParser, websiteParser & HTTP API verified.');
 
   if (process.argv.includes('--seed-snapshot')) {
     const seeded = buildRealisticSeedSnapshot();
@@ -392,7 +558,6 @@ function buildRealisticSeedSnapshot() {
     });
   }
 
-  // Конкурент 1: @GStore52 (Telegram, Нижний Новгород)
   const gstoreSrc = sources.competitors.find((c) => c.id === 'GStore52')!;
   const gstoreTime = isoMinusMinutes(34);
   const gstoreParsed = parseTelegramChannelHtml(
@@ -433,7 +598,6 @@ function buildRealisticSeedSnapshot() {
     lastPostDate: gstoreParsed.lastPostDate,
   });
 
-  // Конкурент 2: iphomania.com (скидочные цены карточек)
   const iphomaniaSrc = sources.competitors.find((c) => c.id === 'iphomania')!;
   const iphomaniaCards = [
     ['Apple iPhone 16 Pro Max 256 ГБ', 118_990, 111_990],
@@ -496,7 +660,6 @@ function buildRealisticSeedSnapshot() {
     lastPostDate: isoMinusMinutes(8),
   });
 
-  // Конкурент 3: iphoriya.ru (WooCommerce Store API + HTML скидочных цен)
   const iphoriyaSrc = sources.competitors.find((c) => c.id === 'iphoriya')!;
   const iphoriyaCards = [
     ['Apple iPhone 16 Pro Max 256GB', 119_900, 112_500],

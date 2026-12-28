@@ -2,6 +2,7 @@ import * as dns from 'node:dns';
 try { dns.setDefaultResultOrder('ipv4first'); } catch { /* ignore */ }
 import * as cheerio from 'cheerio';
 import {
+  extractCanonicalStorage,
   extractPriceFromLine,
   extractSimVariant,
   isExcludedNoiseLine,
@@ -20,8 +21,11 @@ const DEFAULT_BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_RECENT_MESSAGES = 20;
-const REQUEST_TIMEOUT_MS = Math.max(3_000, Number(process.env.PRICE_MONITOR_TELEGRAM_TIMEOUT_MS || process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 15_000));
+const MAX_RECENT_MESSAGES = 35;
+const REQUEST_TIMEOUT_MS = Math.max(
+  3_000,
+  Number(process.env.PRICE_MONITOR_TELEGRAM_TIMEOUT_MS || process.env.PRICE_MONITOR_HTTP_TIMEOUT_MS || 15_000),
+);
 
 export function normalizeTelegramUsername(target: string): string {
   const trimmed = String(target ?? '').trim();
@@ -36,9 +40,84 @@ interface ExtractedTelegramPost {
   timestampMs: number;
 }
 
+function collectOffersFromPostBatch(
+  postsToParse: ExtractedTelegramPost[],
+  source: PriceSourceConfig,
+  role: SourceRole,
+  fallbackPostDate?: string,
+): Array<RawParsedOffer & NormalizedDeviceIdentity> {
+  const bestByKey = new Map<string, RawParsedOffer & NormalizedDeviceIdentity>();
+
+  for (const post of postsToParse) {
+    let activeSectionModel = '';
+    let activeSectionStorage = '';
+    const lines = post.text.split(/\r?\n/);
+
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\u00A0/g, ' ').trim();
+      if (!line) continue;
+
+      const { price, titlePart } = extractPriceFromLine(line);
+
+      // Строка без цены может быть заголовком линейки ("🔥 iPhone 16 Pro Max", "📱 17 Pro" или "iPhone 16 Pro Max 256GB:")
+      if (price === null) {
+        if (line.length <= 72 && !isExcludedNoiseLine(line)) {
+          const headerIdentity = normalizeModelLine(line, { allowHeaderShorthand: true });
+          if (headerIdentity) {
+            activeSectionModel = headerIdentity.model;
+            activeSectionStorage = headerIdentity.storage || '';
+          }
+        }
+        continue;
+      }
+
+      let identity = normalizeModelLine(titlePart) || normalizeModelLine(line);
+      if (!identity && activeSectionModel) {
+        const lineHasOwnStorage = Boolean(extractCanonicalStorage(titlePart, true));
+        const inheritedPrefix =
+          !lineHasOwnStorage && activeSectionStorage
+            ? `${activeSectionModel} ${activeSectionStorage}`
+            : activeSectionModel;
+        identity = normalizeModelLine(`${inheritedPrefix} ${titlePart}`);
+      }
+      if (!identity) continue;
+
+      const simVariant = extractSimVariant(line);
+      const candidate: RawParsedOffer & NormalizedDeviceIdentity = {
+        ...identity,
+        sourceId: source.id,
+        sourceName: source.name,
+        sourceRole: role,
+        rawTitle: line.slice(0, 180),
+        price,
+        postedAt: post.postedAt || fallbackPostDate,
+        simVariant,
+      };
+
+      const existing = bestByKey.get(identity.normalizedKey);
+      if (!existing) {
+        bestByKey.set(identity.normalizedKey, candidate);
+      } else {
+        const existingTs = existing.postedAt ? Date.parse(existing.postedAt) || 0 : 0;
+        const candTs = candidate.postedAt ? Date.parse(candidate.postedAt) || 0 : 0;
+        const isSameDayOrNewer = candTs >= existingTs - 12 * 3600 * 1000;
+        if (
+          candTs > existingTs + 24 * 3600 * 1000 ||
+          (isSameDayOrNewer && candidate.price < existing.price)
+        ) {
+          bestByKey.set(identity.normalizedKey, candidate);
+        }
+      }
+    }
+  }
+
+  return Array.from(bestByKey.values());
+}
+
 /**
  * Разбирает HTML публичной ленты `https://t.me/s/{username}` и извлекает нормализованные позиции с ценами.
- * Выделено в чистую функцию для детерминированного тестирования на слепках HTML.
+ * Если последние сообщения за 7 дней оказались поздравлениями/графиком работы без цен,
+ * автоматически проверяет предыдущие посты из ленты (до 35 сообщений).
  */
 export function parseTelegramChannelHtml(
   html: string,
@@ -95,68 +174,21 @@ export function parseTelegramChannelHtml(
   const cutoffMs = nowMs - SEVEN_DAYS_MS;
 
   const recent7d = tailPosts.filter((p) => p.timestampMs === 0 || p.timestampMs >= cutoffMs);
-  // Если у всех постов дата старше 7 дней (например, прайс закреплён в канале), берём последние 15 сообщений
-  const postsToParse = recent7d.length > 0 ? recent7d : uniquePosts.slice(-15);
-
   const latestWithDate = [...uniquePosts].reverse().find((p) => Boolean(p.postedAt));
-  const bestByKey = new Map<string, RawParsedOffer & NormalizedDeviceIdentity>();
 
-  for (const post of postsToParse) {
-    let activeSectionHeader = '';
-    const lines = post.text.split(/\r?\n/);
+  let offers =
+    recent7d.length > 0
+      ? collectOffersFromPostBatch(recent7d, source, role, latestWithDate?.postedAt)
+      : [];
 
-    for (const rawLine of lines) {
-      const line = rawLine.replace(/\u00A0/g, ' ').trim();
-      if (!line) continue;
-
-      const { price, titlePart } = extractPriceFromLine(line);
-
-      // Если строка без цены выглядит как заголовок линейки (например: "🔥 iPhone 16 Pro Max" или "MacBook Air M3"):
-      if (price === null) {
-        if (line.length <= 56 && !isExcludedNoiseLine(line)) {
-          const headerIdentity = normalizeModelLine(line);
-          if (headerIdentity && !headerIdentity.storage) {
-            activeSectionHeader = headerIdentity.model;
-          }
-        }
-        continue;
-      }
-
-      let identity = normalizeModelLine(titlePart) || normalizeModelLine(line);
-      if (!identity && activeSectionHeader) {
-        identity = normalizeModelLine(`${activeSectionHeader} ${titlePart}`);
-      }
-      if (!identity) continue;
-
-      const simVariant = extractSimVariant(line);
-      const candidate: RawParsedOffer & NormalizedDeviceIdentity = {
-        ...identity,
-        sourceId: source.id,
-        sourceName: source.name,
-        sourceRole: role,
-        rawTitle: line.slice(0, 180),
-        price,
-        postedAt: post.postedAt || latestWithDate?.postedAt,
-        simVariant,
-      };
-
-      const existing = bestByKey.get(identity.normalizedKey);
-      if (!existing) {
-        bestByKey.set(identity.normalizedKey, candidate);
-      } else {
-        // Если более свежий пост или в том же окне более выгодная цена конфигурации
-        const existingTs = existing.postedAt ? Date.parse(existing.postedAt) || 0 : 0;
-        const candTs = candidate.postedAt ? Date.parse(candidate.postedAt) || 0 : 0;
-        const isSameDayOrNewer = candTs >= existingTs - 12 * 3600 * 1000;
-        if (candTs > existingTs + 24 * 3600 * 1000 || (isSameDayOrNewer && candidate.price < existing.price)) {
-          bestByKey.set(identity.normalizedKey, candidate);
-        }
-      }
-    }
+  // Если свежие посты за 7 дней не содержали прайса (например, информационный пост о графике работы),
+  // расширяем окно на весь хвост ленты (до 35 сообщений)
+  if (offers.length === 0 && tailPosts.length > 0) {
+    offers = collectOffersFromPostBatch(tailPosts, source, role, latestWithDate?.postedAt);
   }
 
   return {
-    offers: Array.from(bestByKey.values()),
+    offers,
     lastPostDate: latestWithDate?.postedAt,
   };
 }
@@ -182,6 +214,7 @@ export async function parseTelegramSource(
   const url = `https://t.me/s/${username}`;
   let lastErr: unknown = null;
   let html = '';
+  let finalResponseUrl = url;
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -210,6 +243,7 @@ export async function parseTelegramSource(
         };
       }
 
+      finalResponseUrl = response.url || url;
       html = await response.text();
       lastErr = null;
       break;
@@ -235,13 +269,16 @@ export async function parseTelegramSource(
     const { offers, lastPostDate } = parseTelegramChannelHtml(html, source, role);
 
     if (offers.length === 0 && !html.includes('tgme_widget_message')) {
+      const redirectedOffWebFeed = !/\/s\/[A-Za-z0-9_]+/i.test(finalResponseUrl);
       return {
         source,
         role,
         ok: false,
         offers: [],
         lastPostDate,
-        error: 'Публичный предпросмотр канала недоступен или пуст',
+        error: redirectedOffWebFeed
+          ? 'Канал закрыл публичный веб-предпросмотр t.me/s/ (лента недоступна без входа)'
+          : 'Публичный предпросмотр канала недоступен или пуст',
       };
     }
 
@@ -258,7 +295,7 @@ export async function parseTelegramSource(
       role,
       ok: false,
       offers: [],
-      error: err instanceof Error ? err.message : 'Ошибка сети при обращении к t.me',
+      error: err instanceof Error ? err.message : 'Ошибка разбора HTML Telegram',
     };
   }
 }

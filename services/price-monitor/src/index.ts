@@ -1,7 +1,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { parseTelegramSource } from './parsers/telegramParser';
+import {
+  normalizeTelegramUsername,
+  parseTelegramSource,
+} from './parsers/telegramParser';
 import { parseWebsiteSource } from './parsers/websiteParser';
+import { validateExternalWebsiteUrlSyntax } from './ssrfGuard';
 import type {
   CompetitorOfferDetail,
   MarketPricesSnapshot,
@@ -32,6 +36,8 @@ export const OUTPUT_JSON_PATH = process.env.PRICE_MONITOR_OUTPUT_PATH
 export const MIRROR_OUTPUT_JSON_PATH = process.env.PRICE_MONITOR_MIRROR_OUTPUT_PATH
   ? path.resolve(process.env.PRICE_MONITOR_MIRROR_OUTPUT_PATH)
   : '';
+
+export const MAX_CONFIGURED_SOURCES_PER_ROLE = 50;
 
 const DEFAULT_SOURCES: SourcesConfigFile = {
   suppliers: [
@@ -96,32 +102,109 @@ const DEFAULT_SOURCES: SourcesConfigFile = {
   ],
 };
 
+function isLikelyUrlScheme(target: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(target);
+}
+
+function isTelegramUrl(target: string): boolean {
+  return /^https?:\/\/(?:www\.)?t\.me\//i.test(target);
+}
+
+export function validateSourcesPayload(
+  raw: unknown,
+): { ok: true } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      error: 'Ожидался JSON-объект со списками suppliers и competitors',
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of ['suppliers', 'competitors'] as const) {
+    const list = obj[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      return { ok: false, error: `Поле ${key} должно быть массивом источников` };
+    }
+    if (list.length > MAX_CONFIGURED_SOURCES_PER_ROLE) {
+      return {
+        ok: false,
+        error: `Превышен лимит источников в группе ${key} (максимум ${MAX_CONFIGURED_SOURCES_PER_ROLE})`,
+      };
+    }
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return { ok: false, error: 'Некорректный формат элемента источника' };
+      }
+      const item = entry as Record<string, unknown>;
+      const target = String(item.target ?? '').trim();
+      if (!target) {
+        return { ok: false, error: 'Укажите адрес сайта или @канал Telegram' };
+      }
+      const isWebsite =
+        item.type === 'website' || (isLikelyUrlScheme(target) && !isTelegramUrl(target));
+      if (isWebsite) {
+        const urlCheck = validateExternalWebsiteUrlSyntax(target);
+        if (!urlCheck.ok) {
+          return { ok: false, error: urlCheck.error };
+        }
+      } else {
+        const username = normalizeTelegramUsername(target);
+        if (!username || username.length < 3 || username.length > 64) {
+          return {
+            ok: false,
+            error: `Некорректный username Telegram-канала: ${target}`,
+          };
+        }
+      }
+    }
+  }
+  return { ok: true };
+}
+
 function sanitizeSourceItem(raw: unknown): PriceSourceConfig | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const target = String(obj.target ?? '').trim();
   if (!target) return null;
 
-  const type = obj.type === 'website' || /^https?:\/\//i.test(target) ? 'website' : 'telegram';
+  const isWebsite =
+    obj.type === 'website' || (isLikelyUrlScheme(target) && !isTelegramUrl(target));
+  const type = isWebsite ? 'website' : 'telegram';
+
+  let normalizedTarget = target;
+  if (type === 'website') {
+    const check = validateExternalWebsiteUrlSyntax(target);
+    if (!check.ok) return null;
+    normalizedTarget = check.url.toString();
+  } else {
+    const username = normalizeTelegramUsername(target);
+    if (!username || username.length < 3 || username.length > 64) return null;
+    normalizedTarget = `@${username}`;
+  }
+
   const rawId = String(obj.id ?? '')
     .trim()
-    .replace(/[^A-Za-z0-9_-]/g, '');
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 64);
   const derivedId =
     rawId ||
     (type === 'telegram'
-      ? target.replace(/^@+/, '').replace(/^https?:\/\/t\.me\/(?:s\/)?/i, '')
-      : target.replace(/^https?:\/\/(?:www\.)?/i, '').split(/[/.]/)[0]) ||
+      ? normalizedTarget.replace(/^@+/, '')
+      : normalizedTarget.replace(/^https?:\/\/(?:www\.)?/i, '').split(/[/.]/)[0]) ||
     `src_${Date.now()}`;
 
   const name =
-    String(obj.name ?? '').trim() ||
+    String(obj.name ?? '')
+      .trim()
+      .slice(0, 80) ||
     (type === 'telegram' ? `@${derivedId.replace(/^@+/, '')}` : derivedId);
 
   return {
     id: derivedId,
     name,
     type,
-    target,
+    target: normalizedTarget,
     enabled: obj.enabled !== false,
   };
 }
@@ -137,9 +220,11 @@ export function normalizeSourcesConfig(raw: unknown): SourcesConfigFile {
     : DEFAULT_SOURCES.competitors;
 
   const suppliers = rawSuppliers
+    .slice(0, MAX_CONFIGURED_SOURCES_PER_ROLE)
     .map(sanitizeSourceItem)
     .filter((s): s is PriceSourceConfig => Boolean(s));
   const competitors = rawCompetitors
+    .slice(0, MAX_CONFIGURED_SOURCES_PER_ROLE)
     .map(sanitizeSourceItem)
     .filter((s): s is PriceSourceConfig => Boolean(s));
 
@@ -253,7 +338,6 @@ export function aggregateSourceResults(
     });
   }
 
-  // Добавляем отключённые источники в sourcesStatus, чтобы CRM видела полный список (8 источников)
   if (allSources) {
     const appendDisabled = (list: PriceSourceConfig[], role: SourceRole) => {
       for (const src of list) {
@@ -425,7 +509,6 @@ export async function runPriceMonitorParse(options?: {
     else websiteTasks.push(parseSingleConfiguredSource(comp, 'competitor'));
   }
 
-  // Опрашиваем Telegram-каналы попарно (concurrency = 2) с небольшой паузой, чтобы t.me не сбрасывал параллельные TLS-соединения
   const runTelegramControlled = async (): Promise<SourceParseResult[]> => {
     const out: SourceParseResult[] = [];
     for (let i = 0; i < telegramQueue.length; i += 2) {
@@ -468,7 +551,6 @@ export async function runPriceMonitorParse(options?: {
 
   const snapshot = aggregateSourceResults(results, sources);
 
-  // Защита от затирания рабочего снимка при полном отсутствии интернета на сервере
   const existing = readExistingMarketPricesSnapshot(outputPath);
   if (snapshot.items.length === 0 && existing && existing.items.length > 0) {
     const preserved: MarketPricesSnapshot = {
