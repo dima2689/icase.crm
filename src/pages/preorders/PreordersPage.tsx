@@ -536,31 +536,61 @@ export function PreordersPage({
               <Tabs.List style={{ flexWrap: 'nowrap', gap: 6 }}>
                 <Tabs.Tab value="all">
                   Все{' '}
-                  <Badge size="xs" ml={4} variant="light" color="gray" className="tabular-nums">
+                  <Badge
+                    size="xs"
+                    ml={4}
+                    variant={activeTab === 'all' ? 'white' : 'light'}
+                    color={activeTab === 'all' ? 'blue' : 'gray'}
+                    className="tabular-nums"
+                  >
                     {tabCounts.all}
                   </Badge>
                 </Tabs.Tab>
                 <Tabs.Tab value="waiting">
                   В пути / Ожидает{' '}
-                  <Badge size="xs" ml={4} variant="light" color="orange" className="tabular-nums">
+                  <Badge
+                    size="xs"
+                    ml={4}
+                    variant={activeTab === 'waiting' ? 'white' : 'light'}
+                    color={activeTab === 'waiting' ? 'blue' : 'orange'}
+                    className="tabular-nums"
+                  >
                     {tabCounts.waiting}
                   </Badge>
                 </Tabs.Tab>
                 <Tabs.Tab value="arrived">
                   Готов к выдаче{' '}
-                  <Badge size="xs" ml={4} variant="light" color="teal" className="tabular-nums">
+                  <Badge
+                    size="xs"
+                    ml={4}
+                    variant={activeTab === 'arrived' ? 'white' : 'light'}
+                    color={activeTab === 'arrived' ? 'blue' : 'teal'}
+                    className="tabular-nums"
+                  >
                     {tabCounts.arrived}
                   </Badge>
                 </Tabs.Tab>
                 <Tabs.Tab value="done">
                   Выдан{' '}
-                  <Badge size="xs" ml={4} variant="light" color="blue" className="tabular-nums">
+                  <Badge
+                    size="xs"
+                    ml={4}
+                    variant={activeTab === 'done' ? 'white' : 'light'}
+                    color="blue"
+                    className="tabular-nums"
+                  >
                     {tabCounts.done}
                   </Badge>
                 </Tabs.Tab>
                 <Tabs.Tab value="cancelled">
                   Отменён{' '}
-                  <Badge size="xs" ml={4} variant="light" color="gray" className="tabular-nums">
+                  <Badge
+                    size="xs"
+                    ml={4}
+                    variant={activeTab === 'cancelled' ? 'white' : 'light'}
+                    color={activeTab === 'cancelled' ? 'blue' : 'gray'}
+                    className="tabular-nums"
+                  >
                     {tabCounts.cancelled}
                   </Badge>
                 </Tabs.Tab>

@@ -446,10 +446,11 @@ body,
   border-radius: var(--mantine-radius-md, 8px);
 }
 
-/* ── Боковое меню AppShell.Navbar: строгая 3-секционная flex-колонка и плавный скролл разделов ── */
+/* ── Боковое меню AppShell.Navbar: строгая flex-колонка строго ниже AppShell.Header и плавный скролл разделов ── */
 .crm-app-navbar {
   display: flex;
   flex-direction: column;
+  top: var(--app-shell-header-offset, var(--app-shell-header-height, 64px));
   height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
   max-height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
   min-height: 0;
@@ -606,8 +607,24 @@ body,
 }
 
 .crm-pill-bar__pill[data-active="true"] .crm-pill-bar__count {
-  background-color: rgba(255, 255, 255, 0.2);
-  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #0F172A;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="blue"] .crm-pill-bar__count {
+  color: #1D4ED8;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="teal"] .crm-pill-bar__count {
+  color: #0F766E;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="orange"] .crm-pill-bar__count {
+  color: #C2410C;
+}
+
+.crm-pill-bar__pill[data-active="true"][data-accent="red"] .crm-pill-bar__count {
+  color: #B91C1C;
 }
 
 .crm-pill-bar__edge {

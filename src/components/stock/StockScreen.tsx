@@ -73,7 +73,8 @@ import {
 import { stockRowToPrintData } from '../../services/printing/presets';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { printByTemplateType } from '../../services/printing/printEngine';
-import { useSetStockUnitStatus, useStockDocuments, useStockList } from '../../api/stock';
+import { useSetStockUnitStatus, useStockDocumentsCount, useStockList } from '../../api/stock';
+import { canonicalCategoryMergeKey, normalizeCatalogCategoryLabel } from '../../utils/categoryLabel';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
 import { clearPersistedState, usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
@@ -371,7 +372,7 @@ export function StockScreen({
   ]);
   const [priceImportOpened, setPriceImportOpened] = useState(false);
   const [stockTab, setStockTab] = usePersistedState<'products' | 'services' | 'documents'>('crm_page_stock_tab', 'products');
-  const stockDocsCountQuery = useStockDocuments(staff, true);
+  const stockDocsCountQuery = useStockDocumentsCount(true);
   const { services: allCatalogServices } = useServicesCatalog();
   const [telegramPublishRow, setTelegramPublishRow] = useState<StockRow | null>(null);
   const [telegramInjectedFile, setTelegramInjectedFile] = useState<File | null>(null);
@@ -602,6 +603,32 @@ export function StockScreen({
   );
 
   // Карточки из каталога (products), у которых сейчас 0 шт. и нет активных/проданных строк на складе
+  const mergedCategoryGroups = useMemo(() => {
+    const list: Array<{ primaryId: string; label: string }> = [];
+    const primaryByKey = new Map<string, string>();
+    const idsByPrimary = new Map<string, Set<string>>();
+    const primaryByMember = new Map<string, string>();
+
+    for (const c of categories) {
+      const cid = String(c.id ?? '').trim();
+      const label = normalizeCatalogCategoryLabel(c.name) || 'Категория';
+      if (!cid) continue;
+      const key = canonicalCategoryMergeKey(label) || cid;
+      let primaryId = primaryByKey.get(key);
+      if (!primaryId) {
+        primaryId = cid;
+        primaryByKey.set(key, primaryId);
+        idsByPrimary.set(primaryId, new Set([cid]));
+        list.push({ primaryId, label });
+      } else {
+        idsByPrimary.get(primaryId)?.add(cid);
+      }
+      primaryByMember.set(cid, primaryId);
+    }
+
+    return { list, idsByPrimary, primaryByMember };
+  }, [categories]);
+
   const zeroStockProducts = useMemo(() => {
     const activeProductIds = new Set<string>();
     for (const r of rows) {
@@ -612,10 +639,15 @@ export function StockScreen({
     return products.filter((p) => {
       if (!p.id || !p.name || activeProductIds.has(String(p.id))) return false;
       if (p.name.startsWith('Trade-in по ')) return false;
-      if (categoryFilter !== 'all' && String(p.categoryId) !== categoryFilter) return false;
+      if (
+        categoryFilter !== 'all' &&
+        !(mergedCategoryGroups.idsByPrimary.get(categoryFilter)?.has(String(p.categoryId)) ?? String(p.categoryId) === categoryFilter)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [products, rows, categoryFilter]);
+  }, [products, rows, categoryFilter, mergedCategoryGroups]);
 
   const matchingZeroStockProducts = useMemo(() => {
     const q = debouncedSearch.trim();
@@ -670,7 +702,12 @@ export function StockScreen({
     const countsByWh = new Map<string, number>();
     let totalCount = 0;
     for (const r of rows) {
-      if (categoryFilter !== 'all' && String(r.categoryId) !== categoryFilter) continue;
+      if (
+        categoryFilter !== 'all' &&
+        !(mergedCategoryGroups.idsByPrimary.get(categoryFilter)?.has(String(r.categoryId)) ?? String(r.categoryId) === categoryFilter)
+      ) {
+        continue;
+      }
       if (conditionFilter !== 'all' && r.conditionKind !== conditionFilter) continue;
       if (statusFilter !== 'all' && String(r.status) !== statusFilter) continue;
       const units = r.status === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
@@ -717,10 +754,10 @@ export function StockScreen({
         };
       }),
     ];
-  }, [warehouses, warehouseFilter, rows, categoryFilter, conditionFilter, statusFilter]);
+  }, [warehouses, warehouseFilter, rows, categoryFilter, conditionFilter, statusFilter, mergedCategoryGroups]);
 
   const categoryPillItems = useMemo<HorizontalPillItem[]>(() => {
-    const countsByCat = new Map<string, number>();
+    const countsByPrimary = new Map<string, number>();
     let totalCount = 0;
     for (const r of rows) {
       if (warehouseFilter !== 'all' && r.warehouseId !== warehouseFilter) continue;
@@ -729,18 +766,19 @@ export function StockScreen({
       const units = r.status === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
       totalCount += units;
       const cid = String(r.categoryId);
-      countsByCat.set(cid, (countsByCat.get(cid) ?? 0) + units);
+      const primaryId = mergedCategoryGroups.primaryByMember.get(cid) ?? cid;
+      countsByPrimary.set(primaryId, (countsByPrimary.get(primaryId) ?? 0) + units);
     }
 
     return [
       { value: 'all', label: 'Все', count: totalCount },
-      ...categories.map((c) => ({
-        value: String(c.id),
-        label: c.name,
-        count: countsByCat.get(String(c.id)) ?? 0,
+      ...mergedCategoryGroups.list.map((g) => ({
+        value: g.primaryId,
+        label: g.label,
+        count: countsByPrimary.get(g.primaryId) ?? 0,
       })),
     ];
-  }, [categories, rows, warehouseFilter, conditionFilter, statusFilter]);
+  }, [mergedCategoryGroups, rows, warehouseFilter, conditionFilter, statusFilter]);
 
   const statusPillItems = useMemo<HorizontalPillItem[]>(() => {
     const counts: Record<string, number> = {
@@ -752,9 +790,15 @@ export function StockScreen({
       in_transit: 0,
       all: 0,
     };
+    const activeCatSet = categoryFilter !== 'all' ? mergedCategoryGroups.idsByPrimary.get(categoryFilter) : null;
     for (const r of rows) {
       if (warehouseFilter !== 'all' && r.warehouseId !== warehouseFilter) continue;
-      if (categoryFilter !== 'all' && String(r.categoryId) !== categoryFilter) continue;
+      if (
+        categoryFilter !== 'all' &&
+        !(activeCatSet ? activeCatSet.has(String(r.categoryId)) : String(r.categoryId) === categoryFilter)
+      ) {
+        continue;
+      }
       if (conditionFilter !== 'all' && r.conditionKind !== conditionFilter) continue;
       const st = String(r.status);
       const units = st === 'in_stock' ? Math.max(0, r.qty) : Math.max(1, r.qty);
@@ -776,7 +820,7 @@ export function StockScreen({
     }
     pills.push({ value: 'all', label: 'Все', count: counts.all });
     return pills;
-  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter]);
+  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, mergedCategoryGroups]);
 
   const activeTurnoverCount = (ageFilter !== 'all' ? 1 : 0) + (showZeroCatalog ? 1 : 0);
   const turnoverBadgeColor =
@@ -803,7 +847,10 @@ export function StockScreen({
       if (warehouseFilter !== 'all' && row.warehouseId !== warehouseFilter) {
         return false;
       }
-      if (categoryFilter !== 'all' && row.categoryId !== categoryFilter) {
+      if (
+        categoryFilter !== 'all' &&
+        !(mergedCategoryGroups.idsByPrimary.get(categoryFilter)?.has(String(row.categoryId)) ?? row.categoryId === categoryFilter)
+      ) {
         return false;
       }
       if (conditionFilter !== 'all' && row.conditionKind !== conditionFilter) {
@@ -856,7 +903,7 @@ export function StockScreen({
 
       return true;
     });
-  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, debouncedSearch]);
+  }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, debouncedSearch, mergedCategoryGroups]);
 
   const deadStockCounts = useMemo(() => {
     let aging30Count = 0;
@@ -1849,7 +1896,10 @@ export function StockScreen({
             },
             {
               value: 'documents',
-              label: `Накладные (${stockDocsCountQuery.data?.length ?? 0})`,
+              label:
+                stockDocsCountQuery.data !== undefined
+                  ? `Накладные (${stockDocsCountQuery.data})`
+                  : 'Накладные',
             },
           ]}
         />

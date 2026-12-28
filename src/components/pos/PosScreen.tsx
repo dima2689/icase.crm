@@ -7,6 +7,7 @@ import {
 import { getVisibleDictionaryItems, useModuleConfig } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags';
 import { HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal } from '../../core/ui';
+import { canonicalCategoryMergeKey, normalizeCatalogCategoryLabel } from '../../utils/categoryLabel';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -896,43 +897,77 @@ export function PosScreen({
         : debouncedSearchQuery;
   const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
 
-  const posCategoryOptions = useMemo<HorizontalPillItem[]>(() => {
-    const seen = new Map<string, string>();
-    const counts = new Map<string, number>();
+  const posCategoryModel = useMemo(() => {
+    const groups: Array<{ primaryId: string; label: string }> = [];
+    const primaryByKey = new Map<string, string>();
+    const memberIdsByPrimary = new Map<string, Set<string>>();
+    const primaryByMember = new Map<string, string>();
+    const countsByPrimary = new Map<string, number>();
     let totalCount = 0;
+
     for (const it of catalogItems) {
       if (it.kind !== 'product') continue;
       const cid = String(it.categoryId ?? '').trim();
-      const cname = String(it.categoryName ?? '').trim();
-      if (cid && cname && !seen.has(cid)) {
-        seen.set(cid, cname);
+      const cname = normalizeCatalogCategoryLabel(it.categoryName);
+      if (cid && cname) {
+        const key = canonicalCategoryMergeKey(cname) || cid;
+        let primaryId = primaryByKey.get(key);
+        if (!primaryId) {
+          primaryId = cid;
+          primaryByKey.set(key, primaryId);
+          memberIdsByPrimary.set(primaryId, new Set([cid]));
+          groups.push({ primaryId, label: cname });
+        } else {
+          memberIdsByPrimary.get(primaryId)?.add(cid);
+        }
+        primaryByMember.set(cid, primaryId);
       }
+
       if (quickFilter !== 'all' && it.filterGroup !== quickFilter) continue;
       const units = Math.max(1, it.availableQty ?? 1);
       totalCount += units;
       if (cid) {
-        counts.set(cid, (counts.get(cid) ?? 0) + units);
+        const pId = primaryByMember.get(cid) ?? cid;
+        countsByPrimary.set(pId, (countsByPrimary.get(pId) ?? 0) + units);
       }
     }
-    return [
+
+    const activePrimarySelection =
+      selectedCategory === 'all'
+        ? 'all'
+        : (primaryByMember.get(selectedCategory) ?? selectedCategory);
+
+    const pills: HorizontalPillItem[] = [
       { value: 'all', label: 'Все', count: totalCount },
-      ...Array.from(seen.entries()).map(([value, label]) => ({
-        value,
-        label,
-        count: counts.get(value) ?? 0,
-      })),
+      ...groups
+        .map((g) => ({
+          value: g.primaryId,
+          label: g.label,
+          count: countsByPrimary.get(g.primaryId) ?? 0,
+        }))
+        .filter((opt) => opt.count > 0 || opt.value === activePrimarySelection),
     ];
-  }, [catalogItems, quickFilter]);
+
+    return {
+      options: pills,
+      memberIdsByPrimary,
+      primaryByMember,
+    };
+  }, [catalogItems, quickFilter, selectedCategory]);
+
+  const posCategoryOptions = posCategoryModel.options;
 
   useEffect(() => {
-    if (
-      selectedCategory !== 'all' &&
-      posCategoryOptions.length > 1 &&
-      !posCategoryOptions.some((opt) => opt.value === selectedCategory)
-    ) {
+    if (selectedCategory === 'all' || posCategoryOptions.length <= 1) return;
+    const mappedPrimary = posCategoryModel.primaryByMember.get(selectedCategory);
+    if (mappedPrimary && mappedPrimary !== selectedCategory) {
+      setSelectedCategory(mappedPrimary);
+      return;
+    }
+    if (!posCategoryOptions.some((opt) => opt.value === selectedCategory)) {
       setSelectedCategory('all');
     }
-  }, [posCategoryOptions, selectedCategory, setSelectedCategory]);
+  }, [posCategoryModel.primaryByMember, posCategoryOptions, selectedCategory, setSelectedCategory]);
 
   const catalogSearchOutcome = useMemo(() => {
     const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, effectiveCatalogSearchQuery);
@@ -940,15 +975,22 @@ export function PosScreen({
       quickFilter === 'all'
         ? outcome.items
         : outcome.items.filter((item) => item.filterGroup === quickFilter);
+    const activeCatSet =
+      selectedCategory !== 'all'
+        ? posCategoryModel.memberIdsByPrimary.get(selectedCategory) ?? null
+        : null;
     const filtered =
       selectedCategory === 'all' || quickFilter === 'services'
         ? byTab
-        : byTab.filter((item) => String(item.categoryId ?? '') === String(selectedCategory));
+        : byTab.filter((item) => {
+            const itemCid = String(item.categoryId ?? '');
+            return activeCatSet ? activeCatSet.has(itemCid) : itemCid === String(selectedCategory);
+          });
     return {
       items: filtered,
       correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
     };
-  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter, selectedCategory]);
+  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter, selectedCategory, posCategoryModel.memberIdsByPrimary]);
 
   const visibleCatalog = catalogSearchOutcome.items;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
@@ -3345,11 +3387,12 @@ export function PosScreen({
               <Group gap="xs" align="center" wrap="nowrap" data-testid="pos-catalog-top-toolbar">
                 <TextInput
                   ref={searchInputRef}
+                  className="crm-stock-search-input"
                   style={{ flex: 1, minWidth: 0 }}
                   size="sm"
                   placeholder="Модель, штрихкод или IMEI…"
                   leftSection={<Search size={16} color="#2563EB" />}
-                  rightSectionWidth={searchQuery ? 74 : 42}
+                  rightSectionWidth={isBelowDesktop ? (searchQuery ? 30 : 4) : searchQuery ? 74 : 42}
                   styles={{ input: { height: 36, minHeight: 36 } }}
                   rightSection={
                     <Group gap={4} wrap="nowrap">
@@ -3491,11 +3534,14 @@ export function PosScreen({
               <Group
                 justify="space-between"
                 align="center"
-                wrap="nowrap"
+                wrap={isMobile ? 'wrap' : 'nowrap'}
                 gap="xs"
                 data-testid="pos-catalog-filter-toolbar"
               >
-                <Box className="pos-filter-scroll" style={{ flex: 1, minWidth: 0 }}>
+                <Box
+                  className="pos-filter-scroll"
+                  style={{ flex: isMobile ? '1 1 100%' : '1 1 0%', minWidth: 0 }}
+                >
                   <SegmentedControl
                     size="sm"
                     radius="md"

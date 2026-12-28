@@ -2,6 +2,7 @@ import {
   cleanScannedSerialOrImei,
   recordPosSaleManualSerials,
 } from '../services/posSerialPromptConfig';
+import { normalizeCatalogCategoryLabel } from '../utils/categoryLabel';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
@@ -228,7 +229,7 @@ export async function fetchPointCatalogAndStock(
   for (const raw of (catRes.data ?? []) as Array<Record<string, unknown>>) {
     categoryMap.set(String(raw.id), {
       id: String(raw.id),
-      name: String(raw.name ?? ''),
+      name: normalizeCatalogCategoryLabel(String(raw.name ?? '')),
       parent_id: raw.parent_id != null ? String(raw.parent_id) : '',
       is_device: Boolean(raw.is_device),
       is_used: Boolean(raw.is_used),
@@ -863,7 +864,7 @@ export async function fetchPosCategories(): Promise<PosCategoryOption[]> {
   return ((data ?? []) as Array<Record<string, unknown>>)
     .map((row) => ({
       id: String(row.id ?? '').trim(),
-      name: String(row.name ?? '').trim(),
+      name: normalizeCatalogCategoryLabel(String(row.name ?? '')),
       parentId: row.parent_id != null && String(row.parent_id).trim() ? String(row.parent_id).trim() : null,
     }))
     .filter((cat) => cat.id.length > 0 && cat.name.length > 0);

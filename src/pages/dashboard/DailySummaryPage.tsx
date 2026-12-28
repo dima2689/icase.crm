@@ -723,8 +723,15 @@ export function DailySummaryPage({
       <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
         {/* KPI 1: Выручка сегодня + прогресс дневного плана */}
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Group justify="space-between" align="flex-start" wrap="nowrap" mb={4}>
-            <Text size="11px" fw={700} c="dimmed" tt="uppercase" lineClamp={1}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
+            <Text
+              size={isMobile ? '10px' : '11px'}
+              fw={700}
+              c="dimmed"
+              tt="uppercase"
+              lh={1.2}
+              style={{ letterSpacing: isMobile ? '-0.02em' : undefined }}
+            >
               Выручка сегодня
             </Text>
             <ThemeIcon size={26} radius="md" variant="light" color="blue">

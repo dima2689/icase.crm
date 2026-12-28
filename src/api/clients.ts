@@ -14,6 +14,172 @@ import {
 } from '../utils/barcodeClassifier';
 import { buildLayoutVariants } from '../utils/keyboardLayout';
 import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
+import { parsePreorderNote } from './preorders';
+
+export interface PreorderFoldedCreditEntry {
+  id: string;
+  num: string;
+  customerId: string;
+  priceKopeks: number;
+  depositPaidKopeks: number;
+  directSaleId: string;
+  fulfilledSaleId: string;
+  fulfilledSaleNum: string;
+}
+
+export interface PreorderSaleLookup {
+  byDirectSaleId: Map<string, PreorderFoldedCreditEntry>;
+  byFulfilledSaleId: Map<string, PreorderFoldedCreditEntry>;
+  byFulfilledSaleNum: Map<string, PreorderFoldedCreditEntry>;
+  byPreorderNum: Map<string, PreorderFoldedCreditEntry>;
+}
+
+const PREORDER_NUM_IN_ITEM_RE = /Предзаказ\s*№\s*(ПЗ-[A-Za-zА-Яа-яЁё0-9-]+)/iu;
+
+export function buildPreorderSaleLookup(
+  preordersRows: ReadonlyArray<Record<string, unknown>>,
+  cashOpsRows: ReadonlyArray<Record<string, unknown>>,
+): PreorderSaleLookup {
+  const depositByNum = new Map<string, number>();
+  for (const op of cashOpsRows) {
+    const ref = String(op.ref ?? '').trim();
+    if (!ref) continue;
+    const type = String(op.type ?? '');
+    if (type !== 'prepay' && type !== 'refund') continue;
+    const amtK = toKopeks(Number(op.amount ?? 0));
+    depositByNum.set(ref, (depositByNum.get(ref) ?? 0) + amtK);
+  }
+
+  const byDirectSaleId = new Map<string, PreorderFoldedCreditEntry>();
+  const byFulfilledSaleId = new Map<string, PreorderFoldedCreditEntry>();
+  const byFulfilledSaleNum = new Map<string, PreorderFoldedCreditEntry>();
+  const byPreorderNum = new Map<string, PreorderFoldedCreditEntry>();
+
+  for (const row of preordersRows) {
+    const status = String(row.status ?? 'waiting');
+    if (status === 'cancelled') continue;
+
+    const id = String(row.id ?? '').trim();
+    const num = String(row.num ?? '').trim();
+    const customerId = String(row.customer_id ?? '').trim();
+    const priceKopeks = Math.max(0, toKopeks(Number(row.price ?? 0)));
+    const depositPaidKopeks = Math.max(0, depositByNum.get(num) ?? 0);
+    const directSaleId = row.sale_id ? String(row.sale_id).trim() : '';
+    const { meta } = parsePreorderNote(String(row.note ?? ''));
+    const fulfilledSaleId = meta.fulfilledSaleId ? String(meta.fulfilledSaleId).trim() : '';
+    const fulfilledSaleNum = meta.fulfilledSaleNum ? String(meta.fulfilledSaleNum).trim() : '';
+
+    const entry: PreorderFoldedCreditEntry = {
+      id,
+      num,
+      customerId,
+      priceKopeks,
+      depositPaidKopeks,
+      directSaleId,
+      fulfilledSaleId,
+      fulfilledSaleNum,
+    };
+
+    if (num) byPreorderNum.set(num.toUpperCase(), entry);
+    if (directSaleId) byDirectSaleId.set(directSaleId, entry);
+    if (fulfilledSaleId) byFulfilledSaleId.set(fulfilledSaleId, entry);
+    if (fulfilledSaleNum) byFulfilledSaleNum.set(fulfilledSaleNum.toUpperCase(), entry);
+  }
+
+  return {
+    byDirectSaleId,
+    byFulfilledSaleId,
+    byFulfilledSaleNum,
+    byPreorderNum,
+  };
+}
+
+/**
+ * Восстанавливает зачтённую предоплату предзаказа, если чек выдачи был проведён через
+ * `create_pos_sale_once` (где предоплата сворачивается в `line_discount`/`discount`, оставляя `sales.total = 0 ₽`),
+ * и строго исключает двойной учёт для `preorder_sell` (где `sales.total` уже включает `method = 'prepaid'`).
+ */
+export function resolveSalePreorderFoldedDepositKopeks(params: {
+  saleId: string;
+  saleNum?: string;
+  saleTotalKopeks: number;
+  saleDiscountKopeks?: number;
+  tradeInKopeks?: number;
+  saleItems?: ReadonlyArray<Record<string, unknown>>;
+  lookup: PreorderSaleLookup;
+}): {
+  foldedDepositKopeks: number;
+  matchedPreorder: PreorderFoldedCreditEntry | null;
+} {
+  const {
+    saleId,
+    saleNum = '',
+    saleTotalKopeks,
+    saleDiscountKopeks = 0,
+    tradeInKopeks = 0,
+    saleItems = [],
+    lookup,
+  } = params;
+
+  const cleanSaleId = saleId.trim();
+  const cleanSaleNum = saleNum.trim().toUpperCase();
+
+  let itemMatchedPo: PreorderFoldedCreditEntry | null = null;
+  let totalLineDiscountKopeks = 0;
+  for (const it of saleItems) {
+    totalLineDiscountKopeks += Math.max(0, toKopeks(Number(it.line_discount ?? 0)));
+    if (!itemMatchedPo) {
+      const m = PREORDER_NUM_IN_ITEM_RE.exec(String(it.name ?? ''));
+      if (m && m[1]) {
+        itemMatchedPo = lookup.byPreorderNum.get(m[1].toUpperCase()) ?? null;
+      }
+    }
+  }
+
+  const directPo = cleanSaleId ? lookup.byDirectSaleId.get(cleanSaleId) ?? null : null;
+  const notePo =
+    (cleanSaleId ? lookup.byFulfilledSaleId.get(cleanSaleId) ?? null : null) ||
+    (cleanSaleNum ? lookup.byFulfilledSaleNum.get(cleanSaleNum) ?? null : null);
+
+  const po = directPo || notePo || itemMatchedPo;
+  if (!po) {
+    return { foldedDepositKopeks: 0, matchedPreorder: null };
+  }
+
+  const foldedDiscountSumKopeks = totalLineDiscountKopeks + Math.max(0, saleDiscountKopeks);
+
+  // В сценарии RPC `preorder_sell` (directSaleId === saleId) чек создаётся с полной ценой и без свёрнутой скидки
+  if (
+    directPo &&
+    directPo.directSaleId === cleanSaleId &&
+    foldedDiscountSumKopeks === 0 &&
+    saleTotalKopeks >= po.priceKopeks
+  ) {
+    return { foldedDepositKopeks: 0, matchedPreorder: po };
+  }
+
+  const priceGapKopeks = Math.max(0, po.priceKopeks - saleTotalKopeks - Math.max(0, tradeInKopeks));
+  if (po.depositPaidKopeks > 0) {
+    // Если в чеке уже учтена полная стоимость предзаказа без свёрнутой скидки — ничего не добавляем
+    if (foldedDiscountSumKopeks === 0 && priceGapKopeks === 0 && saleTotalKopeks >= po.depositPaidKopeks) {
+      return { foldedDepositKopeks: 0, matchedPreorder: po };
+    }
+    return { foldedDepositKopeks: po.depositPaidKopeks, matchedPreorder: po };
+  }
+
+  if (foldedDiscountSumKopeks > 0 && po.priceKopeks > 0) {
+    return {
+      foldedDepositKopeks: Math.min(foldedDiscountSumKopeks, po.priceKopeks),
+      matchedPreorder: po,
+    };
+  }
+
+  return {
+    foldedDepositKopeks: priceGapKopeks,
+    matchedPreorder: po,
+  };
+}
+
 import {
   canEditClientDiscount,
   canManageClient,
@@ -305,23 +471,35 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
   }
   if (customerRows.length === 0) return [];
 
-  // Параллельно загружаем сводную статистику и индекс IMEI с чанковой пагинацией >1000 строк
-  const [salesRows, saleItemsRows, returnsRows, repairsRows, dealsRows] = await Promise.all([
-    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-      supabase
-        .from('sales')
-        .select('id,customer_id,total,tradein_device,tradein_imei,tradein_amount,created_at')
-        .not('customer_id', 'is', null)
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-    ),
+  // Параллельно загружаем сводную статистику, предзаказы и индекс IMEI с чанковой пагинацией >1000 строк
+  const [salesRows, saleItemsRows, returnsRows, repairsRows, dealsRows, preordersRows, preorderCashRows] = await Promise.all([
+    (async () => {
+      try {
+        return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('sales')
+            .select('id,num,customer_id,status,discount,total,tradein_device,tradein_imei,tradein_amount,created_at')
+            .not('customer_id', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        );
+      } catch {
+        return safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+          supabase
+            .from('sales')
+            .select('id,customer_id,total,tradein_device,tradein_imei,tradein_amount,created_at')
+            .not('customer_id', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+        );
+      }
+    })(),
     (async () => {
       try {
         return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
           supabase
             .from('sale_items')
-            .select('sale_id,unit_id,serial')
-            .or('serial.not.is.null,unit_id.not.is.null')
+            .select('sale_id,unit_id,serial,name,line_discount')
             .order('id', { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
         );
@@ -359,7 +537,34 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
         .order('id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('preorders')
+        .select('id,num,customer_id,price,status,sale_id,note,created_at')
+        .neq('status', 'cancelled')
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('cash_ops')
+        .select('id,ref,type,amount')
+        .in('type', ['prepay', 'refund'])
+        .not('ref', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
   ]);
+
+  const preorderLookup = buildPreorderSaleLookup(preordersRows, preorderCashRows);
+  const saleItemsBySaleId = new Map<string, Array<Record<string, unknown>>>();
+  for (const item of saleItemsRows) {
+    const sid = String(item.sale_id ?? '');
+    if (!sid) continue;
+    const arr = saleItemsBySaleId.get(sid) ?? [];
+    arr.push(item);
+    saleItemsBySaleId.set(sid, arr);
+  }
 
   interface AggBucket {
     purchasesCount: number;
@@ -406,8 +611,21 @@ export async function fetchClientsList(): Promise<ClientRecord[]> {
     if (!sid || !cid) continue;
     saleToCustomer.set(sid, cid);
     const b = ensureBucket(cid);
-    b.purchasesCount += 1;
-    b.salesKopeks += toKopeks(Number(s.total ?? 0));
+    const saleStatus = String(s.status ?? 'done');
+    if (saleStatus !== 'returned') {
+      b.purchasesCount += 1;
+    }
+    const rawSaleTotalK = toKopeks(Number(s.total ?? 0));
+    const { foldedDepositKopeks } = resolveSalePreorderFoldedDepositKopeks({
+      saleId: sid,
+      saleNum: String(s.num ?? ''),
+      saleTotalKopeks: rawSaleTotalK,
+      saleDiscountKopeks: toKopeks(Number(s.discount ?? 0)),
+      tradeInKopeks: toKopeks(Number(s.tradein_amount ?? 0)),
+      saleItems: saleItemsBySaleId.get(sid) ?? [],
+      lookup: preorderLookup,
+    });
+    b.salesKopeks += rawSaleTotalK + foldedDepositKopeks;
     const tiDevice = String(s.tradein_device ?? '').trim();
     const tiImei = String(s.tradein_imei ?? '').trim();
     const tiAmt = Number(s.tradein_amount ?? 0);
@@ -548,7 +766,7 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
 
   const colsPromise = resolveAllowedColumns();
 
-  const [settingsRes, bonusRes, salesRows, repairsRows, dealsRows, allowedCols] =
+  const [settingsRes, bonusRes, salesRows, repairsRows, dealsRows, preordersRows, allowedCols] =
     await Promise.all([
       supabase
         .from('settings')
@@ -595,8 +813,31 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
           .order('created_at', { ascending: false })
           .limit(300),
       ),
+      safeRows(() =>
+        supabase
+          .from('preorders')
+          .select('id,num,customer_id,price,status,sale_id,note,created_at')
+          .eq('customer_id', clientId)
+          .neq('status', 'cancelled')
+          .limit(300),
+      ),
       colsPromise,
     ]);
+
+  const clientPoNums = Array.from(
+    new Set(preordersRows.map((p) => String(p.num ?? '').trim()).filter(Boolean)),
+  );
+  const clientPoCashRows =
+    clientPoNums.length > 0
+      ? await safeRows(() =>
+          supabase
+            .from('cash_ops')
+            .select('id,ref,type,amount')
+            .in('ref', clientPoNums)
+            .in('type', ['prepay', 'refund']),
+        )
+      : [];
+  const clientPreorderLookup = buildPreorderSaleLookup(preordersRows, clientPoCashRows);
 
   const defaultDeviceWarrantyMonths = Math.max(
     0,
@@ -716,16 +957,53 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
       statusRaw === 'returned' ? 'returned' : statusRaw === 'partial' ? 'partial' : 'done';
 
     const rawItems = itemsBySale.get(saleId) ?? [];
-    const items: ClientPurchaseItemRecord[] = rawItems.map((it) => {
+    const rawSaleTotalKopeks = toKopeks(Number(s.total ?? 0));
+    const rawSaleSubtotalKopeks = toKopeks(Number(s.subtotal ?? 0));
+    const rawSaleDiscountKopeks = toKopeks(Number(s.discount ?? 0));
+    const rawTradeInKopeks = toKopeks(Number(s.tradein_amount ?? 0));
+    const { foldedDepositKopeks, matchedPreorder } = resolveSalePreorderFoldedDepositKopeks({
+      saleId,
+      saleNum,
+      saleTotalKopeks: rawSaleTotalKopeks,
+      saleDiscountKopeks: rawSaleDiscountKopeks,
+      tradeInKopeks: rawTradeInKopeks,
+      saleItems: rawItems,
+      lookup: clientPreorderLookup,
+    });
+    let remainingFoldedItemCreditK = foldedDepositKopeks;
+
+    const items: ClientPurchaseItemRecord[] = rawItems.map((it, idx) => {
       const itemId = Number(it.id ?? 0);
       const unitId = it.unit_id ? String(it.unit_id) : null;
       const serial =
         String(it.serial ?? '').trim() || (unitId ? unitSerialFallback.get(unitId) ?? '' : '');
       const qty = Math.max(1, Number(it.qty ?? 1));
       const returnedQty = Math.min(qty, returnedQtyByItem.get(itemId) ?? 0);
-      const price = Number(it.price ?? 0);
-      const lineDiscount = Number(it.line_discount ?? 0);
-      const netAmount = fromKopeks(Math.max(0, toKopeks(price) * qty - toKopeks(lineDiscount)));
+      const rawPrice = Number(it.price ?? 0);
+      const rawLineDiscount = Number(it.line_discount ?? 0);
+      const rawLineDiscountK = Math.max(0, toKopeks(rawLineDiscount));
+      const itemNameStr = String(it.name ?? 'Позиция');
+      const isPreorderLine =
+        remainingFoldedItemCreditK > 0 &&
+        (rawItems.length === 1 ||
+          PREORDER_NUM_IN_ITEM_RE.test(itemNameStr) ||
+          (matchedPreorder !== null && idx === 0));
+
+      let restoredLineCreditK = 0;
+      if (isPreorderLine && remainingFoldedItemCreditK > 0) {
+        restoredLineCreditK = remainingFoldedItemCreditK;
+        remainingFoldedItemCreditK = 0;
+      }
+
+      const effectiveLineDiscountK = Math.max(0, rawLineDiscountK - restoredLineCreditK);
+      const rawGrossK = toKopeks(rawPrice) * qty;
+      const effectiveGrossK =
+        restoredLineCreditK > 0 && rawGrossK < restoredLineCreditK
+          ? rawGrossK + restoredLineCreditK
+          : rawGrossK;
+      const price = qty > 0 ? fromKopeks(Math.round(effectiveGrossK / qty)) : rawPrice;
+      const lineDiscount = fromKopeks(effectiveLineDiscountK);
+      const netAmount = fromKopeks(Math.max(0, effectiveGrossK - effectiveLineDiscountK));
 
       const rawWarranty = Number(it.warranty_months ?? 0) || 0;
       const warrantyMonths =
@@ -779,12 +1057,12 @@ export async function fetchClientHistory(clientId: string): Promise<ClientHistor
       num: saleNum,
       createdAt: soldAt,
       status: saleStatus,
-      subtotal: Number(s.subtotal ?? 0),
-      discount: Number(s.discount ?? 0),
+      subtotal: fromKopeks(rawSaleSubtotalKopeks + foldedDepositKopeks),
+      discount: fromKopeks(Math.max(0, rawSaleDiscountKopeks)),
       tradeInDevice: String(s.tradein_device ?? '').trim(),
       tradeInImei: String(s.tradein_imei ?? '').trim(),
       tradeInAmount: Number(s.tradein_amount ?? 0),
-      total: Number(s.total ?? 0),
+      total: fromKopeks(rawSaleTotalKopeks + foldedDepositKopeks),
       returnedAmount: fromKopeks(returnedAmountBySale.get(saleId) ?? 0),
       items,
     };

@@ -414,12 +414,17 @@ export function CrmAppShell({
             maxWidth: '100vw',
             minWidth: 0,
           },
-          header: { backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0' },
+          header: {
+            backgroundColor: '#FFFFFF',
+            borderBottom: '1px solid #E2E8F0',
+            zIndex: 122,
+          },
           navbar: {
             backgroundColor: '#FFFFFF',
             borderRight: '1px solid #E2E8F0',
             display: 'flex',
             flexDirection: 'column',
+            top: 'var(--app-shell-header-offset, var(--app-shell-header-height, 64px))',
             height:
               'calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)))',
             maxHeight:
@@ -682,11 +687,11 @@ export function CrmAppShell({
             onClick={closeMobileNav}
             style={{
               position: 'fixed',
-              top: 'var(--app-shell-header-offset, 64px)',
+              top: 'var(--app-shell-header-offset, var(--app-shell-header-height, 64px))',
               left: 0,
               right: 0,
               bottom: 0,
-              zIndex: 120,
+              zIndex: 119,
               backgroundColor: 'rgba(15, 23, 42, 0.38)',
               backdropFilter: 'blur(1.5px)',
               WebkitBackdropFilter: 'blur(1.5px)',
@@ -761,7 +766,7 @@ export function CrmAppShell({
               minHeight: 0,
             }}
           >
-            <Stack gap={2} px={8} py={6}>
+            <Stack gap={2} px={8} pt={isTablet ? 12 : 6} pb={isTablet ? 16 : 6}>
               {visibleSections.map((sec) => {
                 const isActive = isNavSectionActive(sec.key, effectiveRoutePath);
                 const sectionHref = `/#${sec.key}`;

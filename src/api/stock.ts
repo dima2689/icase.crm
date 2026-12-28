@@ -6,6 +6,7 @@ import {
   extractColorFromText,
   extractStorageFromText,
 } from '../services/stock/tacDatabase';
+import { normalizeCatalogCategoryLabel } from '../utils/categoryLabel';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -245,7 +246,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
 
   const categories: CategoryRecord[] = ((catRes.data ?? []) as Array<Record<string, unknown>>).map((c) => ({
     id: String(c.id),
-    name: String(c.name ?? 'Категория'),
+    name: normalizeCatalogCategoryLabel(String(c.name ?? 'Категория')) || 'Категория',
     parentId: c.parent_id ? String(c.parent_id) : null,
     isDevice: Boolean(c.is_device),
     isUsed: Boolean(c.is_used),
@@ -2217,6 +2218,31 @@ export async function fetchStockDocuments(staff: StaffProfile): Promise<StockDoc
       totalCost: allowCost ? totalCostKopeks / 100 : null,
       lines: docLines,
     };
+  });
+}
+
+export async function fetchStockDocumentsCount(): Promise<number> {
+  const rows = await fetchAllPostgrestRows<Record<string, unknown>>(
+    (from, to) =>
+      supabase
+        .from('stock_docs')
+        .select('id')
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    { maxRows: 5000, context: 'stock_docs_count' },
+  );
+  return rows.length;
+}
+
+export function useStockDocumentsCount(enabled = true) {
+  const queryClient = useQueryClient();
+  const queryKey = ['stockDocs', 'count'] as const;
+  return useQuery({
+    queryKey,
+    queryFn: () => withOfflineQueryFallback(queryClient, queryKey, fetchStockDocumentsCount),
+    enabled,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

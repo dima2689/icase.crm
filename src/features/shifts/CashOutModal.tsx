@@ -489,13 +489,19 @@ export function CashOutModal({
         </Stack>
 
         <Box className="crm-sticky-modal-footer">
-          <Group justify="flex-end" grow={isMobile} gap="xs">
-            <Button variant="default" className="crm-touch-btn" onClick={onClose}>
+          <Group justify="flex-end" wrap="nowrap" gap="xs">
+            <Button
+              variant="default"
+              className="crm-touch-btn"
+              style={{ flex: isMobile ? '0 0 auto' : undefined }}
+              onClick={onClose}
+            >
               Отмена
             </Button>
             <Button
               type="submit"
               className="crm-touch-btn"
+              style={{ flex: isMobile ? '1 1 auto' : undefined, minWidth: 0 }}
               color={watchedType === 'encashment' ? 'blue' : 'orange'}
               loading={isSubmitting}
               disabled={!shift || !store || exceedsDrawer}
