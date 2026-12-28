@@ -126,8 +126,7 @@ export function QuickCreateModelModal({
         : null) ||
       (inferred?.matchedCategoryId && categoryIdSet.has(String(inferred.matchedCategoryId))
         ? String(inferred.matchedCategoryId)
-        : null) ||
-      (categoryOptions[0]?.value ? String(categoryOptions[0].value) : null);
+        : null);
 
     const resolvedBrand = (initialBrand?.trim() || parsedAttrs.brand || '').trim();
     const resolvedSerial = isDefaultSerializedDevice(

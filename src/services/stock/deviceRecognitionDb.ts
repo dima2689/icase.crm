@@ -1,4 +1,5 @@
-import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
+import { z } from 'zod';
+import { createStorageSlot } from '../../core/storage/createStorageSlot';
 import Fuse from 'fuse.js';
 import type { CategoryRecord, StockListResponse } from '../../api/types';
 
@@ -30,6 +31,9 @@ import {
 export const LEARNED_EAN_STORAGE_KEY = 'crm_learned_ean_map_v1';
 export const LEARNED_TAC_STORAGE_KEY = 'crm_learned_tac_map_v1';
 
+export const SIM_TYPE_VALUES = ['SIM + eSIM', 'eSIM', 'Dual SIM'] as const;
+export type DeviceSimType = (typeof SIM_TYPE_VALUES)[number];
+
 export interface LearnedEanEntry {
   code: string;
   codeType: 'ean' | 'mpn';
@@ -39,6 +43,7 @@ export interface LearnedEanEntry {
   brand: string;
   storage: string;
   color: string;
+  simType?: string;
   lastRetailPrice?: number;
   lastPurchasePrice?: number;
   updatedAt: string;
@@ -52,6 +57,7 @@ export interface LearnedTacEntry {
   brand: string;
   storage?: string;
   color?: string;
+  simType?: string;
   lastRetailPrice?: number;
   lastPurchasePrice?: number;
   updatedAt: string;
@@ -77,6 +83,7 @@ export interface DeviceLookupMatch {
   categoryId: string | null;
   storage: string;
   color: string;
+  simType?: string;
   retailPrice: number | null;
   purchasePrice: number | null;
   matchedProduct: CatalogProduct | null;
@@ -93,6 +100,7 @@ export interface LearnDeviceInput {
   brand?: string | null;
   storage?: string | null;
   color?: string | null;
+  simType?: string | null;
   retailPrice?: number | null;
   purchasePrice?: number | null;
 }
@@ -484,16 +492,90 @@ export function normalizeBoxCodeKey(raw: string): string {
   return String(raw ?? '').trim().replace(/\s+/g, '').toUpperCase();
 }
 
-export function loadLearnedEanMap(): LearnedEanMap {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(LEARNED_EAN_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return normalizeLearnedEanMap(parsed);
-  } catch {
-    return {};
+export function extractSimTypeFromText(rawText: string | null | undefined): DeviceSimType | '' {
+  const text = String(rawText ?? '').trim();
+  if (!text) return '';
+  if (/(?<![a-zа-яё0-9])(?:dual\s*sim|2\s*sim|2\s*nano[\s-]*sim|два\s*сим|две\s*sim)(?![a-zа-яё0-9])/iu.test(text)) {
+    return 'Dual SIM';
   }
+  if (/(?:^|[\s(/\-_])(?:ch|za)\/a(?=$|[\s)/\-_])/iu.test(text)) {
+    return 'Dual SIM';
+  }
+  if (/(?<![a-zа-яё0-9])(?:nano\s*sim\s*\+\s*esim|1\s*sim\s*\+\s*esim|sim\s*\+\s*esim|физ\.?\s*sim\s*\+\s*esim)(?![a-zа-яё0-9])/iu.test(text)) {
+    return 'SIM + eSIM';
+  }
+  if (/(?<![a-zа-яё0-9])(?:only\s*esim|esim\s*only|только\s*esim)(?![a-zа-яё0-9])/iu.test(text)) {
+    return 'eSIM';
+  }
+  if (/(?:^|[\s(/\-_])ll\/a(?=$|[\s)/\-_])/iu.test(text)) {
+    return 'eSIM';
+  }
+  if (/\besim\b/iu.test(text) && !/\bsim\s*\+/iu.test(text)) {
+    return 'eSIM';
+  }
+  return '';
+}
+
+export function isCellularSimDeviceModel(modelName: string, brand?: string | null): boolean {
+  const full = `${brand ?? ''} ${modelName ?? ''}`.toLowerCase();
+  if (!full.trim() || isAccessoryOrSparePartName(full)) return false;
+  if (/(?<![a-zа-яё0-9])(?:airpods|earpods|buds|macbook|imac|mac\s*mini|mac\s*studio|dyson|airwrap|supersonic|airstrait|playstation|ps5|ps4|xbox|nintendo|steam\s*deck|homepod|адаптер|кабель)(?![a-zа-яё0-9])/iu.test(full)) {
+    return false;
+  }
+  if (/\bwatch\b|(?<![a-zа-яё0-9])часы(?![a-zа-яё0-9])/iu.test(full)) {
+    return /\b(?:ultra|cellular|lte)\b/iu.test(full);
+  }
+  if (/\bipad\b|(?<![a-zа-яё0-9])планшет(?![a-zа-яё0-9])|\btab\b/iu.test(full)) {
+    return /\b(?:cellular|lte|5g|sim)\b/iu.test(full);
+  }
+  return /(?<![a-zа-яё0-9])(?:iphone|смартфон|телефон|galaxy\s*[sazmf]|z\s*fold|z\s*flip|pixel|xiaomi|redmi|poco|realme|oneplus|honor|huawei|nothing|cmf|oppo|vivo|tecno|infinix|motorola|zenfone|xperia)(?![a-zа-яё0-9])/iu.test(
+    full,
+  );
+}
+
+export function inferSimTypeFromMpnOrModel(params: {
+  mpnOrCode?: string | null;
+  modelName: string;
+  brand?: string | null;
+}): DeviceSimType | '' {
+  const { mpnOrCode, modelName, brand } = params;
+  const explicitFromName = extractSimTypeFromText(modelName);
+  if (explicitFromName) return explicitFromName;
+
+  const cleanCode = String(mpnOrCode ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/^1P(?=[A-Z0-9]{5})/i, '');
+
+  const cellular = isCellularSimDeviceModel(modelName, brand);
+
+  if (cleanCode) {
+    // Региональные суффиксы Apple Part Number (MYNK3LL/A, MYNK3CH/A, MYNK3ZA/A, MYNK3ZP/A)
+    if (/(?:LL\/A|[A-Z0-9]{5}LL)$/i.test(cleanCode)) {
+      if (cellular || /\b(?:iphone|ipad)\b/iu.test(modelName)) return 'eSIM';
+    }
+    if (/(?:(?:CH|ZA)\/A|[A-Z0-9]{5}(?:CH|ZA))$/i.test(cleanCode)) {
+      if (cellular || /\biphone\b/iu.test(modelName)) return 'Dual SIM';
+    }
+    if (/^[A-Z0-9]{5}[A-Z]{1,2}\/A$/i.test(cleanCode) && cellular) {
+      return 'SIM + eSIM';
+    }
+    // Samsung MPN (SM-S928B/DS, SM-A556E/DS)
+    if (cleanCode.startsWith('SM-') && cellular) {
+      if (/\/DS$|DS$/i.test(cleanCode) || /^SM-A/i.test(cleanCode)) {
+        return 'Dual SIM';
+      }
+      return 'SIM + eSIM';
+    }
+  }
+
+  if (!cellular) return '';
+
+  const lower = `${brand ?? ''} ${modelName}`.toLowerCase();
+  if (/\b(?:iphone|pixel|galaxy\s*s2[0-9]|galaxy\s*z\s*(?:fold|flip))\b/iu.test(lower)) {
+    return 'SIM + eSIM';
+  }
+  return 'Dual SIM';
 }
 
 export function normalizeLearnedEanMap(raw: unknown): LearnedEanMap {
@@ -504,6 +586,7 @@ export function normalizeLearnedEanMap(raw: unknown): LearnedEanMap {
     const normKey = normalizeBoxCodeKey(String(val.code ?? key));
     const modelName = String(val.modelName ?? val.model ?? '').trim();
     if (!normKey || !modelName) continue;
+    const rawSim = val.simType != null ? String(val.simType).trim() : '';
     out[normKey] = {
       code: normKey,
       codeType: val.codeType === 'mpn' ? 'mpn' : 'ean',
@@ -513,6 +596,7 @@ export function normalizeLearnedEanMap(raw: unknown): LearnedEanMap {
       brand: String(val.brand ?? inferBrandFromModelName(modelName)).trim(),
       storage: String(val.storage ?? '').trim(),
       color: String(val.color ?? '').trim(),
+      simType: rawSim || undefined,
       lastRetailPrice:
         typeof val.lastRetailPrice === 'number' && val.lastRetailPrice > 0
           ? val.lastRetailPrice
@@ -525,18 +609,6 @@ export function normalizeLearnedEanMap(raw: unknown): LearnedEanMap {
     };
   }
   return out;
-}
-
-export function loadLearnedTacMap(): LearnedTacMap {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(LEARNED_TAC_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return normalizeLearnedTacMap(parsed);
-  } catch {
-    return {};
-  }
 }
 
 export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
@@ -547,6 +619,7 @@ export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
     const digits = String(val.tac ?? key).replace(/\D+/g, '').slice(0, 8);
     const modelName = String(val.modelName ?? val.model ?? '').trim();
     if (digits.length !== 8 || !modelName) continue;
+    const rawSim = val.simType != null ? String(val.simType).trim() : '';
     out[digits] = {
       tac: digits,
       modelId: val.modelId != null ? String(val.modelId).trim() : '',
@@ -555,6 +628,7 @@ export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
       brand: String(val.brand ?? inferBrandFromModelName(modelName)).trim(),
       storage: val.storage != null ? String(val.storage).trim() : undefined,
       color: val.color != null ? String(val.color).trim() : undefined,
+      simType: rawSim || undefined,
       lastRetailPrice:
         typeof val.lastRetailPrice === 'number' && val.lastRetailPrice > 0
           ? val.lastRetailPrice
@@ -569,13 +643,24 @@ export function normalizeLearnedTacMap(raw: unknown): LearnedTacMap {
   return out;
 }
 
-function writeStorageJsonSafe(key: string, value: unknown): void {
-  if (typeof window === 'undefined') return;
-  try {
-    safeStorageSetItem(window.localStorage, key, JSON.stringify(value));
-  } catch {
-    // ignore storage quota errors in restricted environments
-  }
+export const learnedEanStorageSlot = createStorageSlot<LearnedEanMap>({
+  key: LEARNED_EAN_STORAGE_KEY,
+  schema: z.unknown().refine((v) => isPlainObject(v), 'Expected map').transform((v) => normalizeLearnedEanMap(v)),
+  fallback: () => ({}),
+});
+
+export const learnedTacStorageSlot = createStorageSlot<LearnedTacMap>({
+  key: LEARNED_TAC_STORAGE_KEY,
+  schema: z.unknown().refine((v) => isPlainObject(v), 'Expected map').transform((v) => normalizeLearnedTacMap(v)),
+  fallback: () => ({}),
+});
+
+export function loadLearnedEanMap(): LearnedEanMap {
+  return learnedEanStorageSlot.read();
+}
+
+export function loadLearnedTacMap(): LearnedTacMap {
+  return learnedTacStorageSlot.read();
 }
 
 export function parseBuiltinMpn(mpnCode: string): BuiltinMpnDefinition | null {
@@ -835,6 +920,13 @@ export function lookupDeviceByCode(
         categoryId,
         storage,
         color,
+        simType:
+          learned.simType ||
+          inferSimTypeFromMpnOrModel({
+            mpnOrCode: classified.type === 'mpn' ? classified.value : undefined,
+            modelName: matchedProd?.name || learned.modelName,
+            brand,
+          }),
         retailPrice:
           learned.lastRetailPrice ??
           (matchedProd && matchedProd.price > 0 ? matchedProd.price : null),
@@ -878,6 +970,11 @@ export function lookupDeviceByCode(
             serverPart.color ||
             (matchedProd ? extractColorFromText(matchedProd.name) : '') ||
             extractColorFromText(serverPart.modelName),
+          simType: inferSimTypeFromMpnOrModel({
+            mpnOrCode: classified.value,
+            modelName: matchedProd?.name || serverPart.modelName,
+            brand: serverPart.brand,
+          }),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
           matchedProduct: matchedProd,
@@ -951,6 +1048,10 @@ export function lookupDeviceByCode(
             (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
             extractStorageFromText(displayModel),
           color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
+          simType: inferSimTypeFromMpnOrModel({
+            modelName: displayModel,
+            brand: upcDef.brand,
+          }),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
           matchedProduct: matchedProd,
@@ -996,6 +1097,11 @@ export function lookupDeviceByCode(
             (matchedProd ? extractStorageFromText(matchedProd.name) : '') ||
             extractStorageFromText(displayModel),
           color: color || (matchedProd ? extractColorFromText(matchedProd.name) : ''),
+          simType: inferSimTypeFromMpnOrModel({
+            mpnOrCode: classified.value,
+            modelName: displayModel,
+            brand: mpnDef.brand,
+          }),
           retailPrice: matchedProd && matchedProd.price > 0 ? matchedProd.price : null,
           purchasePrice: null,
           matchedProduct: matchedProd,
@@ -1050,6 +1156,12 @@ export function lookupDeviceByCode(
         color:
           learnedTac.color ||
           (matchedProd ? extractColorFromText(matchedProd.name) : ''),
+        simType:
+          learnedTac.simType ||
+          inferSimTypeFromMpnOrModel({
+            modelName: matchedProd?.name || learnedTac.modelName,
+            brand,
+          }),
         retailPrice:
           learnedTac.lastRetailPrice ??
           (matchedProd && matchedProd.price > 0 ? matchedProd.price : null),
@@ -1133,6 +1245,10 @@ export function lookupDeviceByCode(
         categoryId,
         storage: '',
         color: '',
+        simType: inferSimTypeFromMpnOrModel({
+          modelName: cleanBaseModel,
+          brand: builtinTac.brand,
+        }),
         retailPrice:
           isGenericCardWithoutVariant && matchedProd && matchedProd.price > 0
             ? matchedProd.price
@@ -1164,6 +1280,14 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
   const brand = String(input.brand || inferBrandFromModelName(cleanModelName)).trim();
   const storage = String(input.storage || extractStorageFromText(cleanModelName)).trim();
   const color = String(input.color || extractColorFromText(cleanModelName)).trim();
+  const simType = String(
+    input.simType ||
+      inferSimTypeFromMpnOrModel({
+        mpnOrCode: input.mpn,
+        modelName: cleanModelName,
+        brand,
+      }),
+  ).trim();
   const nowIso = new Date().toISOString();
 
   const retailPrice =
@@ -1205,6 +1329,7 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
         brand: brand || prev?.brand || '',
         storage: storage || prev?.storage || '',
         color: color || prev?.color || '',
+        simType: simType || prev?.simType,
         lastRetailPrice: retailPrice ?? prev?.lastRetailPrice,
         lastPurchasePrice: purchasePrice ?? prev?.lastPurchasePrice,
         updatedAt: nowIso,
@@ -1213,7 +1338,7 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
     }
 
     if (changed) {
-      writeStorageJsonSafe(LEARNED_EAN_STORAGE_KEY, eanMap);
+      learnedEanStorageSlot.write(eanMap);
     }
   }
 
@@ -1232,11 +1357,12 @@ export function learnDeviceFromReceipt(input: LearnDeviceInput): void {
         brand: brand || prev?.brand || '',
         storage: storage || prev?.storage,
         color: color || prev?.color,
+        simType: simType || prev?.simType,
         lastRetailPrice: retailPrice ?? prev?.lastRetailPrice,
         lastPurchasePrice: purchasePrice ?? prev?.lastPurchasePrice,
         updatedAt: nowIso,
       };
-      writeStorageJsonSafe(LEARNED_TAC_STORAGE_KEY, tacMap);
+      learnedTacStorageSlot.write(tacMap);
     }
   }
 }

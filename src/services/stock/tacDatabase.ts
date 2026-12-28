@@ -1382,78 +1382,269 @@ export interface InferredReceivingPreset {
  * Подбирает наиболее точную категорию склада для распознанного устройства с учётом бренда,
  * типа устройства (смартфон / планшет / часы) и состояния (`new` vs `used` / `Б/У`).
  */
+type DeviceProductFamily =
+  | 'iphone'
+  | 'ipad'
+  | 'mac'
+  | 'watch'
+  | 'airpods'
+  | 'dyson'
+  | 'console'
+  | 'audio'
+  | 'phone'
+  | 'tablet'
+  | 'laptop'
+  | 'other';
+
+function detectDeviceProductFamily(rawText: string): DeviceProductFamily {
+  const lower = rawText.toLowerCase().replace(/ё/g, 'е');
+  if (/\biphone\b|айфон/iu.test(lower)) return 'iphone';
+  if (/\bipad\b|айпад/iu.test(lower)) return 'ipad';
+  if (/\bmacbook\b|\bimac\b|\bmac\s*(?:mini|studio|pro)\b|макбук/iu.test(lower)) return 'mac';
+  if (/\bwatch\b|(?<![а-яa-z])час[ыао]/iu.test(lower)) return 'watch';
+  if (/\bairpods\b|\bearpods\b/iu.test(lower)) return 'airpods';
+  if (/\bdyson\b|дайсон|\bairwrap\b|\bsupersonic\b|\bairstrait\b/iu.test(lower)) return 'dyson';
+  if (/playstation|\bps[45]\b|\bxbox\b|\bnintendo\b|steam\s*deck|консол|приставк/iu.test(lower)) {
+    return 'console';
+  }
+  if (/\bbuds\b|наушник|гарнитур|marshall|\bjbl\b|freebuds|homepod|колонк/iu.test(lower)) {
+    return 'audio';
+  }
+  if (/планшет|\btab\b|\bpad\b/iu.test(lower)) return 'tablet';
+  if (/ноутбук|ультрабук/iu.test(lower)) return 'laptop';
+  if (
+    /смартфон|телефон|galaxy\s*[sazmf]|z\s*fold|z\s*flip|pixel|xiaomi|redmi|poco|realme|oneplus|honor|huawei|nothing|cmf|oppo|vivo|tecno|infinix|motorola|zenfone|xperia/iu.test(
+      lower,
+    )
+  ) {
+    return 'phone';
+  }
+  return 'other';
+}
+
+const SPECIFIC_FAMILY_SET = new Set<DeviceProductFamily>([
+  'iphone',
+  'ipad',
+  'mac',
+  'watch',
+  'airpods',
+  'dyson',
+  'console',
+]);
+
+/**
+ * Оценивает релевантность категории для конкретного распознанного устройства.
+ * Строго блокирует ложные совпадения соседних поколений и модификаций
+ * (например, категория «iPhone 16 Pro Max» получает -1 для «iPhone 15 Pro» или «iPhone 13»).
+ */
+function scoreCategoryForDeviceCandidate(
+  cat: { id: string; name: string; isDevice?: boolean; isUsed?: boolean },
+  deviceInfo: {
+    devCore: string;
+    devNums: string[];
+    devMods: string[];
+    devFamily: DeviceProductFamily;
+    brandLower: string;
+  },
+): number {
+  const rawCatLower = cat.name.toLowerCase().replace(/ё/g, 'е').trim();
+  if (!rawCatLower) return -1;
+
+  const cleanedCatText = rawCatLower
+    .replace(/(?<![a-zа-я0-9])б\/?у(?![a-zа-я0-9])|trade[\s-]*in|комисси[а-я]*/giu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const catFamily = detectDeviceProductFamily(cleanedCatText);
+  const catCore = normalizeModelCore(cleanedCatText, true);
+  const catNums = extractModelNumbers(catCore);
+  const catMods = VARIANT_MODIFIERS.filter((m) => hasWordToken(catCore, m));
+  const isSeriesUmbrella = /сери[яи]|линейк[аи]/iu.test(cleanedCatText);
+
+  // 1. Защита от пересечения продуктовых семейств (iPhone не может попасть в iPad / Watch / AirPods / Dyson)
+  if (SPECIFIC_FAMILY_SET.has(catFamily) && catFamily !== deviceInfo.devFamily) {
+    return -1;
+  }
+  if (catFamily === 'tablet' && deviceInfo.devFamily !== 'ipad' && deviceInfo.devFamily !== 'tablet') {
+    return -1;
+  }
+  if (catFamily === 'laptop' && deviceInfo.devFamily !== 'mac' && deviceInfo.devFamily !== 'laptop') {
+    return -1;
+  }
+  if (catFamily === 'audio' && deviceInfo.devFamily !== 'airpods' && deviceInfo.devFamily !== 'audio') {
+    return -1;
+  }
+  if (
+    catFamily === 'phone' &&
+    deviceInfo.devFamily !== 'iphone' &&
+    deviceInfo.devFamily !== 'phone' &&
+    deviceInfo.devFamily !== 'other'
+  ) {
+    return -1;
+  }
+
+  // 2. Защита от чужих брендов в названии категории
+  const catBrand = inferBrandFromModelName(cleanedCatText).toLowerCase();
+  if (
+    catBrand &&
+    catBrand !== 'смартфон' &&
+    deviceInfo.brandLower &&
+    deviceInfo.brandLower !== 'смартфон' &&
+    catBrand !== deviceInfo.brandLower
+  ) {
+    return -1;
+  }
+
+  // 3. Строгая проверка поколений и модификаторов (блокирует баг «iPhone 16 Pro Max» по .includes('iphone'))
+  if (catNums.length > 0) {
+    if (deviceInfo.devNums.length === 0) return -1;
+    if (!catNums.every((n) => deviceInfo.devNums.includes(n))) return -1;
+    if (!isSeriesUmbrella) {
+      if (
+        catMods.length !== deviceInfo.devMods.length ||
+        !catMods.every((m) => deviceInfo.devMods.includes(m))
+      ) {
+        return -1;
+      }
+    }
+  } else if (catMods.length > 0) {
+    // Например, категория «iPad Pro» или «AirPods Max» без номера поколения
+    if (!catMods.every((m) => deviceInfo.devMods.includes(m))) {
+      return -1;
+    }
+  }
+
+  const deviceBonus = cat.isDevice === true ? 3 : 0;
+
+  // Tier 1: Точное совпадение модельной категории (например, «iPhone 15 Pro» -> «iPhone 15 Pro»)
+  if (catNums.length > 0) {
+    const exactFamilyHit =
+      catFamily === deviceInfo.devFamily ||
+      (deviceInfo.brandLower && cleanedCatText.includes(deviceInfo.brandLower)) ||
+      (catCore.length > 0 && deviceInfo.devCore.includes(catCore));
+    if (exactFamilyHit) {
+      return 130 + catMods.length * 4 + deviceBonus;
+    }
+  }
+
+  // Tier 2: Точное совпадение подсемейства с модификатором (например, «iPad Pro», «MacBook Air»)
+  if (catMods.length > 0 && catFamily === deviceInfo.devFamily) {
+    return 105 + catMods.length * 3 + deviceBonus;
+  }
+
+  // Tier 3: Семейство или бренд без конфликтующего номера модели («iPhone», «AirPods», «Dyson», «Смартфоны Apple»)
+  if (SPECIFIC_FAMILY_SET.has(deviceInfo.devFamily) && catFamily === deviceInfo.devFamily) {
+    return 92 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'airpods' && catFamily === 'audio') {
+    return 82 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'ipad' && catFamily === 'tablet') {
+    return 82 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'mac' && catFamily === 'laptop') {
+    return 82 + deviceBonus;
+  }
+  if (
+    deviceInfo.brandLower &&
+    deviceInfo.brandLower !== 'смартфон' &&
+    cleanedCatText.includes(deviceInfo.brandLower)
+  ) {
+    if (
+      (deviceInfo.devFamily === 'iphone' || deviceInfo.devFamily === 'phone') &&
+      /смартфон|телефон|^apple$|^samsung$|^xiaomi$|^google$/iu.test(cleanedCatText)
+    ) {
+      return 84 + deviceBonus;
+    }
+    if (cleanedCatText === deviceInfo.brandLower) {
+      return 78 + deviceBonus;
+    }
+  }
+
+  // Tier 4: Общая категория («Смартфоны», «Б/У Смартфоны», «Телефоны», «Планшеты», «Ноутбуки», «Наушники»)
+  if (
+    (deviceInfo.devFamily === 'iphone' || deviceInfo.devFamily === 'phone') &&
+    catFamily === 'phone' &&
+    (!catBrand || catBrand === 'смартфон')
+  ) {
+    return 55 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'audio' && catFamily === 'audio') {
+    return 65 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'tablet' && catFamily === 'tablet') {
+    return 65 + deviceBonus;
+  }
+  if (deviceInfo.devFamily === 'laptop' && catFamily === 'laptop') {
+    return 65 + deviceBonus;
+  }
+
+  return -1;
+}
+
 export function resolveBestCategoryForDevice(params: {
   brand?: string | null;
-  modelName: string;
+  modelName?: string | null;
   condition?: 'new' | 'used';
   categories: ReadonlyArray<{ id: string; name: string; isDevice?: boolean; isUsed?: boolean }>;
 }): string | null {
   const { brand, modelName, condition = 'new', categories } = params;
   if (categories.length === 0) return null;
 
+  const cleanModel = String(modelName ?? '').trim();
+  const cleanBrand = String(brand ?? '').trim();
+  // Пока устройство не выбрано и не отсканировано — категория строго пустая (null)
+  if (!cleanModel && !cleanBrand) return null;
+
   // 1. Жёстко исключаем категории аксессуаров («Стекла», «Чехлы на iPhone», «Зарядки», «Запчасти», «Услуги»)
   const nonAccessoryCategories = categories.filter((c) => !isAccessoryOrSparePartName(c.name));
   if (nonAccessoryCategories.length === 0) return null;
 
-  // 2. Если в БД размечены категории устройств (`is_device = true`), берём только их
-  const explicitDevices = nonAccessoryCategories.filter((c) => c.isDevice === true);
-  const deviceCategories = explicitDevices.length > 0 ? explicitDevices : nonAccessoryCategories;
+  const fullText = `${cleanBrand} ${cleanModel}`.trim();
+  const devFamily = detectDeviceProductFamily(fullText);
+  const devCore = normalizeModelCore(fullText, true);
+  const devNums = extractModelNumbers(devCore);
+  const devMods = VARIANT_MODIFIERS.filter((m) => hasWordToken(devCore, m));
+  const brandLower = (cleanBrand || inferBrandFromModelName(cleanModel)).trim().toLowerCase();
 
-  const fullLower = `${brand ?? ''} ${modelName ?? ''}`.toLowerCase();
+  // Для телефонов/планшетов при наличии явных isDevice-категорий отдаём им приоритет,
+  // но для AirPods / Dyson / аудио / консолей не отбрасываем категории с isDevice = false
+  const explicitDevices = nonAccessoryCategories.filter((c) => c.isDevice === true);
+  const candidateCategories =
+    explicitDevices.length > 0 && (devFamily === 'iphone' || devFamily === 'phone')
+      ? explicitDevices
+      : nonAccessoryCategories;
+
   const isUsedCat = (c: { name: string; isUsed?: boolean }) =>
     Boolean(c.isUsed) || /(?<![a-zа-яё0-9])б\/?у(?![a-zа-яё0-9])|trade[\s-]*in|комисси/iu.test(c.name);
 
-  const findInPool = (
-    pool: ReadonlyArray<{ id: string; name: string; isDevice?: boolean; isUsed?: boolean }>,
-    keywords: string[],
-  ): string | null => {
-    for (const kw of keywords) {
-      const hit = pool.find((c) => c.name.toLowerCase().includes(kw));
-      if (hit) return String(hit.id);
-    }
-    return null;
-  };
-
   const preferredPool =
     condition === 'used'
-      ? deviceCategories.filter((c) => isUsedCat(c))
-      : deviceCategories.filter((c) => !isUsedCat(c));
+      ? candidateCategories.filter((c) => isUsedCat(c))
+      : candidateCategories.filter((c) => !isUsedCat(c));
 
   const pools =
-    preferredPool.length > 0 ? [preferredPool, deviceCategories] : [deviceCategories];
+    preferredPool.length > 0 && preferredPool.length !== candidateCategories.length
+      ? [preferredPool, candidateCategories]
+      : [candidateCategories];
 
-  const isTablet = fullLower.includes('ipad') || fullLower.includes('планшет') || /\btab\b/.test(fullLower);
-  const isWatch = fullLower.includes('watch') || fullLower.includes('часы');
-  const isApple =
-    fullLower.includes('apple') ||
-    fullLower.includes('iphone') ||
-    fullLower.includes('ipad');
+  const deviceInfo = { devCore, devNums, devMods, devFamily, brandLower };
 
   for (const pool of pools) {
-    if (isTablet) {
-      const hit = findInPool(pool, isApple ? ['ipad', 'планшет', 'apple'] : ['планшет', 'tab']);
-      if (hit) return hit;
+    let bestId: string | null = null;
+    let bestScore = 0;
+    for (const cat of pool) {
+      const score = scoreCategoryForDeviceCandidate(cat, deviceInfo);
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = String(cat.id);
+      }
     }
-    if (isWatch) {
-      const hit = findInPool(pool, ['watch', 'час']);
-      if (hit) return hit;
+    if (bestId && bestScore > 0) {
+      return bestId;
     }
-    if (isApple && fullLower.includes('iphone')) {
-      const hit = findInPool(pool, ['iphone', 'apple', 'смартфон', 'телефон']);
-      if (hit) return hit;
-    }
-    const brandLower = String(brand ?? inferBrandFromModelName(modelName)).trim().toLowerCase();
-    if (brandLower && brandLower !== 'смартфон') {
-      const hit = findInPool(pool, [brandLower, 'android', 'смартфон', 'телефон']);
-      if (hit) return hit;
-    }
-    const genericPhoneHit = findInPool(pool, ['смартфон', 'телефон']);
-    if (genericPhoneHit) return genericPhoneHit;
   }
 
-  if (deviceCategories.length === 1) {
-    return String(deviceCategories[0].id);
-  }
   return null;
 }
 
@@ -1489,7 +1680,13 @@ export function inferReceivingPresetFromName(
   ) {
     return {
       trackingType: 'quantity',
-      matchedCategoryId: findCat(['наушник', 'аудио', 'airpods', 'аксессуар']),
+      matchedCategoryId:
+        resolveBestCategoryForDevice({
+          brand: inferBrandFromModelName(rawName),
+          modelName: rawName,
+          condition: 'new',
+          categories,
+        }) ?? findCat(['наушник', 'аудио', 'аксессуар']),
       reasonLabel: 'Наушники / аудио — учёт по количеству (без 15-значного IMEI)',
     };
   }
@@ -1557,12 +1754,12 @@ export function inferReceivingPresetFromName(
     lower.includes('планшет')
   ) {
     const catId =
-      (lower.includes('watch') || lower.includes('часы') ? findCat(['watch', 'час']) : null) ||
-      (lower.includes('macbook') || lower.includes('ноутбук') ? findCat(['mac', 'ноутбук']) : null) ||
-      (lower.includes('ipad') || lower.includes('планшет') ? findCat(['ipad', 'планшет']) : null) ||
-      (lower.includes('dyson') || lower.includes('стайлер') || lower.includes('фен')
-        ? findCat(['dyson', 'бытов', 'стайлер'])
-        : null) ||
+      resolveBestCategoryForDevice({
+        brand: inferBrandFromModelName(rawName),
+        modelName: rawName,
+        condition: 'new',
+        categories,
+      }) ||
       findCat(['гаджет', 'устройств']);
     return {
       trackingType: 'serial',
@@ -1600,12 +1797,14 @@ export function inferReceivingPresetFromName(
     lower.includes('rog phone') ||
     lower.includes('xperia')
   ) {
-    const inferredBrand = inferBrandFromModelName(rawName).toLowerCase();
     return {
       trackingType: 'imei',
-      matchedCategoryId: lower.includes('iphone')
-        ? findCat(['iphone', 'apple', 'смартфон'])
-        : findCat([inferredBrand, 'samsung', 'android', 'смартфон', 'телефон']),
+      matchedCategoryId: resolveBestCategoryForDevice({
+        brand: inferBrandFromModelName(rawName),
+        modelName: rawName,
+        condition: 'new',
+        categories,
+      }),
       reasonLabel: 'Смартфон — учёт по 15-значному IMEI',
     };
   }

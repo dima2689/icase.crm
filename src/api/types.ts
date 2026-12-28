@@ -452,6 +452,7 @@ export interface ReceiveStockLineInput {
   batteryHealth?: number | null;
   storage?: string;
   color?: string;
+  simType?: string;
   note?: string;
   diagnostics?: string;
   boxEan?: string;

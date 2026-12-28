@@ -146,11 +146,7 @@ export function QuickCreateProductModal({
       if (preferredCat) {
         setCategoryId(preferredCat);
       } else {
-        setCategoryId((prev) =>
-          prev && categoryIdSet.has(String(prev))
-            ? String(prev)
-            : (categoryOptions[0]?.value ?? null),
-        );
+        setCategoryId(null);
       }
     }
   }, [

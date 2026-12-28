@@ -1003,6 +1003,9 @@ export async function receiveStockByImei(
       if (line.color?.trim()) {
         unitAttrs.color = line.color.trim();
       }
+      if (line.simType?.trim()) {
+        unitAttrs.sim_type = line.simType.trim();
+      }
       if (Object.keys(unitAttrs).length > 0) {
         unitPayload.attrs = unitAttrs;
       }

@@ -1,5 +1,18 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
+import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
+import {
+  evaluateAutoAddReadiness,
+  extractSimTypeFromText,
+  inferSimTypeFromMpnOrModel,
+  matchDynamicCategoryForDevice,
+  persistSmartLearnedDevice,
+  receiveAutoAddSlot,
+  resolveDeviceFromScan,
+  SIM_TYPE_SELECT_OPTIONS,
+  type AutoAddMissingFieldKey,
+  type SmartRecognitionBadgeLabel,
+} from '../../features/stock/utils/smartDeviceResolver';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import {
   classifyWarehouseZone,
@@ -30,6 +43,7 @@ import {
   SegmentedControl,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   TextInput,
   Tooltip,
@@ -155,7 +169,6 @@ import {
   type BatchStreamQueueItem,
 } from '../../services/stock/batchReceiveQueue';
 import {
-  learnDeviceFromReceipt,
   lookupDeviceByCode,
 } from '../../services/stock/deviceRecognitionDb';
 import {
@@ -267,6 +280,7 @@ interface ScannedBoxState {
   codeType: 'ean' | 'mpn';
   matched: boolean;
   summaryText: string;
+  simType?: string;
 }
 
 function inferTrackingType(
@@ -354,6 +368,7 @@ export function BulkReceivingModal({
   const modelLockedByUserRef = useRef<boolean>(false);
   const lastAutofilledCodeRef = useRef<string>('');
   const [tacDbRevision, setTacDbRevision] = useState<number>(0);
+  const categorySelectInputRef = useRef<HTMLInputElement | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const modelSelectRef = useRef<HTMLInputElement | null>(null);
   const retailInputRef = useRef<HTMLInputElement | null>(null);
@@ -369,6 +384,20 @@ export function BulkReceivingModal({
       'local',
     );
     if (!saved || typeof saved !== 'object' || !saved.formValues) return null;
+    const fv = saved.formValues;
+    const hasMeaningfulContent = Boolean(
+      saved.batchStreamMode ||
+        (Array.isArray(saved.batchQueue) && saved.batchQueue.length > 0) ||
+        (Array.isArray(saved.invoiceLines) && saved.invoiceLines.length > 0) ||
+        saved.scannedBoxState ||
+        String(fv.modelName ?? '').trim() ||
+        String(fv.serialOrImei ?? '').trim() ||
+        String(fv.storage ?? '').trim() ||
+        String(fv.color ?? '').trim() ||
+        Number(fv.retailPrice) > 0 ||
+        Number(fv.purchasePrice) > 0,
+    );
+    if (!hasMeaningfulContent) return null;
     return saved;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -385,6 +414,14 @@ export function BulkReceivingModal({
   const [batchSaveProgress, setBatchSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [scannerSoundOn, setScannerSoundOn] = useState<boolean>(() => isScannerSoundEnabled());
   const [autoPrintEnabled, setAutoPrintEnabled] = useState<boolean>(() => isReceiveAutoPrintEnabled());
+  const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(() => receiveAutoAddSlot.read());
+  const [autoAddMissingFields, setAutoAddMissingFields] = useState<string[]>([]);
+  const [autoAddMissingKeys, setAutoAddMissingKeys] = useState<AutoAddMissingFieldKey[]>([]);
+  const [extraFieldsOpen, setExtraFieldsOpen] = useState<boolean>(() =>
+    Boolean(
+      initialReceiveDraft?.formValues?.supplierId || initialReceiveDraft?.formValues?.comment,
+    ),
+  );
   const [scanErrorFlash, setScanErrorFlash] = useState(false);
   const scanFlashTimerRef = useRef<number | null>(null);
   const [autoPrintSingleRows, setAutoPrintSingleRows] = useState<StockRow[]>([]);
@@ -476,10 +513,7 @@ export function BulkReceivingModal({
     () => buildUniqueSelectOptions(categories, (c) => c.id, (c) => c.name),
     [categories],
   );
-  const categorySelectOptions = useMemo(
-    () => [{ value: ALL_CATEGORIES_VALUE, label: 'Все категории' }, ...categoryBaseOptions],
-    [categoryBaseOptions],
-  );
+  const categorySelectOptions = categoryBaseOptions;
   const categoryIdSet = useMemo(
     () => new Set(categoryBaseOptions.map((o) => o.value)),
     [categoryBaseOptions],
@@ -517,33 +551,7 @@ export function BulkReceivingModal({
     [categories],
   );
 
-  // Индексы для Уровня 1 (история и текущие остатки CRM по IMEI и S/N)
-  const crmHistoryByImei = useMemo(() => {
-    const map = new Map<string, StockRow>();
-    for (const row of existingRows) {
-      const imei1 = cleanImeiDigits(row.imei);
-      if (imei1.length === 15 && !map.has(imei1)) {
-        map.set(imei1, row);
-      }
-      const imei2 = cleanImeiDigits(row.imei2);
-      if (imei2.length === 15 && !map.has(imei2)) {
-        map.set(imei2, row);
-      }
-    }
-    return map;
-  }, [existingRows]);
-
-  const crmHistoryBySerial = useMemo(() => {
-    const map = new Map<string, StockRow>();
-    for (const row of existingRows) {
-      if (!row.isSerialized || !row.serialNo) continue;
-      const norm = normalizeTrackingCode(row.serialNo);
-      if (norm.length >= 6 && !map.has(norm)) {
-        map.set(norm, row);
-      }
-    }
-    return map;
-  }, [existingRows]);
+  // История и текущие остатки CRM по IMEI и S/N обрабатываются единым резолвером resolveDeviceFromScan
 
   const activeCodeSet = useMemo(() => {
     const set = new Set<string>();
@@ -661,6 +669,7 @@ export function BulkReceivingModal({
       purchasePrice: showCost ? (initialReceiveDraft?.formValues?.purchasePrice ?? '') : '',
       retailPrice: initialReceiveDraft?.formValues?.retailPrice ?? '',
       color: initialReceiveDraft?.formValues?.color ?? '',
+      simType: initialReceiveDraft?.formValues?.simType ?? '',
       sourceKind: initialReceiveDraft?.formValues?.sourceKind ?? 'purchase',
       supplierId: initialReceiveDraft?.formValues?.supplierId ?? '',
       comment: initialReceiveDraft?.formValues?.comment ?? '',
@@ -680,6 +689,7 @@ export function BulkReceivingModal({
   const watchedStorage = watch('storage') ?? '';
   const watchedSupplierId = watch('supplierId') ?? '';
   const watchedColor = watch('color') ?? '';
+  const watchedSimType = watch('simType') ?? '';
   const watchedComment = watch('comment') ?? '';
   const watchedNotes = watch('notes') ?? '';
   const watchedQuantity = Math.max(1, Number(watch('quantity')) || 1);
@@ -870,6 +880,7 @@ export function BulkReceivingModal({
         overrideRetailPrice?: number | null;
         overrideStorage?: string | null;
         overrideColor?: string | null;
+        overrideSimType?: string | null;
         overrideCondition?: 'new' | 'used';
         overrideBattery?: number | null;
         preserveCode?: boolean;
@@ -935,6 +946,18 @@ export function BulkReceivingModal({
       if (resolvedColor) {
         setValue('color', resolvedColor, { shouldValidate: true, shouldDirty: true });
       }
+
+      const resolvedSimType =
+        nextTracking === 'quantity'
+          ? ''
+          : opts?.overrideSimType !== undefined && opts.overrideSimType !== null
+            ? opts.overrideSimType.trim()
+            : extractSimTypeFromText(product.name) ||
+              inferSimTypeFromMpnOrModel({
+                modelName: product.name,
+                brand: product.brand,
+              });
+      setValue('simType', resolvedSimType, { shouldValidate: false, shouldDirty: true });
 
       if (opts?.overrideCondition) {
         setValue('condition', opts.overrideCondition, { shouldValidate: true, shouldDirty: true });
@@ -1086,6 +1109,20 @@ export function BulkReceivingModal({
       );
       if (savedDraft && savedDraft.formValues) {
         const fv = savedDraft.formValues;
+        const hasRealDraft = Boolean(
+          savedDraft.batchStreamMode ||
+            (Array.isArray(savedDraft.batchQueue) && savedDraft.batchQueue.length > 0) ||
+            (Array.isArray(savedDraft.invoiceLines) && savedDraft.invoiceLines.length > 0) ||
+            savedDraft.scannedBoxState ||
+            String(fv.modelName ?? '').trim() ||
+            String(fv.serialOrImei ?? '').trim(),
+        );
+        if (!hasRealDraft) {
+          window.setTimeout(() => {
+            smartScannerRef.current?.focus();
+          }, 35);
+          return;
+        }
         setBatchStreamMode(Boolean(savedDraft.batchStreamMode));
         setBatchQueue(Array.isArray(savedDraft.batchQueue) ? savedDraft.batchQueue : []);
         setInvoiceLines(Array.isArray(savedDraft.invoiceLines) ? savedDraft.invoiceLines : []);
@@ -1113,6 +1150,7 @@ export function BulkReceivingModal({
           purchasePrice: showCost ? (fv.purchasePrice ?? '') : '',
           retailPrice: fv.retailPrice ?? '',
           color: fv.color ?? '',
+          simType: fv.simType ?? '',
           sourceKind: fv.sourceKind ?? 'purchase',
           supplierId: fv.supplierId ?? '',
           comment: fv.comment ?? '',
@@ -1154,6 +1192,7 @@ export function BulkReceivingModal({
       preferredCategoryId?: string | null;
       storage?: string | null;
       color?: string | null;
+      simType?: string | null;
       purchasePrice?: number | null;
       retailPrice?: number | null;
     }) => {
@@ -1173,23 +1212,18 @@ export function BulkReceivingModal({
 
       const activeCondition = (getValues('condition') ?? 'new') as 'new' | 'used';
       const resolvedCatId =
-        (params.preferredCategoryId && categoryIdSet.has(String(params.preferredCategoryId))
-          ? String(params.preferredCategoryId)
-          : '') ||
-        resolveBestCategoryForDevice({
+        matchDynamicCategoryForDevice({
           brand: params.brand,
           modelName: cleanName,
+          preferredCategoryId: params.preferredCategoryId,
           condition: activeCondition,
           categories,
-        }) ||
-        '';
-      if (resolvedCatId && categoryIdSet.has(String(resolvedCatId))) {
-        setValue('categoryId', String(resolvedCatId), {
-          shouldValidate: true,
-          shouldDirty: true,
-          shouldTouch: true,
-        });
-      }
+        }) || '';
+      setValue('categoryId', resolvedCatId, {
+        shouldValidate: true,
+        shouldDirty: true,
+        shouldTouch: Boolean(resolvedCatId),
+      });
 
       const resolvedStorage =
         extractStorageFromText(params.storage) || extractStorageFromText(cleanName) || '';
@@ -1197,6 +1231,17 @@ export function BulkReceivingModal({
 
       const resolvedColor = params.color?.trim() || extractColorFromText(cleanName) || '';
       setValue('color', resolvedColor, { shouldValidate: false, shouldDirty: true });
+
+      const resolvedSim =
+        params.trackingType === 'quantity'
+          ? ''
+          : params.simType !== undefined && params.simType !== null
+            ? params.simType.trim()
+            : inferSimTypeFromMpnOrModel({
+                modelName: cleanName,
+                brand: params.brand,
+              });
+      setValue('simType', resolvedSim, { shouldValidate: false, shouldDirty: true });
 
       const nextRetail = params.retailPrice && params.retailPrice > 0 ? params.retailPrice : '';
       setValue('retailPrice', nextRetail, { shouldValidate: false, shouldDirty: true });
@@ -1352,6 +1397,8 @@ export function BulkReceivingModal({
    */
   const runThreeLevelAutofill = useCallback(
     (rawCode: string, mode: ReceivingTrackingType): boolean => {
+      const activeCondition = (getValues('condition') ?? 'new') as 'new' | 'used';
+
       if (mode === 'imei') {
         const digits = cleanImeiDigits(rawCode);
         if (digits.length !== 15) {
@@ -1359,150 +1406,70 @@ export function BulkReceivingModal({
           return false;
         }
 
-        // Уровень 1: Точное совпадение этого 15-значного IMEI в базе CRM (история / остатки)
-        const historyRow = crmHistoryByImei.get(digits);
-        if (historyRow && !isAccessoryOrSparePartName(historyRow.model)) {
-          const alreadyActive = activeCodeSet.has(digits);
-          const matchedProd = productById.get(String(historyRow.productId));
-          if (matchedProd) {
-            applyProductAutofill(matchedProd, {
+        const resolved = resolveDeviceFromScan(digits, {
+          categories,
+          models: allProducts,
+          stockHistory: existingRows,
+          condition: activeCondition,
+        });
+
+        if (resolved.recognized) {
+          const effectiveSim = scannedBoxState?.simType || resolved.simType || '';
+          if (resolved.matchedModel) {
+            applyProductAutofill(resolved.matchedModel, {
               forcedTrackingType: 'imei',
-              overrideCategoryId: historyRow.categoryId || matchedProd.categoryId,
-              overrideRetailPrice: historyRow.price > 0 ? historyRow.price : matchedProd.price,
-              overridePurchasePrice:
-                showCost && historyRow.cost != null && historyRow.cost > 0
-                  ? historyRow.cost
+              overrideCategoryId: resolved.categoryId,
+              overrideStorage: resolved.storage,
+              overrideColor: resolved.color,
+              overrideSimType: effectiveSim,
+              overrideRetailPrice: resolved.retailPrice,
+              overridePurchasePrice: showCost ? resolved.purchasePrice : undefined,
+              overrideCondition:
+                resolved.source === 'stock_history'
+                  ? activeCodeSet.has(digits)
+                    ? resolved.conditionHint
+                    : 'used'
                   : undefined,
-              overrideStorage:
-                historyRow.memory || extractStorageFromText(historyRow.model) || undefined,
-              overrideColor:
-                historyRow.color || extractColorFromText(historyRow.model) || undefined,
-              overrideCondition: alreadyActive ? historyRow.conditionKind : 'used',
               overrideBattery:
-                historyRow.batteryHealth ??
-                (historyRow.conditionKind === 'used' ? 90 : null),
+                resolved.source === 'stock_history' ? resolved.batteryHint : undefined,
               preserveCode: true,
             });
           } else {
             applyInlineModelAutofill({
-              brand: inferBrandFromModelName(historyRow.model),
-              modelName: historyRow.model,
+              brand: resolved.brand,
+              modelName: resolved.modelName,
               trackingType: 'imei',
-              preferredCategoryId: historyRow.categoryId,
-              storage: historyRow.memory || extractStorageFromText(historyRow.model),
-              color: historyRow.color || extractColorFromText(historyRow.model),
-              retailPrice: historyRow.price > 0 ? historyRow.price : null,
-              purchasePrice:
-                showCost && historyRow.cost != null && historyRow.cost > 0
-                  ? historyRow.cost
-                  : null,
+              preferredCategoryId: resolved.categoryId,
+              storage: resolved.storage || null,
+              color: resolved.color || null,
+              simType: effectiveSim,
+              purchasePrice: showCost ? resolved.purchasePrice : null,
+              retailPrice: resolved.retailPrice,
             });
           }
+
           lastAutofilledCodeRef.current = digits;
           modelLockedByUserRef.current = false;
-          setDetectionStatus({
-            kind: 'crm_history',
-            label: historyRow.model,
-            alreadyInStock: alreadyActive,
-          });
-          return Boolean(matchedProd || historyRow.model);
-        }
 
-        // Уровень 2 и 3: Официальная база IMEI (78 000+ GSMA TAC + PostgreSQL tac_db / apple_models / device_hints).
-        // По TAC заполняем ТОЛЬКО достоверно известные из базы IMEI поля (Бренд, Модель и Категорию устройств),
-        // строго исключая любые аксессуары («Защитное стекло...», «Стекла») и НЕ выдумывая случайные память, цвет или цену.
-        const tac = extractTacFromImei(digits) ?? '';
-        const tacHit = lookupTacModel(digits);
-        if (tacHit && !isAccessoryOrSparePartName(tacHit.model)) {
-          const officialSpecs = getOfficialModelSpecs(tacHit.model);
-          // Если у модели в принципе существует несколько вариантов памяти или цветов (например, iPhone 15 Pro Max: 256/512/1TB и 4 цвета),
-          // один 8-значный TAC физически не содержит память и цвет конкретного экземпляра — не подставляем чужую память/цвет из прошлой коробки!
-          const hasMultipleFactoryVariants =
-            Boolean(officialSpecs) &&
-            ((officialSpecs?.memories.length ?? 0) > 1 || (officialSpecs?.colors.length ?? 0) > 1);
-
-          const cleanBaseModelName = hasMultipleFactoryVariants
-            ? formatSuggestedTacProductName({
-                brand: tacHit.brand,
-                model: tacHit.model
-                  .replace(/(?<![a-zа-яё0-9])(?:64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-яё0-9])/giu, '')
-                  .replace(/(?<![a-zа-яё0-9])[12]\s*(?:tb|тб)(?![a-zа-яё0-9])/giu, '')
-                  .replace(/\s+/g, ' ')
-                  .trim(),
-              })
-            : formatSuggestedTacProductName(tacHit);
-
-          const deviceMatches = findMatchingSerializedDeviceProducts(tacHit, allProducts, categories);
-          const genericDeviceCard =
-            deviceMatches.find(
-              (p) =>
-                !extractStorageFromText(p.name) &&
-                !extractStorageFromText(p.memory) &&
-                !extractColorFromText(p.name) &&
-                !String(p.color ?? '').trim(),
-            ) ?? null;
-
-          if (genericDeviceCard) {
-            applyProductAutofill(genericDeviceCard, {
-              forcedTrackingType: 'imei',
-              overrideCategoryId: tacHit.customCategoryId || genericDeviceCard.categoryId,
-              overrideStorage: '',
-              overrideColor: '',
-              preserveCode: true,
-            });
-            lastAutofilledCodeRef.current = digits;
-            modelLockedByUserRef.current = false;
+          if (resolved.source === 'stock_history') {
             setDetectionStatus({
-              kind: 'builtin_tac',
-              tac: tacHit.tac,
-              label: genericDeviceCard.name,
+              kind: 'crm_history',
+              label: resolved.modelName,
+              alreadyInStock: activeCodeSet.has(digits) || resolved.alreadyInStock,
+            });
+          } else {
+            setDetectionStatus({
+              kind: resolved.source === 'learned_tac' ? 'memory_tac' : 'builtin_tac',
+              tac: resolved.tac ?? digits.slice(0, 8),
+              label: resolved.modelName,
             });
             void enrichFromServerDeviceLookup(digits, 'imei');
-            return true;
           }
-
-          if (!hasMultipleFactoryVariants && deviceMatches.length === 1) {
-            const onlyCard = deviceMatches[0];
-            applyProductAutofill(onlyCard, {
-              forcedTrackingType: 'imei',
-              overrideCategoryId: tacHit.customCategoryId || onlyCard.categoryId,
-              preserveCode: true,
-            });
-            lastAutofilledCodeRef.current = digits;
-            modelLockedByUserRef.current = false;
-            setDetectionStatus({
-              kind: tacHit.source === 'custom' ? 'memory_tac' : 'builtin_tac',
-              tac: tacHit.tac,
-              label: onlyCard.name,
-            });
-            void enrichFromServerDeviceLookup(digits, 'imei');
-            return true;
-          }
-
-          applyInlineModelAutofill({
-            brand: tacHit.brand,
-            modelName: cleanBaseModelName,
-            trackingType: 'imei',
-            preferredCategoryId: tacHit.customCategoryId,
-            storage: hasMultipleFactoryVariants ? null : tacHit.storage,
-            color: hasMultipleFactoryVariants ? null : tacHit.color,
-            purchasePrice: hasMultipleFactoryVariants ? null : tacHit.lastPurchasePrice,
-            retailPrice: hasMultipleFactoryVariants ? null : tacHit.lastRetailPrice,
-          });
-          lastAutofilledCodeRef.current = digits;
-          modelLockedByUserRef.current = false;
-          setDetectionStatus({
-            kind: 'builtin_tac',
-            tac: tacHit.tac,
-            label: cleanBaseModelName,
-          });
-          void enrichFromServerDeviceLookup(digits, 'imei');
           return true;
         }
 
-        // Уровень 4: Асинхронный запрос в серверный PostgreSQL RPC `device_lookup` (на случай нового TAC в `tac_db` / `device_hints`)
+        const tac = extractTacFromImei(digits) ?? digits.slice(0, 8);
         void enrichFromServerDeviceLookup(digits, 'imei');
-
         setDetectionStatus({
           kind: 'unmatched',
           tac,
@@ -1513,36 +1480,50 @@ export function BulkReceivingModal({
       }
 
       if (mode === 'serial') {
-        const normSerial = normalizeTrackingCode(rawCode);
+        const cleanedSerial = cleanHardwareScan(rawCode) || normalizeTrackingCode(rawCode);
+        const normSerial = normalizeTrackingCode(cleanedSerial);
         if (normSerial.length < 6) {
           setDetectionStatus(null);
           return false;
         }
 
-        const historyRow = crmHistoryBySerial.get(normSerial);
-        if (historyRow) {
-          const alreadyActive = activeCodeSet.has(normSerial);
-          const matchedProd = productById.get(String(historyRow.productId));
-          if (matchedProd) {
-            applyProductAutofill(matchedProd, {
+        const resolved = resolveDeviceFromScan(normSerial, {
+          categories,
+          models: allProducts,
+          stockHistory: existingRows,
+          condition: activeCondition,
+        });
+
+        if (resolved.recognized && resolved.source === 'stock_history') {
+          const alreadyActive = activeCodeSet.has(normSerial) || resolved.alreadyInStock;
+          if (resolved.matchedModel) {
+            applyProductAutofill(resolved.matchedModel, {
               forcedTrackingType: 'serial',
-              overrideCategoryId: historyRow.categoryId || matchedProd.categoryId,
-              overrideRetailPrice: historyRow.price > 0 ? historyRow.price : matchedProd.price,
-              overridePurchasePrice:
-                showCost && historyRow.cost != null && historyRow.cost > 0
-                  ? historyRow.cost
-                  : undefined,
-              overrideStorage:
-                historyRow.memory || extractStorageFromText(historyRow.model) || undefined,
-              overrideColor:
-                historyRow.color || extractColorFromText(historyRow.model) || undefined,
-              overrideCondition: alreadyActive ? historyRow.conditionKind : 'used',
+              overrideCategoryId: resolved.categoryId,
+              overrideRetailPrice: resolved.retailPrice,
+              overridePurchasePrice: showCost ? resolved.purchasePrice : undefined,
+              overrideStorage: resolved.storage || undefined,
+              overrideColor: resolved.color || undefined,
+              overrideSimType: resolved.simType,
+              overrideCondition: alreadyActive ? resolved.conditionHint : 'used',
               preserveCode: true,
+            });
+          } else {
+            applyInlineModelAutofill({
+              brand: resolved.brand,
+              modelName: resolved.modelName,
+              trackingType: 'serial',
+              preferredCategoryId: resolved.categoryId,
+              storage: resolved.storage || null,
+              color: resolved.color || null,
+              simType: resolved.simType,
+              retailPrice: resolved.retailPrice,
+              purchasePrice: showCost ? resolved.purchasePrice : null,
             });
           }
           setDetectionStatus({
             kind: 'crm_history',
-            label: historyRow.model,
+            label: resolved.modelName,
             alreadyInStock: alreadyActive,
           });
           return true;
@@ -1565,11 +1546,10 @@ export function BulkReceivingModal({
       applyInlineModelAutofill,
       applyProductAutofill,
       categories,
-      crmHistoryByImei,
-      crmHistoryBySerial,
       enrichFromServerDeviceLookup,
+      existingRows,
       getValues,
-      productById,
+      scannedBoxState?.simType,
       showCost,
     ],
   );
@@ -1677,7 +1657,8 @@ export function BulkReceivingModal({
         focusScannerInput();
         return;
       }
-      const classified = classifySmartCode(rawScanned);
+      const normalizedScanCandidate = cleanHardwareScan(rawScanned) || rawScanned;
+      const classified = classifySmartCode(normalizedScanCandidate);
       if (!classified.value || classified.type === 'unknown') {
         // Fallback: проверим точное совпадение с нестандартным штрихкодом аксессуара в каталоге
         const cleanedFallback = String(rawScanned ?? '').trim();
@@ -1707,6 +1688,12 @@ export function BulkReceivingModal({
 
       // === СКАН №1: Коробка устройства или аксессуар (EAN-13 / UPC-A или Apple/Samsung MPN) ===
       if (classified.type === 'ean' || classified.type === 'mpn') {
+        const smartBoxResolved = resolveDeviceFromScan(normalizedScanCandidate, {
+          categories,
+          models: allProducts,
+          stockHistory: existingRows,
+          condition: (getValues('condition') ?? 'new') as 'new' | 'used',
+        });
         const match = lookupDeviceByCode(classified, allProducts, categories);
 
         // Если включена Поточная приёмка, модель партии уже закреплена, а код с дефисом не найден в базе MPN — принимаем его как серийный номер S/N в очередь!
@@ -1776,12 +1763,15 @@ export function BulkReceivingModal({
           const targetTracking: ReceivingTrackingType =
             inferredPreset?.trackingType === 'serial' ? 'serial' : 'imei';
 
+          const resolvedBoxSim = smartBoxResolved.simType || match.simType || '';
+          const resolvedBoxCat = smartBoxResolved.categoryId ?? match.categoryId;
           if (match.matchedProduct) {
             applyProductAutofill(match.matchedProduct, {
               forcedTrackingType: targetTracking,
-              overrideCategoryId: match.categoryId ?? undefined,
+              overrideCategoryId: resolvedBoxCat ?? undefined,
               overrideStorage: match.storage || undefined,
               overrideColor: match.color || undefined,
+              overrideSimType: resolvedBoxSim,
               overrideRetailPrice: match.retailPrice ?? undefined,
               overridePurchasePrice: match.purchasePrice ?? undefined,
               preserveCode: true,
@@ -1793,13 +1783,17 @@ export function BulkReceivingModal({
               shouldDirty: true,
               shouldTouch: true,
             });
-            if (match.categoryId && categoryIdSet.has(String(match.categoryId))) {
-              setValue('categoryId', String(match.categoryId), {
+            setValue(
+              'categoryId',
+              resolvedBoxCat && categoryIdSet.has(String(resolvedBoxCat))
+                ? String(resolvedBoxCat)
+                : '',
+              {
                 shouldValidate: true,
                 shouldDirty: true,
-                shouldTouch: true,
-              });
-            }
+                shouldTouch: Boolean(resolvedBoxCat),
+              },
+            );
             setValue('trackingType', targetTracking, { shouldValidate: true, shouldDirty: true });
             setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
             if (match.storage) {
@@ -1808,6 +1802,7 @@ export function BulkReceivingModal({
             if (match.color) {
               setValue('color', match.color, { shouldValidate: true, shouldDirty: true });
             }
+            setValue('simType', resolvedBoxSim, { shouldValidate: false, shouldDirty: true });
             if (match.retailPrice && match.retailPrice > 0) {
               setValue('retailPrice', match.retailPrice, { shouldValidate: true, shouldDirty: true });
             }
@@ -1832,12 +1827,20 @@ export function BulkReceivingModal({
             codeType: classified.type as 'ean' | 'mpn',
             matched: true,
             summaryText: summaryLabel,
+            simType: resolvedBoxSim || prev?.simType,
           }));
+          // Если в форме уже был отсканирован IMEI перед сканом коробки — проверяем автодобавление
+          if (tryAutoAddScannedDeviceRef.current()) {
+            return;
+          }
           focusScannerInput();
           return;
         }
 
-        // Новый незнакомый EAN / MPN — сохраняем код для автообучения при сохранении приёмки
+        // Новый незнакомый EAN / MPN — сохраняем код для автообучения (и региональный SIM, если определён по суффиксу LL/A, CH/A, ZA/A)
+        if (smartBoxResolved.simType) {
+          setValue('simType', smartBoxResolved.simType, { shouldValidate: false, shouldDirty: true });
+        }
         setScannedBoxState((prev) => ({
           ean: classified.type === 'ean' ? classified.value : prev?.ean,
           mpn: classified.type === 'mpn' ? classified.value : prev?.mpn,
@@ -1845,6 +1848,7 @@ export function BulkReceivingModal({
           codeType: classified.type as 'ean' | 'mpn',
           matched: false,
           summaryText: classified.value,
+          simType: smartBoxResolved.simType || prev?.simType,
         }));
         if (!String(getValues('modelName') ?? '').trim()) {
           window.setTimeout(() => {
@@ -1891,6 +1895,11 @@ export function BulkReceivingModal({
           (Boolean(getValues('modelId')) || Boolean(String(getValues('modelName') ?? '').trim()));
         if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
           runThreeLevelAutofill(classified.value, 'imei');
+        } else if (scannedBoxState?.simType && !String(getValues('simType') ?? '').trim()) {
+          setValue('simType', scannedBoxState.simType, { shouldValidate: false, shouldDirty: true });
+        }
+        if (tryAutoAddScannedDeviceRef.current()) {
+          return;
         }
         focusScannerInput();
         return;
@@ -1925,6 +1934,9 @@ export function BulkReceivingModal({
         if (!alreadyHasModel) {
           runThreeLevelAutofill(classified.value, 'serial');
         }
+        if (tryAutoAddScannedDeviceRef.current()) {
+          return;
+        }
         focusScannerInput();
       }
     },
@@ -1936,6 +1948,7 @@ export function BulkReceivingModal({
       categories,
       categoryIdSet,
       clearErrors,
+      existingRows,
       focusScannerInput,
       getValues,
       processBatchQueueScan,
@@ -2115,6 +2128,7 @@ export function BulkReceivingModal({
       batteryHealth: effectiveCondition === 'used' ? parsed.battery : null,
       storage: isAccessoryLine ? undefined : parsed.storage?.trim() || undefined,
       color: isAccessoryLine ? undefined : parsed.color?.trim() || undefined,
+      simType: isAccessoryLine ? undefined : parsed.simType?.trim() || undefined,
       note: trimmedNotes,
       diagnostics: effectiveCondition === 'used' ? trimmedNotes : undefined,
       boxEan:
@@ -2134,8 +2148,8 @@ export function BulkReceivingModal({
     const resolvedStorage = line.storage ?? extractStorageFromText(line.modelName);
     const resolvedColor = line.color ?? extractColorFromText(line.modelName);
 
-    // Новое автообучение магазина (crm_learned_ean_map_v1 + crm_learned_tac_map_v1)
-    learnDeviceFromReceipt({
+    // Новое автообучение магазина (crm_learned_ean_map_v1 + crm_learned_tac_map_v1 со слотом createStorageSlot и типом SIM)
+    persistSmartLearnedDevice({
       ean: boxCodes?.ean ?? (line.trackingType === 'quantity' && /^\d{12,13}$/.test(line.serialOrImei) ? line.serialOrImei : undefined),
       mpn: boxCodes?.mpn,
       imei: line.trackingType === 'imei' ? line.serialOrImei : undefined,
@@ -2144,6 +2158,7 @@ export function BulkReceivingModal({
       categoryId: line.categoryId,
       storage: resolvedStorage,
       color: resolvedColor,
+      simType: line.simType,
       retailPrice: line.retailPrice,
       purchasePrice: showCost ? line.purchasePrice : undefined,
     });
@@ -2606,6 +2621,7 @@ export function BulkReceivingModal({
       (selectedProd?.categoryId ? String(selectedProd.categoryId) : null);
     const storageVal = String(getValues('storage') ?? '').trim() || undefined;
     const colorVal = String(getValues('color') ?? '').trim() || undefined;
+    const simTypeVal = String(getValues('simType') ?? '').trim() || undefined;
     const noteVal = String(getValues('notes') ?? '').trim() || undefined;
     const sourceKind = ((getValues('sourceKind') as 'purchase' | 'buyout') || 'purchase');
     const supplierId = String(getValues('supplierId') ?? '').trim() || null;
@@ -2628,6 +2644,7 @@ export function BulkReceivingModal({
       batteryHealth,
       storage: storageVal,
       color: colorVal,
+      simType: simTypeVal,
       note: noteVal,
       diagnostics: condition === 'used' ? noteVal : undefined,
       boxEan: scannedBoxState?.ean || undefined,
@@ -2743,8 +2760,10 @@ export function BulkReceivingModal({
     setValue('serialOrImei', '', { shouldValidate: false });
     setValue('modelId', '', { shouldValidate: false });
     setValue('modelName', '', { shouldValidate: false });
+    setValue('categoryId', '', { shouldValidate: false });
     setValue('storage', '', { shouldValidate: false });
     setValue('color', '', { shouldValidate: false });
+    setValue('simType', '', { shouldValidate: false });
     setValue('quantity', 1, { shouldValidate: false });
     setValue('retailPrice', '', { shouldValidate: false });
     if (showCost) {
@@ -2763,10 +2782,108 @@ export function BulkReceivingModal({
     setUsedInspectionOverride(false);
     setManualTrackingTouched(false);
     setAutoModeReason(null);
+    setAutoAddMissingFields([]);
+    setAutoAddMissingKeys([]);
     window.setTimeout(() => {
       smartScannerRef.current?.focus();
     }, 30);
   }, [clearErrors, getValues, setValue, showCost]);
+
+  /**
+   * Режим «Автодобавление при распознавании» (`crm_receive_auto_add_v1`):
+   * вызывается строго событийно после скана IMEI / S/N (без `useEffect`-циклов).
+   * Если заполнены все обязательные поля (IMEI/S/N, Категория, Модель, Цена продажи) —
+   * мгновенно переносит устройство в список приёмки, подаёт звуковой сигнал + тост и очищает сканер.
+   * Если не хватает цены или категории/модели — плавно переводит фокус на первое пустое поле и подсвечивает его.
+   */
+  const tryAutoAddScannedDeviceRef = useRef<() => boolean>(() => false);
+  tryAutoAddScannedDeviceRef.current = () => {
+    if (!autoAddEnabled || batchStreamMode) return false;
+
+    const snapshot = getValues();
+    const tracking = (snapshot.trackingType ?? 'imei') as ReceivingTrackingType;
+    const rawSerial = String(snapshot.serialOrImei ?? '').trim();
+    const normCode =
+      tracking === 'imei' ? cleanImeiDigits(rawSerial) : normalizeTrackingCode(rawSerial);
+
+    const codeEntered =
+      tracking === 'imei'
+        ? normCode.length === 15
+        : tracking === 'serial'
+          ? normCode.length >= 6
+          : Boolean(String(snapshot.modelName ?? '').trim());
+    if (!codeEntered) return false;
+
+    const luhnOk = tracking === 'imei' ? isValidImeiLuhn(normCode) : true;
+    const isDup =
+      tracking !== 'quantity' &&
+      (activeCodeSet.has(normCode) || queuedCodeSet.has(normCode));
+
+    if (!luhnOk || isDup) {
+      return false;
+    }
+
+    const cond = (snapshot.condition ?? 'new') as 'new' | 'used';
+    const inspectionWarn =
+      cond === 'used' &&
+      getInspectionValidation(usedInspectionState).hasCriticalWarning &&
+      !usedInspectionOverride;
+
+    const readiness = evaluateAutoAddReadiness({
+      trackingType: tracking,
+      serialOrImei: rawSerial,
+      luhnValid: luhnOk,
+      isDuplicate: isDup,
+      categoryId: snapshot.categoryId,
+      validCategoryIds: categoryIdSet,
+      modelName: snapshot.modelName,
+      retailPrice: snapshot.retailPrice,
+      condition: cond,
+      hasUnconfirmedFmiWarning: inspectionWarn,
+    });
+
+    if (!readiness.ready) {
+      setAutoAddMissingFields(readiness.missingLabels);
+      setAutoAddMissingKeys(readiness.missingKeys);
+      window.setTimeout(() => {
+        if (readiness.firstMissingKey === 'category') {
+          categorySelectInputRef.current?.focus();
+        } else if (readiness.firstMissingKey === 'model') {
+          modelSelectRef.current?.focus();
+        } else if (readiness.firstMissingKey === 'retailPrice') {
+          retailInputRef.current?.focus();
+        } else if (readiness.firstMissingKey === 'fmiChecklist') {
+          setUsedInspectionOpen(true);
+          setUsedInspectionShowWarning(true);
+        }
+      }, 30);
+      return false;
+    }
+
+    const parsedCheck = schema.safeParse(snapshot);
+    if (!parsedCheck.success) {
+      return false;
+    }
+
+    const builtLine = buildLinePayload(parsedCheck.data);
+    setInvoiceLines((prev) => [
+      ...prev,
+      {
+        id: generateUuid(),
+        line: builtLine,
+        luhnWarning: false,
+      },
+    ]);
+    justSavedCleanRef.current = false;
+    playScanSuccess();
+    notifications.show({
+      color: 'teal',
+      title: 'Добавлено в список приёмки',
+      message: `${builtLine.modelName}${builtLine.serialOrImei ? ` • ${builtLine.serialOrImei}` : ''}`,
+    });
+    resetItemFieldsForNextInvoiceLine();
+    return true;
+  };
 
   const onAddInvoiceLineValid = (parsed: QuickReceiveParsedValues) => {
     if (parsed.trackingType !== 'quantity' && parsed.condition === 'used') {
@@ -2884,6 +3001,7 @@ export function BulkReceivingModal({
       (selectedProd?.categoryId ? String(selectedProd.categoryId) : null);
     const storageVal = String(getValues('storage') ?? '').trim() || undefined;
     const colorVal = String(getValues('color') ?? '').trim() || undefined;
+    const simTypeVal = String(getValues('simType') ?? '').trim() || undefined;
     const noteVal = String(getValues('notes') ?? '').trim() || undefined;
     const purchasePrice = showCost
       ? Math.max(0, Number(getValues('purchasePrice')) || 0)
@@ -2913,6 +3031,7 @@ export function BulkReceivingModal({
         batteryHealth,
         storage: storageVal,
         color: colorVal,
+        simType: simTypeVal,
         note: noteVal,
         diagnostics: condition === 'used' ? noteVal : undefined,
         boxEan: scannedBoxState?.ean || undefined,
@@ -2959,6 +3078,7 @@ export function BulkReceivingModal({
     });
     setValue('storage', line.storage ?? '', { shouldValidate: false, shouldDirty: true });
     setValue('color', line.color ?? '', { shouldValidate: false, shouldDirty: true });
+    setValue('simType', line.simType ?? '', { shouldValidate: false, shouldDirty: true });
     setValue('battery', line.condition === 'used' ? (line.batteryHealth ?? 90) : null, {
       shouldValidate: true,
     });
@@ -3375,6 +3495,7 @@ export function BulkReceivingModal({
       purchasePrice: '',
       retailPrice: '',
       color: '',
+      simType: '',
       sourceKind: 'purchase',
       supplierId: '',
       comment: '',
@@ -3398,6 +3519,8 @@ export function BulkReceivingModal({
     setUsedInspectionOverride(false);
     setManualTrackingTouched(false);
     setAutoModeReason(null);
+    setAutoAddMissingFields([]);
+    setAutoAddMissingKeys([]);
     window.setTimeout(() => {
       smartScannerRef.current?.focus();
     }, 30);
@@ -3455,7 +3578,7 @@ export function BulkReceivingModal({
   const safeCategoryValue =
     watchedCategoryId && categoryIdSet.has(String(watchedCategoryId))
       ? String(watchedCategoryId)
-      : ALL_CATEGORIES_VALUE;
+      : null;
 
   const safeSupplierValue =
     watchedSupplierId && supplierIdSet.has(String(watchedSupplierId))
@@ -3685,11 +3808,45 @@ export function BulkReceivingModal({
     ],
   );
 
+  const scannerRecognitionBadge = useMemo<{
+    label: SmartRecognitionBadgeLabel;
+    color: 'teal' | 'blue' | 'orange' | 'gray';
+  } | null>(() => {
+    if (scannedBoxState?.matched) {
+      return {
+        label: scannedBoxState.codeType === 'mpn' ? 'Распознано по MPN' : 'Распознано по EAN',
+        color: 'teal',
+      };
+    }
+    if (scannedBoxState && !scannedBoxState.matched) {
+      return { label: 'Новое устройство', color: 'blue' };
+    }
+    if (detectionStatus) {
+      if (detectionStatus.kind === 'builtin_tac' || detectionStatus.kind === 'memory_tac') {
+        return { label: 'Распознано по IMEI/TAC', color: 'teal' };
+      }
+      if (detectionStatus.kind === 'crm_history') {
+        return {
+          label: 'Распознано по истории CRM',
+          color: detectionStatus.alreadyInStock ? 'orange' : 'blue',
+        };
+      }
+      if (detectionStatus.kind === 'barcode') {
+        return { label: 'Распознано по EAN', color: 'teal' };
+      }
+      if (detectionStatus.kind === 'unmatched') {
+        return { label: 'Новое устройство', color: 'gray' };
+      }
+    }
+    return null;
+  }, [detectionStatus, scannedBoxState]);
+
   const hasScannerStatusBanner = Boolean(
     scannedBoxState ||
       (!batchStreamMode && showLiveLuhnWarning) ||
       (!batchStreamMode && liveDuplicateStockInfo) ||
       detectionStatus ||
+      (autoAddEnabled && autoAddMissingFields.length > 0) ||
       (safeWarehouseValue && warehouseZoneById.get(safeWarehouseValue) === 'service'),
   );
 
@@ -3803,31 +3960,55 @@ export function BulkReceivingModal({
                     </Group>
                   </Group>
 
-                  <SegmentedControl
-                    fullWidth
-                    size="xs"
-                    radius="md"
-                    color={batchStreamMode ? 'teal' : 'blue'}
-                    data-testid="receiving-mode-segmented"
-                    value={batchStreamMode ? 'batch' : 'single'}
-                    onChange={(val) => {
-                      const enabled = val === 'batch';
-                      setBatchStreamMode(enabled);
-                      if (enabled && getValues('trackingType') === 'quantity') {
-                        setValue('trackingType', 'imei', {
-                          shouldValidate: true,
-                          shouldDirty: true,
-                        });
+                  <Group justify="space-between" align="center" gap="xs" wrap="wrap">
+                    <SegmentedControl
+                      style={{ flex: '1 1 180px' }}
+                      size="xs"
+                      radius="md"
+                      color={batchStreamMode ? 'teal' : 'blue'}
+                      data-testid="receiving-mode-segmented"
+                      value={batchStreamMode ? 'batch' : 'single'}
+                      onChange={(val) => {
+                        const enabled = val === 'batch';
+                        setBatchStreamMode(enabled);
+                        if (enabled && getValues('trackingType') === 'quantity') {
+                          setValue('trackingType', 'imei', {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                          });
+                        }
+                        window.setTimeout(() => {
+                          smartScannerRef.current?.focus();
+                        }, 35);
+                      }}
+                      data={[
+                        { label: 'Одиночная', value: 'single' },
+                        { label: 'Поточная партия', value: 'batch' },
+                      ]}
+                    />
+
+                    <Switch
+                      size="xs"
+                      color="teal"
+                      checked={autoAddEnabled}
+                      data-testid="receive-auto-add-switch"
+                      aria-label="Автодобавление"
+                      label={
+                        <Text size="xs" fw={600} c="#334155">
+                          Автодобавление
+                        </Text>
                       }
-                      window.setTimeout(() => {
-                        smartScannerRef.current?.focus();
-                      }, 35);
-                    }}
-                    data={[
-                      { label: 'Одиночная', value: 'single' },
-                      { label: 'Поточная партия', value: 'batch' },
-                    ]}
-                  />
+                      onChange={(e) => {
+                        const next = e.currentTarget.checked;
+                        setAutoAddEnabled(next);
+                        receiveAutoAddSlot.write(next);
+                        if (!next) {
+                          setAutoAddMissingFields([]);
+                          setAutoAddMissingKeys([]);
+                        }
+                      }}
+                    />
+                  </Group>
 
                   <Controller
                     control={control}
@@ -3880,6 +4061,35 @@ export function BulkReceivingModal({
                         { label: 'Поточная партия', value: 'batch' },
                       ]}
                     />
+
+                    <Tooltip
+                      label="При распознавании IMEI и заполненной цене сразу добавляет устройство в список приёмки"
+                      withArrow
+                    >
+                      <Box>
+                        <Switch
+                          size="xs"
+                          color="teal"
+                          checked={autoAddEnabled}
+                          data-testid="receive-auto-add-switch"
+                          aria-label="Автодобавление"
+                          label={
+                            <Text size="xs" fw={600} c="#334155" style={{ whiteSpace: 'nowrap' }}>
+                              Автодобавление
+                            </Text>
+                          }
+                          onChange={(e) => {
+                            const next = e.currentTarget.checked;
+                            setAutoAddEnabled(next);
+                            receiveAutoAddSlot.write(next);
+                            if (!next) {
+                              setAutoAddMissingFields([]);
+                              setAutoAddMissingKeys([]);
+                            }
+                          }}
+                        />
+                      </Box>
+                    </Tooltip>
                   </Group>
 
                   <Group gap="xs" align="center" wrap="nowrap">
@@ -3956,8 +4166,8 @@ export function BulkReceivingModal({
                 leftSection={<ScanBarcode size={18} color="#2563EB" />}
                 placeholder={
                   isMobile
-                    ? 'Скан коробки (EAN/MPN) или IMEI / S/N...'
-                    : 'Отсканируйте коробку (EAN / Артикул) или IMEI / S/N...'
+                    ? 'Сканируйте IMEI, S/N или коробку…'
+                    : 'Сканируйте IMEI, S/N или штрихкод коробки…'
                 }
                 value={smartBoxInput}
                 onChange={(e) => {
@@ -3984,6 +4194,17 @@ export function BulkReceivingModal({
                           Boolean(String(getValues('modelName') ?? '').trim()));
                       if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
                         runThreeLevelAutofill(liveClassified.value, 'imei');
+                      } else if (
+                        scannedBoxState?.simType &&
+                        !String(getValues('simType') ?? '').trim()
+                      ) {
+                        setValue('simType', scannedBoxState.simType, {
+                          shouldValidate: false,
+                          shouldDirty: true,
+                        });
+                      }
+                      if (autoAddEnabled) {
+                        tryAutoAddScannedDeviceRef.current();
                       }
                     }
                   }
@@ -4057,6 +4278,46 @@ export function BulkReceivingModal({
               {/* Компактная статус-строка (появляется ТОЛЬКО при скане, предупреждении или ошибке) */}
               {hasScannerStatusBanner && (
                 <Stack gap={6} mt={8}>
+                  {scannerRecognitionBadge && (
+                    <Group gap={6} align="center" wrap="wrap">
+                      <Badge
+                        size="sm"
+                        variant="light"
+                        color={scannerRecognitionBadge.color}
+                        data-testid="scanner-recognition-badge"
+                        styles={{ root: { textTransform: 'none' } }}
+                      >
+                        {scannerRecognitionBadge.label}
+                      </Badge>
+                      {watchedSimType && watchedTrackingType !== 'quantity' && (
+                        <Badge
+                          size="sm"
+                          variant="outline"
+                          color="blue"
+                          data-testid="scanner-sim-badge"
+                          styles={{ root: { textTransform: 'none' } }}
+                        >
+                          {watchedSimType}
+                        </Badge>
+                      )}
+                    </Group>
+                  )}
+
+                  {autoAddEnabled && autoAddMissingFields.length > 0 && (
+                    <Alert
+                      py={6}
+                      px="xs"
+                      radius="sm"
+                      color="orange"
+                      variant="light"
+                      icon={<AlertTriangle size={15} />}
+                      data-testid="auto-add-missing-hint"
+                    >
+                      <Text size="xs" fw={600} c="orange.9">
+                        Автодобавление ожидает заполнения: {autoAddMissingFields.join(', ')}
+                      </Text>
+                    </Alert>
+                  )}
                   {scannedBoxState?.matched && (
                     <Group
                       gap={8}
@@ -4397,13 +4658,24 @@ export function BulkReceivingModal({
                             Категория
                           </Text>
                           <SafeSelect
+                            ref={categorySelectInputRef}
                             size="sm"
                             aria-label="Категория"
-                            placeholder="Все категории"
+                            placeholder="Выберите категорию"
                             searchable
                             clearable
                             comboboxProps={{ withinPortal: true, zIndex: 1000 }}
                             value={safeCategoryValue}
+                            styles={
+                              autoAddMissingKeys.includes('category')
+                                ? {
+                                    input: {
+                                      borderColor: '#F59E0B',
+                                      backgroundColor: '#FFFBEB',
+                                    },
+                                  }
+                                : undefined
+                            }
                             onChange={(val) => {
                               const nextCat =
                                 !val || val === ALL_CATEGORIES_VALUE ? '' : String(val);
@@ -4411,6 +4683,14 @@ export function BulkReceivingModal({
                                 shouldValidate: true,
                                 shouldDirty: true,
                               });
+                              if (nextCat) {
+                                setAutoAddMissingKeys((prev) =>
+                                  prev.filter((k) => k !== 'category'),
+                                );
+                                setAutoAddMissingFields((prev) =>
+                                  prev.filter((f) => f !== 'Категория'),
+                                );
+                              }
                             }}
                             data={categorySelectOptions}
                           />
@@ -4620,82 +4900,104 @@ export function BulkReceivingModal({
                         </Box>
                       </SimpleGrid>
 
-                      {/* Ряд 2: Память + Цвет (только для устройств Новое / Б/У, скрыто для Аксессуаров) */}
+                      {/* Ряд 2: Компактная строка характеристик Память + Цвет + SIM / eSIM */}
                       {watchedTrackingType !== 'quantity' && (
-                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                        <Box>
-                          <Group justify="space-between" align="center" mb={4} gap={4} wrap="wrap">
-                            <Text size="xs" fw={600} c="#334155">
-                              Память
-                            </Text>
-                            <Group gap={4} wrap="nowrap">
-                              {quickStorageChips.map((chip) => {
-                                const active = watchedStorage === chip.value;
-                                return (
-                                  <Button
-                                    key={chip.value}
-                                    type="button"
-                                    size="compact-xs"
-                                    radius="sm"
-                                    px={6}
-                                    variant={active ? 'filled' : 'light'}
-                                    color={active ? 'blue' : 'gray'}
-                                    className="tabular-nums"
-                                    onClick={() => handleStorageChipClick(chip.value)}
-                                  >
-                                    {chip.label}
-                                  </Button>
-                                );
-                              })}
-                            </Group>
-                          </Group>
-                          <TextInput
-                            size="sm"
-                            aria-label="Память"
-                            placeholder="Например: 256GB"
-                            value={watchedStorage}
-                            onChange={(e) =>
-                              setValue('storage', e.currentTarget.value, {
-                                shouldValidate: true,
-                                shouldDirty: true,
-                              })
-                            }
-                          />
-                        </Box>
+                        <Stack gap={6}>
+                          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                            <Box>
+                              <Text size="xs" fw={600} mb={4} c="#334155">
+                                Память
+                              </Text>
+                              <TextInput
+                                size="sm"
+                                aria-label="Память"
+                                placeholder="256GB"
+                                value={watchedStorage}
+                                onChange={(e) =>
+                                  setValue('storage', e.currentTarget.value, {
+                                    shouldValidate: true,
+                                    shouldDirty: true,
+                                  })
+                                }
+                              />
+                              <Group gap={4} mt={5} wrap="wrap">
+                                {quickStorageChips.map((chip) => {
+                                  const active = watchedStorage === chip.value;
+                                  return (
+                                    <Button
+                                      key={chip.value}
+                                      type="button"
+                                      size="compact-xs"
+                                      radius="sm"
+                                      px={6}
+                                      variant={active ? 'filled' : 'light'}
+                                      color={active ? 'blue' : 'gray'}
+                                      className="tabular-nums"
+                                      onClick={() => handleStorageChipClick(chip.value)}
+                                    >
+                                      {chip.label}
+                                    </Button>
+                                  );
+                                })}
+                              </Group>
+                            </Box>
 
-                        <Box>
-                          <Text size="xs" fw={600} mb={4} c="#334155">
-                            Цвет
-                          </Text>
-                          <TextInput
-                            size="sm"
-                            aria-label="Цвет"
-                            placeholder="Например: Natural Titanium"
-                            {...register('color')}
-                          />
-                          {quickColorChips.length > 0 && (
-                            <Group gap={4} mt={5} wrap="wrap" data-testid="official-color-chips">
-                              {quickColorChips.map((col) => {
-                                const active = areColorsEquivalent(watchedColor.trim(), col);
-                                return (
-                                  <Button
-                                    key={col}
-                                    type="button"
-                                    size="compact-xs"
-                                    radius="sm"
-                                    px={6}
-                                    variant={active ? 'filled' : 'light'}
-                                    color={active ? 'blue' : 'gray'}
-                                    onClick={() => handleColorChipClick(col)}
-                                  >
-                                    {col}
-                                  </Button>
-                                );
-                              })}
-                            </Group>
-                          )}
-                        </Box>
-                      </SimpleGrid>
+                            <Box>
+                              <Text size="xs" fw={600} mb={4} c="#334155">
+                                Цвет
+                              </Text>
+                              <TextInput
+                                size="sm"
+                                aria-label="Цвет"
+                                placeholder="Natural Titanium"
+                                {...register('color')}
+                              />
+                              {quickColorChips.length > 0 && (
+                                <Group gap={4} mt={5} wrap="wrap" data-testid="official-color-chips">
+                                  {quickColorChips.map((col) => {
+                                    const active = areColorsEquivalent(watchedColor.trim(), col);
+                                    return (
+                                      <Button
+                                        key={col}
+                                        type="button"
+                                        size="compact-xs"
+                                        radius="sm"
+                                        px={6}
+                                        variant={active ? 'filled' : 'light'}
+                                        color={active ? 'blue' : 'gray'}
+                                        onClick={() => handleColorChipClick(col)}
+                                      >
+                                        {col}
+                                      </Button>
+                                    );
+                                  })}
+                                </Group>
+                              )}
+                            </Box>
+
+                            <Box>
+                              <Text size="xs" fw={600} mb={4} c="#334155">
+                                SIM / eSIM
+                              </Text>
+                              <SafeSelect
+                                size="sm"
+                                aria-label="SIM / eSIM"
+                                data-testid="receive-sim-type-select"
+                                placeholder="Тип SIM"
+                                clearable
+                                comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+                                value={watchedSimType ? watchedSimType : null}
+                                onChange={(val) =>
+                                  setValue('simType', val ? String(val) : '', {
+                                    shouldValidate: false,
+                                    shouldDirty: true,
+                                  })
+                                }
+                                data={SIM_TYPE_SELECT_OPTIONS}
+                              />
+                            </Box>
+                          </SimpleGrid>
+                        </Stack>
                       )}
 
                       {/* Поле IMEI / S/N (в одиночном режиме) или Кол-во (шт.) */}
@@ -4803,6 +5105,9 @@ export function BulkReceivingModal({
                                     if (digits.length === 15) {
                                       if (!keepExistingModel) {
                                         runThreeLevelAutofill(digits, 'imei');
+                                      }
+                                      if (autoAddEnabled) {
+                                        tryAutoAddScannedDeviceRef.current();
                                       }
                                     } else if (!keepExistingModel) {
                                       setDetectionStatus(null);
@@ -4941,19 +5246,14 @@ export function BulkReceivingModal({
                             control={control}
                             name="purchasePrice"
                             render={({ field }) => (
-                              <NumberInput
+                              <MoneyInput
                                 size="sm"
                                 label="Цена закупки (₽)"
                                 onFocus={() => modelCombobox.closeDropdown()}
                                 placeholder="0"
-                                thousandSeparator=" "
-                                allowNegative={false}
-                                min={0}
-                                decimalScale={2}
                                 hideControls
-                                className="tabular-nums"
                                 value={field.value ?? ''}
-                                onChange={(v) => field.onChange(v === '' ? '' : Number(v))}
+                                onChange={(v) => field.onChange(v > 0 ? v : '')}
                                 error={errors.purchasePrice?.message}
                               />
                             )}
@@ -4964,24 +5264,42 @@ export function BulkReceivingModal({
                           control={control}
                           name="retailPrice"
                           render={({ field }) => (
-                            <NumberInput
+                            <MoneyInput
                               ref={retailInputRef}
                               size="sm"
                               label="Розничная цена (₽)"
                               onFocus={() => modelCombobox.closeDropdown()}
                               placeholder="Укажите цену"
                               withAsterisk
-                              thousandSeparator=" "
-                              allowNegative={false}
-                              min={0}
-                              decimalScale={2}
                               hideControls
-                              className="tabular-nums"
                               value={field.value ?? ''}
-                              onChange={(v) => field.onChange(v === '' ? '' : Number(v))}
+                              styles={
+                                autoAddMissingKeys.includes('retailPrice')
+                                  ? {
+                                      input: {
+                                        borderColor: '#F59E0B',
+                                        backgroundColor: '#FFFBEB',
+                                      },
+                                    }
+                                  : undefined
+                              }
+                              onChange={(v) => {
+                                field.onChange(v > 0 ? v : '');
+                                if (v > 0) {
+                                  setAutoAddMissingKeys((prev) =>
+                                    prev.filter((k) => k !== 'retailPrice'),
+                                  );
+                                  setAutoAddMissingFields((prev) =>
+                                    prev.filter((f) => f !== 'Розничная цена'),
+                                  );
+                                }
+                              }}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !batchStreamMode) {
                                   e.preventDefault();
+                                  if (autoAddEnabled && tryAutoAddScannedDeviceRef.current()) {
+                                    return;
+                                  }
                                   void handleSubmit(onSubmitValid, onSubmitInvalid)();
                                 }
                               }}
@@ -5016,31 +5334,51 @@ export function BulkReceivingModal({
                       />
                       )}
 
-                      {/* Компактная строка: Поставщик + Комментарий */}
-                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                        <SafeSelect
-                          size="sm"
-                          label="Поставщик"
-                          placeholder="Не выбран (опционально)"
-                          clearable
-                          searchable
-                          comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-                          value={safeSupplierValue}
-                          onChange={(val) =>
-                            setValue('supplierId', val ? String(val) : '', {
-                              shouldDirty: true,
-                            })
+                      {/* Второстепенные поля («Поставщик» и «Комментарий») убраны под компактную кнопку «Дополнительно» */}
+                      <Box>
+                        <Button
+                          type="button"
+                          variant="subtle"
+                          color="gray"
+                          size="compact-xs"
+                          px={6}
+                          data-testid="toggle-receive-extra-fields"
+                          rightSection={
+                            extraFieldsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />
                           }
-                          data={supplierOptions}
-                        />
+                          onClick={() => setExtraFieldsOpen((o) => !o)}
+                        >
+                          Дополнительно
+                          {watchedSupplierId || watchedComment.trim() ? ' • заполнено' : ''}
+                        </Button>
 
-                        <TextInput
-                          size="sm"
-                          label="Комментарий"
-                          placeholder="№ накладной или заметка…"
-                          {...register('comment')}
-                        />
-                      </SimpleGrid>
+                        <Collapse in={extraFieldsOpen}>
+                          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="xs">
+                            <SafeSelect
+                              size="sm"
+                              label="Поставщик"
+                              placeholder="Не выбран (опционально)"
+                              clearable
+                              searchable
+                              comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+                              value={safeSupplierValue}
+                              onChange={(val) =>
+                                setValue('supplierId', val ? String(val) : '', {
+                                  shouldDirty: true,
+                                })
+                              }
+                              data={supplierOptions}
+                            />
+
+                            <TextInput
+                              size="sm"
+                              label="Комментарий"
+                              placeholder="№ накладной или заметка…"
+                              {...register('comment')}
+                            />
+                          </SimpleGrid>
+                        </Collapse>
+                      </Box>
                     </Stack>
                   </Paper>
                 </Stack>
@@ -5539,9 +5877,11 @@ export function BulkReceivingModal({
                             {invoiceLines.map((entry, idx) => {
                               const isAcc = entry.line.trackingType === 'quantity';
                               const isUsed = !isAcc && entry.line.condition === 'used';
-                              const specParts = [entry.line.storage, entry.line.color].filter(
-                                Boolean,
-                              );
+                              const specParts = [
+                                entry.line.storage,
+                                entry.line.color,
+                                entry.line.simType,
+                              ].filter(Boolean);
                               return (
                                 <Paper
                                   key={entry.id}
@@ -5698,7 +6038,7 @@ export function BulkReceivingModal({
                                 {watchedModelName.trim() || 'Модель появится после скана или выбора'}
                               </Text>
 
-                              {(watchedStorage || watchedColor) && (
+                              {(watchedStorage || watchedColor || watchedSimType) && (
                                 <Group gap={6} wrap="wrap">
                                   {watchedStorage && (
                                     <Badge size="xs" variant="outline" color="gray">
@@ -5708,6 +6048,11 @@ export function BulkReceivingModal({
                                   {watchedColor && (
                                     <Badge size="xs" variant="outline" color="gray">
                                       {watchedColor}
+                                    </Badge>
+                                  )}
+                                  {watchedSimType && (
+                                    <Badge size="xs" variant="outline" color="blue">
+                                      {watchedSimType}
                                     </Badge>
                                   )}
                                 </Group>
