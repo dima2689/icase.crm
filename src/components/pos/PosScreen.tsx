@@ -2384,53 +2384,92 @@ export function PosScreen({
         </Group>
       </Box>
 
-      {/* 1.5. Закреплённые услуги быстрого доступа в 1 касание над корзиной */}
+      {/* 1.5. Закреплённые услуги быстрого доступа в 1 касание над корзиной (компактные чипсы в 1–2 ряда без съедания высоты чека) */}
       {(pinnedServices.length > 0 || canManageServices) && (
         <Box
           px="xs"
           py={6}
+          data-testid="pos-pinned-services-bar"
           style={{
             borderBottom: '1px solid #E2E8F0',
             backgroundColor: '#F8FAFC',
             flexShrink: 0,
+            maxHeight: 68,
+            overflowY: 'auto',
           }}
         >
-          <Group gap={5} wrap="wrap" align="center">
+          <Group gap={6} wrap="wrap" align="center">
             {pinnedServices.map((svc) => {
               const inCartCount =
                 cartQtyMaps.byService.get(svc.name.trim().toLowerCase()) ?? 0;
+              const priceLabel = svc.price === 0 ? '0 ₽' : formatMoney(svc.price);
               return (
-                <Button
-                  key={svc.id}
-                  type="button"
-                  size="compact-xs"
-                  radius="xl"
-                  variant={inCartCount > 0 ? 'filled' : 'default'}
-                  color={inCartCount > 0 ? 'blue' : 'gray'}
-                  leftSection={<Wrench size={11} />}
-                  onClick={() =>
-                    handleAddQuickCrossSellService({
-                      name: svc.name,
-                      price: svc.price,
-                    })
-                  }
-                >
-                  {svc.name} · {svc.price === 0 ? '0 ₽' : formatMoney(svc.price)}
-                  {inCartCount > 0 ? ` ×${inCartCount}` : ''}
-                </Button>
+                <Tooltip key={svc.id} label={`${svc.name} · ${priceLabel}`} openDelay={350} withArrow>
+                  <Button
+                    type="button"
+                    size="compact-xs"
+                    h={24}
+                    px={8}
+                    radius="xl"
+                    variant={inCartCount > 0 ? 'filled' : 'default'}
+                    color={inCartCount > 0 ? 'blue' : 'gray'}
+                    leftSection={<Wrench size={11} />}
+                    styles={{
+                      root: { maxWidth: 'calc(50% - 3px)', flexShrink: 0 },
+                      section: { marginInlineEnd: 4 },
+                      label: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        overflow: 'hidden',
+                      },
+                    }}
+                    onClick={() =>
+                      handleAddQuickCrossSellService({
+                        name: svc.name,
+                        price: svc.price,
+                      })
+                    }
+                  >
+                    <Text
+                      component="span"
+                      size="11px"
+                      fw={500}
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {svc.name}
+                    </Text>
+                    <Text
+                      component="span"
+                      size="11px"
+                      fw={700}
+                      className="tabular-nums"
+                      style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                    >
+                      · {priceLabel}
+                      {inCartCount > 0 ? ` ×${inCartCount}` : ''}
+                    </Text>
+                  </Button>
+                </Tooltip>
               );
             })}
             {canManageServices && (
               <Button
                 type="button"
                 size="compact-xs"
+                h={24}
+                px={8}
                 radius="xl"
                 variant="subtle"
                 color="blue"
                 leftSection={<Plus size={12} />}
                 onClick={() => setServiceManagerOpen(true)}
               >
-                + Своя услуга
+                Своя услуга
               </Button>
             )}
           </Group>
@@ -3269,14 +3308,15 @@ export function PosScreen({
                 </Alert>
               )}
 
-              <Group gap="xs" wrap="nowrap">
+              <Group gap="xs" align="center" wrap="nowrap" data-testid="pos-catalog-top-toolbar">
                 <TextInput
                   ref={searchInputRef}
                   style={{ flex: 1, minWidth: 0 }}
-                  size="md"
+                  size="sm"
                   placeholder="Модель, штрихкод или IMEI…"
-                  leftSection={<Search size={18} color="#2563EB" />}
-                  rightSectionWidth={searchQuery ? 78 : 44}
+                  leftSection={<Search size={16} color="#2563EB" />}
+                  rightSectionWidth={searchQuery ? 74 : 42}
+                  styles={{ input: { height: 36, minHeight: 36 } }}
                   rightSection={
                     <Group gap={4} wrap="nowrap">
                       {searchQuery && (
@@ -3327,11 +3367,11 @@ export function PosScreen({
                     type="button"
                     variant="light"
                     color="blue"
-                    size="md"
-                    h={42}
+                    size="sm"
+                    h={36}
                     px={{ base: 10, sm: 12 }}
                     style={{ flexShrink: 0 }}
-                    leftSection={<CalendarCheck size={16} />}
+                    leftSection={<CalendarCheck size={15} />}
                     rightSection={
                       readyPreordersCount > 0 ? (
                         <Badge
@@ -3367,13 +3407,14 @@ export function PosScreen({
                 </Tooltip>
 
                 <Button
+                  type="button"
                   variant="light"
                   color="grape"
-                  size="md"
-                  h={42}
-                  px={{ base: 10, sm: 14 }}
+                  size="sm"
+                  h={36}
+                  px={{ base: 10, sm: 12 }}
                   style={{ flexShrink: 0 }}
-                  leftSection={<Plus size={16} />}
+                  leftSection={<Plus size={15} />}
                   onClick={() => setCustomItemModalOpen(true)}
                 >
                   <Box component="span" visibleFrom="sm">
@@ -3387,13 +3428,16 @@ export function PosScreen({
                 <Tooltip label="Обновить остатки точки">
                   <ActionIcon
                     variant="default"
-                    size={42}
+                    size={36}
+                    w={36}
+                    h={36}
                     radius="md"
+                    style={{ flexShrink: 0 }}
                     aria-label="Обновить каталог"
                     loading={stockQuery.isFetching}
                     onClick={() => void stockQuery.refetch()}
                   >
-                    <RefreshCw size={17} />
+                    <RefreshCw size={16} />
                   </ActionIcon>
                 </Tooltip>
               </Group>
@@ -3410,12 +3454,19 @@ export function PosScreen({
                 </Box>
               )}
 
-              <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+              <Group
+                justify="space-between"
+                align="center"
+                wrap="nowrap"
+                gap="xs"
+                data-testid="pos-catalog-filter-toolbar"
+              >
                 <Box className="pos-filter-scroll" style={{ flex: 1, minWidth: 0 }}>
                   <SegmentedControl
-                    size="xs"
+                    size="sm"
                     radius="md"
                     color="blue"
+                    styles={{ root: { height: 36 } }}
                     value={quickFilter}
                     onChange={(val) => setQuickFilter(val as QuickFilterValue)}
                     data={[
@@ -3428,12 +3479,13 @@ export function PosScreen({
                   />
                 </Box>
 
-                <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+                <Group gap="xs" align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
                   {quickFilter !== 'services' && posCategoryOptions.length > 2 && (
-                    <Box visibleFrom="sm" w={175}>
+                    <Box visibleFrom="sm" w={180}>
                       <SafeSelect
-                        size="xs"
+                        size="sm"
                         aria-label="Категория каталога POS"
+                        styles={{ input: { height: 36, minHeight: 36 } }}
                         data={posCategoryOptions}
                         value={selectedCategory}
                         onChange={(val) => setSelectedCategory(val ? String(val) : 'all')}
@@ -3444,13 +3496,15 @@ export function PosScreen({
                   {canManageServices && (
                     <Button
                       type="button"
-                      size="xs"
+                      size="sm"
+                      h={36}
                       variant="light"
                       color="blue"
-                      leftSection={<Plus size={13} />}
+                      style={{ flexShrink: 0 }}
+                      leftSection={<Plus size={15} />}
                       onClick={() => setServiceManagerOpen(true)}
                     >
-                      + Своя услуга
+                      Своя услуга
                     </Button>
                   )}
                   <Text

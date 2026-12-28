@@ -21,7 +21,6 @@ import {
   KeyRound,
   RefreshCw,
   Trash2,
-  Wifi,
   WifiOff,
 } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../api/types';
@@ -141,16 +140,46 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
         </Tooltip>
       ) : (
         <>
-          <Badge
+          <Box
+            component="span"
             visibleFrom="sm"
-            color={isOnline ? 'green' : 'orange'}
-            variant="dot"
-            size="md"
-            leftSection={isOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
-            style={hasAttention ? { cursor: 'pointer' } : undefined}
+            data-testid="crm-online-status-badge"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              height: 30,
+              paddingInline: 10,
+              borderRadius: 999,
+              backgroundColor: isOnline ? '#ECFDF5' : '#FFF7ED',
+              border: `1px solid ${isOnline ? '#A7F3D0' : '#FED7AA'}`,
+              color: isOnline ? '#047857' : '#C2410C',
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
+              cursor: hasAttention ? 'pointer' : 'default',
+            }}
           >
-            {isOnline ? 'Онлайн' : 'Офлайн'}
-          </Badge>
+            <Box
+              component="span"
+              aria-hidden="true"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                backgroundColor: isOnline ? '#10B981' : '#F97316',
+                flexShrink: 0,
+              }}
+            />
+            <Text
+              component="span"
+              size="xs"
+              fw={600}
+              lh={1}
+              style={{ whiteSpace: 'nowrap', letterSpacing: '0.01em' }}
+            >
+              {isOnline ? 'Онлайн' : 'Офлайн'}
+            </Text>
+          </Box>
           {!isOnline && (
             <ActionIcon
               hiddenFrom="sm"

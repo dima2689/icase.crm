@@ -1782,42 +1782,28 @@ export function StockScreen({
             </Group>
           </Box>
 
-          <Stack
-            gap={8}
-            align={isMobile ? 'stretch' : 'flex-end'}
-            style={{ width: isMobile ? '100%' : 'auto' }}
+          <Group
+            gap="xs"
+            align="center"
+            wrap={isMobile ? 'wrap' : 'nowrap'}
+            justify={isMobile ? 'stretch' : 'flex-end'}
+            data-testid="stock-toolbar-actions"
+            style={{ width: isMobile ? '100%' : 'auto', flexShrink: 0 }}
           >
-            <RequirePermission permission="canManageStock">
-              {allowReceive && (
-                <Button
-                  color="teal"
-                  size="sm"
-                  fullWidth
-                  className="crm-touch-btn"
-                  leftSection={<PackagePlus size={16} />}
-                  onClick={() => {
-                    setReceivingPreset(null);
-                    setReceivingOpened(true);
-                  }}
-                >
-                  + Приёмка товара
-                </Button>
-              )}
-            </RequirePermission>
-
             <Group
               gap="xs"
-              wrap={isMobile ? 'wrap' : 'nowrap'}
-              justify={isMobile ? 'stretch' : 'flex-end'}
-              style={{ width: isMobile ? '100%' : 'auto' }}
+              align="center"
+              wrap="nowrap"
+              style={{ width: isMobile ? '100%' : 'auto', flexShrink: 0 }}
             >
               <Menu withinPortal position="bottom-end" shadow="md" width={240}>
                 <Menu.Target>
                   <Button
                     variant="default"
                     size="sm"
-                    className="crm-touch-btn"
-                    style={{ flex: isMobile ? '1 1 130px' : undefined }}
+                    h={36}
+                    px={isMobile ? 10 : 'sm'}
+                    style={{ flex: isMobile ? '1 1 0%' : '0 0 auto', minWidth: 0 }}
                     rightSection={<ChevronDown size={14} />}
                     data-testid="stock-operations-menu-btn"
                   >
@@ -1871,8 +1857,9 @@ export function StockScreen({
                   <Button
                     variant="default"
                     size="sm"
-                    className="crm-touch-btn"
-                    style={{ flex: isMobile ? '1 1 155px' : undefined }}
+                    h={36}
+                    px={isMobile ? 10 : 'sm'}
+                    style={{ flex: isMobile ? '1.25 1 0%' : '0 0 auto', minWidth: 0 }}
                     loading={exportingExcel}
                     rightSection={<ChevronDown size={14} />}
                     data-testid="stock-export-import-menu-btn"
@@ -1916,8 +1903,11 @@ export function StockScreen({
               <Tooltip label="Обновить остатки со склада" withArrow>
                 <ActionIcon
                   variant="default"
-                  size="lg"
-                  className="crm-touch-icon"
+                  size={36}
+                  w={36}
+                  h={36}
+                  radius="md"
+                  style={{ flexShrink: 0 }}
                   onClick={() => void stockQuery.refetch()}
                   loading={stockQuery.isFetching}
                   aria-label="Обновить данные склада"
@@ -1926,7 +1916,26 @@ export function StockScreen({
                 </ActionIcon>
               </Tooltip>
             </Group>
-          </Stack>
+
+            <RequirePermission permission="canManageStock">
+              {allowReceive && (
+                <Button
+                  color="teal"
+                  size="sm"
+                  h={36}
+                  fullWidth={isMobile}
+                  style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                  leftSection={<PackagePlus size={16} />}
+                  onClick={() => {
+                    setReceivingPreset(null);
+                    setReceivingOpened(true);
+                  }}
+                >
+                  + Приёмка товара
+                </Button>
+              )}
+            </RequirePermission>
+          </Group>
         </Group>
       </Paper>
 

@@ -500,7 +500,7 @@ export function LocationsSettingsTab({
                     disabled={isSingleShop}
                     onClick={() => setCreateModalOpen(true)}
                   >
-                    + Добавить точку
+                    Добавить точку
                   </Button>
                 </Box>
               </Tooltip>

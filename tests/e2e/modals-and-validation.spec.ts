@@ -930,7 +930,7 @@ test.describe('Модальные окна, правые шторки и вал�
 
     const createFromEmptyBtn = page.getByTestId('quick-create-model-empty-btn');
     await expect(createFromEmptyBtn).toBeVisible();
-    await expect(createFromEmptyBtn).toContainText('+ Создать модель «iPhone 17 Air 256GB»');
+    await expect(createFromEmptyBtn).toContainText('Создать модель «iPhone 17 Air 256GB»');
     await createFromEmptyBtn.click();
 
     // 3. Мини-модалка открывается поверх окна приёмки на мобильном 375×812 без обрезания и без горизонтального скролла

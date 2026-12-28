@@ -620,7 +620,7 @@ export function RepairsPage({
                   setIntakeOpened(true);
                 }}
               >
-                + Принять в ремонт
+                Принять в ремонт
               </Button>
             </Group>
           </Group>

@@ -661,14 +661,15 @@ describe('POS-касса: строгий запрет продажи серий�
       />,
     );
 
-    expect(screen.getByTestId('quick-create-model-btn').textContent).toContain('+ Создать');
+    expect(screen.getByTestId('quick-create-model-btn').textContent).toContain('Создать');
+    expect(screen.getByTestId('quick-create-model-btn').textContent).not.toContain('+ Создать');
 
     const modelInput = screen.getByRole('textbox', { name: 'Модель' });
     await user.click(modelInput);
     await user.type(modelInput, 'iPhone 17 Air 256GB');
 
     const emptyCreateBtn = await screen.findByTestId('quick-create-model-empty-btn');
-    expect(emptyCreateBtn.textContent).toContain('+ Создать модель «iPhone 17 Air 256GB»');
+    expect(emptyCreateBtn.textContent).toContain('Создать модель «iPhone 17 Air 256GB»');
 
     await user.click(emptyCreateBtn);
 

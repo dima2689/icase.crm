@@ -147,7 +147,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
                 leftSection={<Plus size={16} />}
                 onClick={handleOpenCreate}
               >
-                + Добавить услугу
+                Добавить услугу
               </Button>
             )}
           </Group>

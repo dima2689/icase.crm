@@ -263,7 +263,7 @@ export function TemplateLibraryTab({ templates, onEditTemplate }: TemplateLibrar
               leftSection={<Plus size={16} />}
               onClick={() => setCreateOpened(true)}
             >
-              + Новый шаблон
+              Новый шаблон
             </Button>
           </RequirePermission>
         </Group>

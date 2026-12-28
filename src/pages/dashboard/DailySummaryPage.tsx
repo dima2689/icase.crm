@@ -712,7 +712,7 @@ export function DailySummaryPage({
                 leftSection={<Plus size={15} />}
                 onClick={() => setQuickPreorderOpen(true)}
               >
-                + Предзаказ
+                Предзаказ
               </Button>
             )}
           </Group>

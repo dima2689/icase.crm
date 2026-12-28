@@ -211,6 +211,163 @@ test.describe('UI/UX, геометрия вёрстки, дизайн-систе
     ).toEqual([]);
   });
 
+  test('Пиксельная геометрия 36px: шапка Онлайн без наложения, тулбар /stock в одну линию, базовые линии Категория/Модель и строка сканера в ReceiveStockModal, тулбар /pos без двойных плюсов', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'owner' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 1. Шапка CRM: точка и текст в crm-online-status-badge не перекрывают друг друга
+    await gotoCrmRoute(page, '/stock');
+    await expect(page.getByTestId('crm-online-status-badge')).toBeVisible();
+    await expect(page.getByTestId('stock-toolbar-actions')).toBeVisible();
+
+    const onlineBadgeGeometry = await page.evaluate(() => {
+      const badge = document.querySelector<HTMLElement>('[data-testid="crm-online-status-badge"]');
+      if (!badge || badge.children.length < 2) return null;
+      const dotRect = (badge.children[0] as HTMLElement).getBoundingClientRect();
+      const textRect = (badge.children[1] as HTMLElement).getBoundingClientRect();
+      return {
+        dotWidth: Math.round(dotRect.width),
+        dotHeight: Math.round(dotRect.height),
+        gapPx: Math.round(textRect.left - dotRect.right),
+        text: (badge.children[1] as HTMLElement).innerText.trim(),
+      };
+    });
+    expect(onlineBadgeGeometry).not.toBeNull();
+    expect(onlineBadgeGeometry!.dotWidth).toBe(8);
+    expect(onlineBadgeGeometry!.dotHeight).toBe(8);
+    expect(onlineBadgeGeometry!.gapPx).toBeGreaterThanOrEqual(5);
+    expect(onlineBadgeGeometry!.text).toBe('Онлайн');
+
+    // 2. Тулбар Склада (/stock): [Операции] [Выгрузка / Импорт] [↻] [+ Приёмка товара] в одну строку 36px
+    const stockToolbarGeometry = await page.evaluate(() => {
+      const group = document.querySelector<HTMLElement>('[data-testid="stock-toolbar-actions"]');
+      if (!group) return null;
+      const buttons = Array.from(group.querySelectorAll<HTMLElement>('button')).filter(
+        (b) => b.offsetParent !== null,
+      );
+      return buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return {
+          label: (b.innerText || b.getAttribute('aria-label') || '').trim(),
+          top: Math.round(r.top),
+          height: Math.round(r.height),
+          left: Math.round(r.left),
+          width: Math.round(r.width),
+        };
+      });
+    });
+    expect(stockToolbarGeometry).not.toBeNull();
+    expect(stockToolbarGeometry!.length).toBe(4);
+    const stockTop0 = stockToolbarGeometry![0].top;
+    for (const btn of stockToolbarGeometry!) {
+      expect(Math.abs(btn.top - stockTop0)).toBeLessThanOrEqual(1);
+      expect(Math.abs(btn.height - 36)).toBeLessThanOrEqual(1);
+    }
+    expect(stockToolbarGeometry![0].label).toContain('Операции');
+    expect(stockToolbarGeometry![1].label).toContain('Выгрузка / Импорт');
+    expect(stockToolbarGeometry![3].label).toContain('+ Приёмка товара');
+    expect(stockToolbarGeometry![3].left).toBeGreaterThan(stockToolbarGeometry![2].left);
+    expect(stockToolbarGeometry![3].width).toBeLessThan(240);
+
+    // 3. Модалка «Приёмка товара»: строка сканера + Камера в один ряд, Категория и Модель без ступеньки, левая и правая колонки вровень сверху
+    await page.getByRole('button', { name: /\+ Приёмка товара/i }).click();
+    const receiveModal = page.getByRole('dialog').last();
+    await expect(receiveModal).toBeVisible();
+    await expect(receiveModal.getByTestId('smart-box-scan-input')).toBeVisible();
+
+    const receiveGeometry = await page.evaluate(() => {
+      const scanInput = document.querySelector<HTMLElement>('[data-testid="smart-box-scan-input"]');
+      const cameraBtn = document.querySelector<HTMLElement>(
+        '[data-testid="receive-camera-scan-btn"]',
+      );
+      const catInput = document.querySelector<HTMLElement>(
+        '[role="dialog"] input[aria-label="Категория"]',
+      );
+      const modelInput = document.querySelector<HTMLElement>(
+        '[role="dialog"] input[aria-label="Модель"]',
+      );
+      const previewCard = document.querySelector<HTMLElement>(
+        '[data-testid="receiving-tag-preview-card"]',
+      );
+      const leftCard = catInput?.closest('.mantine-Paper-root') as HTMLElement | null;
+      if (!scanInput || !cameraBtn || !catInput || !modelInput || !previewCard || !leftCard) {
+        return null;
+      }
+      const sRect = scanInput.getBoundingClientRect();
+      const cRect = cameraBtn.getBoundingClientRect();
+      const catRect = catInput.getBoundingClientRect();
+      const modRect = modelInput.getBoundingClientRect();
+      const prevRect = previewCard.getBoundingClientRect();
+      const leftRect = leftCard.getBoundingClientRect();
+      return {
+        scanTopDiff: Math.abs(Math.round(sRect.top - cRect.top)),
+        scanHeight: Math.round(sRect.height),
+        cameraHeight: Math.round(cRect.height),
+        cameraRightOfScan: cRect.left >= sRect.right - 2,
+        categoryModelTopDiff: Math.abs(Math.round(catRect.top - modRect.top)),
+        categoryHeight: Math.round(catRect.height),
+        modelHeight: Math.round(modRect.height),
+        columnsTopDiff: Math.abs(Math.round(leftRect.top - prevRect.top)),
+      };
+    });
+    expect(receiveGeometry).not.toBeNull();
+    expect(receiveGeometry!.scanTopDiff).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveGeometry!.scanHeight - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveGeometry!.cameraHeight - 36)).toBeLessThanOrEqual(1);
+    expect(receiveGeometry!.cameraRightOfScan).toBe(true);
+    expect(receiveGeometry!.categoryModelTopDiff).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveGeometry!.categoryHeight - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveGeometry!.modelHeight - 36)).toBeLessThanOrEqual(1);
+    expect(receiveGeometry!.columnsTopDiff).toBeLessThanOrEqual(2);
+    await receiveModal.getByRole('button', { name: 'Отмена' }).click();
+
+    // 4. POS-касса (/pos): контролы тулбара каталога 36px в один ряд и нет двойных плюсов "+ + Своя услуга"
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.getByTestId('pos-catalog-top-toolbar')).toBeVisible();
+    const posGeometry = await page.evaluate(() => {
+      const topToolbar = document.querySelector<HTMLElement>(
+        '[data-testid="pos-catalog-top-toolbar"]',
+      );
+      const searchInput = topToolbar?.querySelector<HTMLElement>('input.mantine-Input-input');
+      const topButtons = topToolbar
+        ? Array.from(topToolbar.querySelectorAll<HTMLElement>('button')).filter(
+            (b) => b.offsetParent !== null && b.getBoundingClientRect().height >= 30,
+          )
+        : [];
+      const customServiceBtn = Array.from(document.querySelectorAll<HTMLElement>('main button')).find(
+        (b) => b.innerText.includes('Своя услуга'),
+      );
+      const bodyText = document.body.innerText;
+      const sTop = searchInput ? Math.round(searchInput.getBoundingClientRect().top) : 0;
+      const maxTopDiff = topButtons.reduce(
+        (acc, b) => Math.max(acc, Math.abs(Math.round(b.getBoundingClientRect().top) - sTop)),
+        0,
+      );
+      return {
+        searchHeight: searchInput ? Math.round(searchInput.getBoundingClientRect().height) : 0,
+        topButtonsCount: topButtons.length,
+        maxTopDiff,
+        topButtonHeights: topButtons.map((b) => Math.round(b.getBoundingClientRect().height)),
+        customServiceHeight: customServiceBtn
+          ? Math.round(customServiceBtn.getBoundingClientRect().height)
+          : 0,
+        customServiceText: customServiceBtn ? customServiceBtn.innerText.trim() : '',
+        hasDoublePlusText: /\+\s*\+/.test(bodyText),
+      };
+    });
+    expect(Math.abs(posGeometry.searchHeight - 36)).toBeLessThanOrEqual(1);
+    expect(posGeometry.topButtonsCount).toBeGreaterThanOrEqual(2);
+    expect(posGeometry.maxTopDiff).toBeLessThanOrEqual(1);
+    for (const h of posGeometry.topButtonHeights) {
+      expect(Math.abs(h - 36)).toBeLessThanOrEqual(1);
+    }
+    expect(Math.abs(posGeometry.customServiceHeight - 36)).toBeLessThanOrEqual(1);
+    expect(posGeometry.customServiceText).toBe('Своя услуга');
+    expect(posGeometry.hasDoublePlusText).toBe(false);
+  });
+
   test('Мобильный 375×812: все 12 экранов без горизонтального скролла, карточки не распирает, модалки fullScreen с закреплённым футером', async ({
     page,
   }) => {

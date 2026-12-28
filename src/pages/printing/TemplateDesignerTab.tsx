@@ -1870,7 +1870,7 @@ export function TemplateDesignerTab({
               leftSection={<Plus size={14} />}
               onClick={() => setCreateModalOpen(true)}
             >
-              + Новый
+              Новый
             </Button>
 
             <Menu position="bottom-end" withArrow shadow="md">

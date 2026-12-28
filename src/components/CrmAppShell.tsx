@@ -392,6 +392,10 @@ export function CrmAppShell({
 
   const isRailMode = desktopCollapsed && !isTablet;
   const shiftOpenData = shiftQuery.data ?? null;
+  const displayStaffName = (staff.fullName || '').trim() || perms.roleLabel;
+  const isStaffNameSameAsRole =
+    displayStaffName.toLowerCase().replace(/ё/g, 'е') ===
+    (perms.roleLabel || '').trim().toLowerCase().replace(/ё/g, 'е');
 
   return (
     <>
@@ -623,17 +627,19 @@ export function CrmAppShell({
 
               <Divider orientation="vertical" h={28} visibleFrom="md" />
 
-              <Group gap={8} wrap="nowrap" visibleFrom="md">
-                <Avatar size={32} radius="xl" color="blue">
+              <Group gap={8} align="center" wrap="nowrap" visibleFrom="md" data-testid="header-user-profile">
+                <Avatar size={32} radius="xl" color="blue" style={{ flexShrink: 0 }}>
                   {initials || 'IC'}
                 </Avatar>
-                <Box>
+                <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                   <Text size="xs" fw={600} lh={1.2} lineClamp={1} maw={150}>
-                    {staff.fullName}
+                    {displayStaffName}
                   </Text>
-                  <Text size="11px" c="dimmed" lh={1.1}>
-                    {perms.roleLabel}
-                  </Text>
+                  {!isStaffNameSameAsRole && (
+                    <Text size="11px" c="dimmed" lh={1.1}>
+                      {perms.roleLabel}
+                    </Text>
+                  )}
                 </Box>
               </Group>
 
@@ -969,29 +975,53 @@ export function CrmAppShell({
                       : 'Смена закрыта'}
                   </Badge>
 
-                  <Badge
-                    size="xs"
-                    radius="sm"
-                    variant="dot"
-                    color={isOnline ? 'teal' : 'orange'}
-                    className="tabular-nums"
+                  <Box
+                    component="span"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      height: 22,
+                      paddingInline: 8,
+                      borderRadius: 999,
+                      backgroundColor: isOnline ? '#ECFDF5' : '#FFF7ED',
+                      border: `1px solid ${isOnline ? '#A7F3D0' : '#FED7AA'}`,
+                      color: isOnline ? '#047857' : '#C2410C',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                    }}
                   >
-                    {isOnline ? 'Онлайн' : 'Офлайн'}
-                  </Badge>
+                    <Box
+                      component="span"
+                      aria-hidden="true"
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        backgroundColor: isOnline ? '#10B981' : '#F97316',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <Text component="span" size="11px" fw={600} lh={1} style={{ whiteSpace: 'nowrap' }}>
+                      {isOnline ? 'Онлайн' : 'Офлайн'}
+                    </Text>
+                  </Box>
                 </Group>
 
                 <Group justify="space-between" align="center" wrap="nowrap" gap={8}>
-                  <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+                  <Group gap={8} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
                     <Avatar size={30} radius="xl" color="blue" style={{ flexShrink: 0 }}>
                       {initials || 'IC'}
                     </Avatar>
                     <Box style={{ minWidth: 0, flex: 1 }}>
                       <Text size="xs" fw={600} lh={1.2} lineClamp={1}>
-                        {staff.fullName}
+                        {displayStaffName}
                       </Text>
-                      <Text size="10.5px" c="dimmed" lh={1.15} lineClamp={1}>
-                        {perms.roleLabel}
-                      </Text>
+                      {!isStaffNameSameAsRole && (
+                        <Text size="10.5px" c="dimmed" lh={1.15} lineClamp={1}>
+                          {perms.roleLabel}
+                        </Text>
+                      )}
                     </Box>
                   </Group>
 

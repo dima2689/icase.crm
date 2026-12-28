@@ -4153,81 +4153,83 @@ export function BulkReceivingModal({
               )}
             </Box>
 
-            {/* 2. Умная полоса сканера на всю ширину */}
+            {/* 2. Умная полоса сканера на всю ширину: инпут и кнопка «Камера» строго в одну горизонтальную линию 36px */}
             <Box px={isMobile ? 12 : 20} py={isMobile ? 8 : 10}>
-              <TextInput
-                ref={smartScannerRef}
-                {...(!isMobile ? { 'data-autofocus': true } : {})}
-                data-testid="smart-box-scan-input"
-                data-scanner-input={batchStreamMode ? 'true' : undefined}
-                data-scan-flash={batchStreamMode ? (scanErrorFlash ? 'error' : 'idle') : undefined}
-                size="md"
-                radius="md"
-                leftSection={<ScanBarcode size={18} color="#2563EB" />}
-                placeholder={
-                  isMobile
-                    ? 'Сканируйте IMEI, S/N или коробку…'
-                    : 'Сканируйте IMEI, S/N или штрихкод коробки…'
-                }
-                value={smartBoxInput}
-                onChange={(e) => {
-                  const nextCode = normalizeScannerCode(e.currentTarget.value);
-                  setSmartBoxInput(nextCode);
-                  if (!batchStreamMode) {
-                    const liveClassified = classifySmartCode(nextCode);
-                    if (liveClassified.type === 'imei') {
-                      clearErrors('serialOrImei');
-                      setValue('trackingType', 'imei', { shouldValidate: true, shouldDirty: true });
-                      setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
-                      setValue('serialOrImei', liveClassified.value, {
-                        shouldValidate: true,
-                        shouldDirty: true,
-                      });
-                      const lockedByBoxScan =
-                        Boolean(scannedBoxState?.matched) &&
-                        (Boolean(getValues('modelId')) ||
-                          Boolean(String(getValues('modelName') ?? '').trim()));
-                      const lockedManuallyBeforeFirstImei =
-                        modelLockedByUserRef.current &&
-                        lastAutofilledCodeRef.current === '' &&
-                        (Boolean(getValues('modelId')) ||
-                          Boolean(String(getValues('modelName') ?? '').trim()));
-                      if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
-                        runThreeLevelAutofill(liveClassified.value, 'imei');
-                      } else if (
-                        scannedBoxState?.simType &&
-                        !String(getValues('simType') ?? '').trim()
-                      ) {
-                        setValue('simType', scannedBoxState.simType, {
-                          shouldValidate: false,
+              <Group gap={8} align="center" wrap="nowrap" data-testid="receive-scanner-bar-row">
+                <TextInput
+                  ref={smartScannerRef}
+                  {...(!isMobile ? { 'data-autofocus': true } : {})}
+                  data-testid="smart-box-scan-input"
+                  data-scanner-input={batchStreamMode ? 'true' : undefined}
+                  data-scan-flash={batchStreamMode ? (scanErrorFlash ? 'error' : 'idle') : undefined}
+                  size="sm"
+                  radius="md"
+                  style={{ flex: 1, minWidth: 0 }}
+                  leftSection={<ScanBarcode size={17} color="#2563EB" />}
+                  placeholder={
+                    isMobile
+                      ? 'Сканируйте IMEI, S/N или коробку…'
+                      : 'Сканируйте IMEI, S/N или штрихкод коробки…'
+                  }
+                  value={smartBoxInput}
+                  onChange={(e) => {
+                    const nextCode = normalizeScannerCode(e.currentTarget.value);
+                    setSmartBoxInput(nextCode);
+                    if (!batchStreamMode) {
+                      const liveClassified = classifySmartCode(nextCode);
+                      if (liveClassified.type === 'imei') {
+                        clearErrors('serialOrImei');
+                        setValue('trackingType', 'imei', { shouldValidate: true, shouldDirty: true });
+                        setValue('quantity', 1, { shouldValidate: true, shouldDirty: true });
+                        setValue('serialOrImei', liveClassified.value, {
+                          shouldValidate: true,
                           shouldDirty: true,
                         });
-                      }
-                      if (autoAddEnabled) {
-                        tryAutoAddScannedDeviceRef.current();
+                        const lockedByBoxScan =
+                          Boolean(scannedBoxState?.matched) &&
+                          (Boolean(getValues('modelId')) ||
+                            Boolean(String(getValues('modelName') ?? '').trim()));
+                        const lockedManuallyBeforeFirstImei =
+                          modelLockedByUserRef.current &&
+                          lastAutofilledCodeRef.current === '' &&
+                          (Boolean(getValues('modelId')) ||
+                            Boolean(String(getValues('modelName') ?? '').trim()));
+                        if (!lockedByBoxScan && !lockedManuallyBeforeFirstImei) {
+                          runThreeLevelAutofill(liveClassified.value, 'imei');
+                        } else if (
+                          scannedBoxState?.simType &&
+                          !String(getValues('simType') ?? '').trim()
+                        ) {
+                          setValue('simType', scannedBoxState.simType, {
+                            shouldValidate: false,
+                            shouldDirty: true,
+                          });
+                        }
+                        if (autoAddEnabled) {
+                          tryAutoAddScannedDeviceRef.current();
+                        }
                       }
                     }
-                  }
-                }}
-                onPaste={(e) => {
-                  const pasted = e.clipboardData.getData('text').trim();
-                  if (pasted.length >= 6) {
-                    e.preventDefault();
-                    handleSmartScannerEnter(pasted);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    handleSmartScannerEnter(
-                      normalizeScannerCode(e.currentTarget.value || smartBoxInput),
-                    );
-                  }
-                }}
-                rightSectionWidth={smartBoxInput || scannedBoxState ? (isMobile ? 86 : 124) : isMobile ? 56 : 98}
-                rightSection={
-                  <Group gap={4} wrap="nowrap" pr={6} justify="flex-end">
-                    {(smartBoxInput || scannedBoxState) && (
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData('text').trim();
+                    if (pasted.length >= 6) {
+                      e.preventDefault();
+                      handleSmartScannerEnter(pasted);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault();
+                      handleSmartScannerEnter(
+                        normalizeScannerCode(e.currentTarget.value || smartBoxInput),
+                      );
+                    }
+                  }}
+                  rightSectionPointerEvents="all"
+                  rightSectionWidth={smartBoxInput || scannedBoxState ? 34 : 0}
+                  rightSection={
+                    smartBoxInput || scannedBoxState ? (
                       <ActionIcon
                         type="button"
                         variant="subtle"
@@ -4242,38 +4244,47 @@ export function BulkReceivingModal({
                       >
                         <X size={14} />
                       </ActionIcon>
-                    )}
-                    <Button
-                      type="button"
-                      size="compact-xs"
-                      variant="light"
-                      color="blue"
-                      radius="sm"
-                      leftSection={<Camera size={14} />}
-                      aria-label="Сканировать камерой"
-                      onClick={() => setCameraOpened(true)}
-                    >
-                      {isMobile ? '' : 'Камера'}
-                    </Button>
-                  </Group>
-                }
-                styles={{
-                  input:
-                    batchStreamMode && scanErrorFlash
-                      ? {
-                          backgroundColor: '#FEF2F2',
-                          borderColor: '#EF4444',
-                          borderWidth: 2,
-                          boxShadow: '0 0 0 3px rgba(239, 68, 68, 0.2)',
-                          transition: 'all 120ms ease',
-                        }
-                      : {
-                          backgroundColor: '#F8FAFC',
-                          borderColor: '#CBD5E1',
-                          transition: 'all 150ms ease',
-                        },
-                }}
-              />
+                    ) : undefined
+                  }
+                  styles={{
+                    input:
+                      batchStreamMode && scanErrorFlash
+                        ? {
+                            height: 36,
+                            minHeight: 36,
+                            backgroundColor: '#FEF2F2',
+                            borderColor: '#EF4444',
+                            borderWidth: 2,
+                            boxShadow: '0 0 0 3px rgba(239, 68, 68, 0.2)',
+                            transition: 'all 120ms ease',
+                          }
+                        : {
+                            height: 36,
+                            minHeight: 36,
+                            backgroundColor: '#F8FAFC',
+                            borderColor: '#CBD5E1',
+                            transition: 'all 150ms ease',
+                          },
+                  }}
+                />
+
+                <Button
+                  type="button"
+                  size="sm"
+                  h={36}
+                  px={isMobile ? 10 : 14}
+                  variant="light"
+                  color="blue"
+                  radius="md"
+                  style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                  leftSection={<Camera size={15} />}
+                  aria-label="Сканировать камерой"
+                  data-testid="receive-camera-scan-btn"
+                  onClick={() => setCameraOpened(true)}
+                >
+                  Камера
+                </Button>
+              </Group>
 
               {/* Компактная статус-строка (появляется ТОЛЬКО при скане, предупреждении или ошибке) */}
               {hasScannerStatusBanner && (
@@ -4424,8 +4435,8 @@ export function BulkReceivingModal({
                             onClick={() => openQuickCreateModel(detectionStatus.suggestedName)}
                           >
                             {detectionStatus.suggestedName
-                              ? `+ Создать модель «${detectionStatus.suggestedName}»`
-                              : '+ Создать модель'}
+                              ? `Создать модель «${detectionStatus.suggestedName}»`
+                              : 'Создать модель'}
                           </Button>
                         </Group>
                       )}
@@ -4511,10 +4522,10 @@ export function BulkReceivingModal({
             }}
             p={isMobile ? 12 : 16}
           >
-            <Grid gutter="md" align="flex-start">
+            <Grid gutter="sm" align="stretch">
               {/* ─── Левая колонка (span 7): Устройство и цены ─── */}
               <Grid.Col span={{ base: 12, md: 7 }}>
-                <Stack gap="md">
+                <Stack gap="sm">
                   {/* Карточка 1 — Модель и характеристики */}
                   <Paper
                     p={isMobile ? 'sm' : 'md'}
@@ -4651,12 +4662,14 @@ export function BulkReceivingModal({
                         />
                       </Group>
 
-                      {/* Ряд 1: Категория + Модель */}
+                      {/* Ряд 1: Категория + Модель (единая высота заголовков h={24} без вертикальной ступеньки) */}
                       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
                         <Box>
-                          <Text size="xs" fw={600} mb={4} c="#334155">
-                            Категория
-                          </Text>
+                          <Group h={24} mb={4} align="center" justify="space-between" wrap="nowrap">
+                            <Text size="xs" fw={600} c="#334155" lh={1}>
+                              Категория
+                            </Text>
+                          </Group>
                           <SafeSelect
                             ref={categorySelectInputRef}
                             size="sm"
@@ -4697,21 +4710,22 @@ export function BulkReceivingModal({
                         </Box>
 
                         <Box>
-                          <Group justify="space-between" align="center" mb={4} wrap="nowrap">
-                            <Text size="xs" fw={600} c="#334155">
+                          <Group h={24} justify="space-between" align="center" mb={4} wrap="nowrap">
+                            <Text size="xs" fw={600} c="#334155" lh={1}>
                               Модель <Text span c="red">*</Text>
                             </Text>
                             <Button
                               type="button"
                               size="compact-xs"
+                              h={22}
                               variant="light"
                               color="blue"
-                              px={6}
+                              px={8}
                               data-testid="quick-create-model-btn"
-                              leftSection={<Plus size={12} />}
+                              leftSection={<Plus size={13} />}
                               onClick={() => openQuickCreateModel()}
                             >
-                              + Создать
+                              Создать
                             </Button>
                           </Group>
 
@@ -4828,13 +4842,13 @@ export function BulkReceivingModal({
                                               ? detectionStatus.suggestedName
                                               : '')
                                           )
-                                            ? `+ Создать модель «${
+                                            ? `Создать модель «${
                                                 watchedModelName.trim() ||
                                                 (detectionStatus?.kind === 'unmatched'
                                                   ? detectionStatus.suggestedName
                                                   : '')
                                               }»`
-                                            : '+ Создать модель'}
+                                            : 'Создать модель'}
                                         </Button>
                                       </Stack>
                                     </Combobox.Empty>
@@ -4855,7 +4869,7 @@ export function BulkReceivingModal({
                                               style={{ flexShrink: 0 }}
                                             />
                                             <Text size="xs" fw={700} c="blue.8" lineClamp={1}>
-                                              + Создать модель «{watchedModelName.trim()}»
+                                              Создать модель «{watchedModelName.trim()}»
                                             </Text>
                                           </Group>
                                         </Combobox.Option>
@@ -5384,9 +5398,9 @@ export function BulkReceivingModal({
                 </Stack>
               </Grid.Col>
 
-              {/* ─── Правая колонка (span 5): Контекстная панель ─── */}
-              <Grid.Col span={{ base: 12, md: 5 }}>
-                <Stack gap="md">
+              {/* ─── Правая колонка (span 5): Контекстная панель (выровнена по верхнему и нижнему краю с левой колонкой) ─── */}
+              <Grid.Col span={{ base: 12, md: 5 }} style={{ display: 'flex', flexDirection: 'column' }}>
+                <Stack gap="sm" style={{ flex: 1 }}>
                   {/* 1. Сверху: Умный баннер активного предзаказа (если найдено совпадение) */}
                   {matchingPreorders.length > 0 && (
                     <PreorderMatchBanner
@@ -5997,6 +6011,10 @@ export function BulkReceivingModal({
                         style={{
                           backgroundColor: '#FFFFFF',
                           border: '1px solid #E2E8F0',
+                          flex: invoiceLines.length === 0 && sessionAccepted.length === 0 ? 1 : undefined,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
                         }}
                       >
                         <Stack gap="sm">
@@ -6260,7 +6278,7 @@ export function BulkReceivingModal({
                         data-testid="add-to-invoice-btn"
                         onClick={handleAddCurrentToInvoice}
                       >
-                        + В накладную
+                        В накладную
                       </Button>
                     ) : (
                       <span />
