@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSectionKey, StaffProfile, StorePoint } from '../../src/api/types';
@@ -34,7 +34,15 @@ vi.mock('../../src/api/shifts', async (importOriginal) => {
     useCurrentShift: () =>
       useQuery({
         queryKey: ['test-nav-shift'],
-        queryFn: async () => null,
+        queryFn: async () => ({
+          id: 'sh-17',
+          num: 'С-17',
+          pointId: 'pt-soyuz',
+          openedAt: '2026-12-28T08:00:00Z',
+          openedBy: 'staff-owner-nav',
+          openingCash: 5000,
+          status: 'open' as const,
+        }),
       }),
   };
 });
@@ -144,7 +152,7 @@ function renderShell(options: {
   return { ...view, onSelectSection };
 }
 
-describe('Боковое меню навигации AppShell.Navbar (скролл, flex-геометрия, RBAC, активные роуты и мобильный режим)', () => {
+describe('Боковое меню навигации AppShell.Navbar (отсутствие дублей с шапкой, ScrollArea minHeight: 0, RBAC и мобильный режим)', () => {
   beforeEach(() => {
     window.localStorage.clear();
     sidebarCollapsedSlot.write(false);
@@ -152,7 +160,7 @@ describe('Боковое меню навигации AppShell.Navbar (скрол
     setMockViewport(1280, 650);
   });
 
-  it('1. 3-секционная flex-структура и ScrollArea с minHeight: 0 на невысоком экране 1280×650 + «Касса (POS)» строго первым пунктом', () => {
+  it('1. Нет дублирующегося футера (смены, статуса Онлайн, профиля, кнопки Выйти) в сайдбаре, вся высота отдана ScrollArea с minHeight: 0, а «Касса (POS)» строго первая', async () => {
     expect(NAV_SECTIONS[0]?.key).toBe('pos');
 
     renderShell({ staff: OWNER_STAFF, activeSection: 'pos', currentRoutePath: '/pos' });
@@ -160,7 +168,6 @@ describe('Боковое меню навигации AppShell.Navbar (скрол
     const navbar = screen.getByTestId('crm-app-navbar');
     const topSection = screen.getByTestId('sidebar-top-section');
     const scrollSection = screen.getByTestId('sidebar-nav-scroll');
-    const bottomSection = screen.getByTestId('sidebar-bottom-section');
 
     expect(navbar.className).toContain('crm-app-navbar');
     expect(topSection.style.flexShrink).toBe('0');
@@ -168,9 +175,21 @@ describe('Боковое меню навигации AppShell.Navbar (скрол
     expect(scrollSection.className).toContain('mantine-ScrollArea-root');
     expect(['0', '0px']).toContain(scrollSection.style.minHeight);
     expect(scrollSection.querySelector('.mantine-ScrollArea-viewport')).toBeTruthy();
-    expect(bottomSection.style.flexShrink).toBe('0');
-    expect(bottomSection).toHaveTextContent('Дмитрий Владелец');
-    expect(screen.getByTestId('sidebar-logout-btn')).toBeTruthy();
+
+    // Нижний футер и дубли точки/смены/онлайна/профиля/выхода удалены из AppShell.Navbar (живут только в AppShell.Header)
+    expect(screen.queryByTestId('sidebar-bottom-section')).toBeNull();
+    expect(screen.queryByTestId('sidebar-logout-btn')).toBeNull();
+    expect(within(navbar).queryByText(/ТЦ Союз/i)).toBeNull();
+    expect(within(navbar).queryByText(/Дмитрий Владелец/i)).toBeNull();
+    expect(within(navbar).queryByText('Онлайн')).toBeNull();
+    expect(within(navbar).queryByText(/С-17/i)).toBeNull();
+
+    // В верхней шапке AppShell.Header профиль, статус Онлайн, смена и выход остаются на месте
+    expect(screen.getByTestId('header-user-profile')).toHaveTextContent('Дмитрий Владелец');
+    expect(screen.getByTestId('crm-online-status-badge')).toHaveTextContent('Онлайн');
+    await waitFor(() => {
+      expect(document.querySelector('header')?.textContent).toContain('№С-17');
+    });
 
     // Порядок пунктов: первый пункт в навигации — строго «Касса (POS)» (/pos), доступны все 11 пунктов вплоть до «Настройки»
     const navLinks = Array.from(
@@ -225,7 +244,7 @@ describe('Боковое меню навигации AppShell.Navbar (скрол
     expect(onSelectSection).toHaveBeenCalledWith('stock');
   });
 
-  it('4. Мобильный режим 375×667: Burger >= 40×40, автозакрытие по клику на пункт/фон/Esc и сохранение ?item=ID при клике по уже активному разделу', async () => {
+  it('4. Мобильный режим 375×667: нет дубля «ТЦ Союз» и второго крестика X внутри меню, Burger >= 40×40, автозакрытие по клику/фону/Esc и сохранение ?item=ID', async () => {
     setMockViewport(375, 667);
     window.history.replaceState({}, '', '/?item=unit-keep-77#stock');
 
@@ -242,11 +261,18 @@ describe('Боковое меню навигации AppShell.Navbar (скрол
     expect(Number.parseInt(burger.style.minHeight, 10)).toBeGreaterThanOrEqual(40);
     expect(burger.getAttribute('aria-expanded')).toBe('false');
 
-    // 1. Открываем мобильное меню и кликаем по уже активному пункту «Склад» -> меню закрывается, ?item=unit-keep-77 НЕ сбрасывается
+    // 1. Открываем мобильное меню: внутри него НЕТ верхней шапки с «ТЦ Союз», НЕТ второго крестика X и НЕТ нижнего футера
     fireEvent.click(burger);
     expect(burger.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByTestId('crm-mobile-navbar-backdrop')).toBeTruthy();
 
+    const navbar = screen.getByTestId('crm-app-navbar');
+    expect(screen.queryByTestId('sidebar-top-section')).toBeNull();
+    expect(screen.queryByTestId('sidebar-mobile-close-btn')).toBeNull();
+    expect(screen.queryByTestId('sidebar-bottom-section')).toBeNull();
+    expect(within(navbar).queryByText(/ТЦ Союз/i)).toBeNull();
+
+    // Клик по уже активному пункту «Склад» закрывает меню, сохраняя ?item=unit-keep-77
     fireEvent.click(screen.getByTestId('sidebar-nav-link-stock'));
     expect(onSelectSection).not.toHaveBeenCalled();
     expect(window.location.search).toContain('item=unit-keep-77');

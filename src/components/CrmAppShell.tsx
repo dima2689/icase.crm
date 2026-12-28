@@ -48,7 +48,6 @@ import {
   TrendingUp,
   Users,
   Wrench,
-  X,
 } from 'lucide-react';
 import { usePreorders } from '../api/preorders';
 import { useCurrentShift } from '../api/shifts';
@@ -696,99 +695,59 @@ export function CrmAppShell({
         )}
 
         <AppShell.Navbar p={0} className="crm-app-navbar" data-testid="crm-app-navbar">
-          {/* 1. Верхняя фиксированная секция: активная точка / бренд и кнопка сворачивания меню */}
-          <AppShell.Section
-            data-testid="sidebar-top-section"
-            style={{
-              flexShrink: 0,
-              borderBottom: '1px solid #E2E8F0',
-              backgroundColor: '#FFFFFF',
-            }}
-            px={isRailMode ? 8 : 'sm'}
-            py={8}
-          >
-            {isRailMode ? (
-              <Stack gap={6} align="center">
-                <Tooltip
-                  label={`Точка: ${currentStore?.name || 'Не выбрана'}${currentStore?.address ? ` (${currentStore.address})` : ''}`}
-                  position="right"
-                  withArrow
-                >
-                  <ThemeIcon size={34} radius="md" color="blue" variant="light">
-                    <Store size={17} />
-                  </ThemeIcon>
-                </Tooltip>
-                <Tooltip label="Развернуть боковое меню" position="right" withArrow>
-                  <ActionIcon
-                    visibleFrom="md"
-                    variant="subtle"
-                    color="gray"
-                    size={34}
-                    radius="md"
-                    onClick={toggleDesktopCollapsed}
-                    data-testid="sidebar-collapse-toggle"
-                    aria-label="Развернуть боковое меню"
-                  >
-                    <PanelLeftOpen size={17} />
-                  </ActionIcon>
-                </Tooltip>
-              </Stack>
-            ) : (
-              <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-                <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
-                  <ThemeIcon
-                    size={30}
-                    radius="md"
-                    color="blue"
-                    variant="light"
-                    style={{ flexShrink: 0 }}
-                  >
-                    <Store size={15} />
-                  </ThemeIcon>
-                  <Box style={{ minWidth: 0, flex: 1 }}>
-                    <Text size="xs" fw={700} c="#0F172A" lineClamp={1} lh={1.2}>
-                      {currentStore?.name || 'Точка не выбрана'}
-                    </Text>
-                    <Text size="10.5px" c="dimmed" lineClamp={1} lh={1.15}>
-                      {currentStore?.address || 'Навигация разделов CRM'}
-                    </Text>
-                  </Box>
+          {/* Верхняя панель управления шириной меню только на ПК (>= md); на мобильном точка и крестик уже в шапке */}
+          {!isTablet && (
+            <AppShell.Section
+              data-testid="sidebar-top-section"
+              style={{
+                flexShrink: 0,
+                borderBottom: '1px solid #E2E8F0',
+                backgroundColor: '#FFFFFF',
+              }}
+              px={isRailMode ? 6 : 'sm'}
+              py={6}
+            >
+              {isRailMode ? (
+                <Group justify="center" align="center">
+                  <Tooltip label="Развернуть боковое меню" position="right" withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size={32}
+                      radius="md"
+                      onClick={toggleDesktopCollapsed}
+                      data-testid="sidebar-collapse-toggle"
+                      aria-label="Развернуть боковое меню"
+                    >
+                      <PanelLeftOpen size={16} />
+                    </ActionIcon>
+                  </Tooltip>
                 </Group>
+              ) : (
+                <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                  <Text size="11px" fw={700} c="dimmed" tt="uppercase" px={4} lh={1}>
+                    Разделы CRM
+                  </Text>
+                  <Tooltip label="Свернуть боковое меню в иконки" position="right" withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size={28}
+                      radius="md"
+                      onClick={toggleDesktopCollapsed}
+                      data-testid="sidebar-collapse-toggle"
+                      aria-label="Свернуть боковое меню"
+                      style={{ flexShrink: 0 }}
+                    >
+                      <PanelLeftClose size={15} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              )}
+            </AppShell.Section>
+          )}
 
-                <Tooltip label="Свернуть боковое меню в иконки" position="right" withArrow>
-                  <ActionIcon
-                    visibleFrom="md"
-                    variant="subtle"
-                    color="gray"
-                    size={32}
-                    radius="md"
-                    onClick={toggleDesktopCollapsed}
-                    data-testid="sidebar-collapse-toggle"
-                    aria-label="Свернуть боковое меню"
-                    style={{ flexShrink: 0 }}
-                  >
-                    <PanelLeftClose size={16} />
-                  </ActionIcon>
-                </Tooltip>
-
-                <ActionIcon
-                  hiddenFrom="md"
-                  variant="subtle"
-                  color="gray"
-                  size={40}
-                  radius="md"
-                  onClick={closeMobileNav}
-                  data-testid="sidebar-mobile-close-btn"
-                  aria-label="Закрыть меню разделов"
-                  style={{ minWidth: 40, minHeight: 40, flexShrink: 0 }}
-                >
-                  <X size={18} />
-                </ActionIcon>
-              </Group>
-            )}
-          </AppShell.Section>
-
-          {/* 2. Средняя прокручиваемая секция со списком разделов (flex: 1 1 0%, minHeight: 0) */}
+          {/* Прокручиваемый список разделов на всю доступную высоту сайдбара (flex: 1 1 0%, minHeight: 0) */}
           <AppShell.Section
             grow
             component={ScrollArea}
@@ -802,13 +761,7 @@ export function CrmAppShell({
               minHeight: 0,
             }}
           >
-            <Stack gap={4} px={isRailMode ? 8 : 'sm'} py="xs">
-              {!isRailMode && (
-                <Text size="11px" fw={700} c="dimmed" tt="uppercase" px="xs" py={4}>
-                  Разделы CRM
-                </Text>
-              )}
-
+            <Stack gap={2} px={8} py={6}>
               {visibleSections.map((sec) => {
                 const isActive = isNavSectionActive(sec.key, effectiveRoutePath);
                 const sectionHref = `/#${sec.key}`;
@@ -835,10 +788,25 @@ export function CrmAppShell({
                     }
                     color="blue"
                     variant="light"
-                    style={{
-                      borderRadius: 8,
-                      fontWeight: 500,
-                      minHeight: 44,
+                    styles={{
+                      root: {
+                        borderRadius: 8,
+                        fontWeight: 500,
+                        minHeight: 38,
+                        paddingTop: 5,
+                        paddingBottom: 5,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                      },
+                      label: {
+                        fontSize: 13,
+                        lineHeight: 1.2,
+                      },
+                      description: {
+                        fontSize: 11,
+                        lineHeight: 1.15,
+                        marginTop: 1,
+                      },
                     }}
                     onClick={(event) => handleNavItemClick(event, sec.key)}
                   />
@@ -870,8 +838,8 @@ export function CrmAppShell({
                           variant="light"
                           style={{
                             borderRadius: 10,
-                            minHeight: 44,
-                            width: 48,
+                            minHeight: 40,
+                            width: 46,
                             padding: 0,
                             display: 'flex',
                             alignItems: 'center',
@@ -908,138 +876,6 @@ export function CrmAppShell({
                 return navItem;
               })}
             </Stack>
-          </AppShell.Section>
-
-          {/* 3. Нижняя прижатая секция: профиль сотрудника, статус смены/сети и кнопка «Выйти» */}
-          <AppShell.Section
-            data-testid="sidebar-bottom-section"
-            style={{
-              flexShrink: 0,
-              borderTop: '1px solid #E2E8F0',
-              backgroundColor: '#FFFFFF',
-              paddingTop: 8,
-              paddingLeft: isRailMode ? 8 : 12,
-              paddingRight: isRailMode ? 8 : 12,
-              paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))',
-            }}
-          >
-            {isRailMode ? (
-              <Stack gap={6} align="center">
-                <Tooltip
-                  label={`${staff.fullName} · ${perms.roleLabel} · ${shiftOpenData ? 'Смена открыта' : 'Смена закрыта'}`}
-                  position="right"
-                  withArrow
-                >
-                  <Avatar size={32} radius="xl" color="blue">
-                    {initials || 'IC'}
-                  </Avatar>
-                </Tooltip>
-                <Tooltip label="Выйти из учётной записи" position="right" withArrow>
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    size={36}
-                    radius="md"
-                    loading={signingOut}
-                    onClick={() => void handleLogout()}
-                    data-testid="sidebar-logout-btn"
-                    aria-label="Выйти из профиля"
-                  >
-                    <LogOut size={16} />
-                  </ActionIcon>
-                </Tooltip>
-              </Stack>
-            ) : (
-              <Stack gap={8}>
-                <Group justify="space-between" align="center" wrap="nowrap" gap={6}>
-                  <Badge
-                    size="xs"
-                    radius="sm"
-                    variant="light"
-                    color={shiftOpenData ? 'teal' : 'red'}
-                    className="tabular-nums"
-                    style={{
-                      cursor: !shiftOpenData && canManageShift && isOnline ? 'pointer' : 'default',
-                    }}
-                    onClick={
-                      !shiftOpenData && canManageShift && isOnline
-                        ? () => {
-                            closeMobileNav();
-                            showOpenShiftModal();
-                          }
-                        : undefined
-                    }
-                  >
-                    {shiftOpenData
-                      ? `Смена${shiftOpenData.num ? ` №${shiftOpenData.num}` : ' открыта'}`
-                      : 'Смена закрыта'}
-                  </Badge>
-
-                  <Box
-                    component="span"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      height: 22,
-                      paddingInline: 8,
-                      borderRadius: 999,
-                      backgroundColor: isOnline ? '#ECFDF5' : '#FFF7ED',
-                      border: `1px solid ${isOnline ? '#A7F3D0' : '#FED7AA'}`,
-                      color: isOnline ? '#047857' : '#C2410C',
-                      flexShrink: 0,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <Box
-                      component="span"
-                      aria-hidden="true"
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: '50%',
-                        backgroundColor: isOnline ? '#10B981' : '#F97316',
-                        flexShrink: 0,
-                      }}
-                    />
-                    <Text component="span" size="11px" fw={600} lh={1} style={{ whiteSpace: 'nowrap' }}>
-                      {isOnline ? 'Онлайн' : 'Офлайн'}
-                    </Text>
-                  </Box>
-                </Group>
-
-                <Group justify="space-between" align="center" wrap="nowrap" gap={8}>
-                  <Group gap={8} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
-                    <Avatar size={30} radius="xl" color="blue" style={{ flexShrink: 0 }}>
-                      {initials || 'IC'}
-                    </Avatar>
-                    <Box style={{ minWidth: 0, flex: 1 }}>
-                      <Text size="xs" fw={600} lh={1.2} lineClamp={1}>
-                        {displayStaffName}
-                      </Text>
-                      {!isStaffNameSameAsRole && (
-                        <Text size="10.5px" c="dimmed" lh={1.15} lineClamp={1}>
-                          {perms.roleLabel}
-                        </Text>
-                      )}
-                    </Box>
-                  </Group>
-
-                  <Button
-                    variant="light"
-                    color="gray"
-                    size="compact-xs"
-                    loading={signingOut}
-                    onClick={() => void handleLogout()}
-                    leftSection={<LogOut size={13} />}
-                    data-testid="sidebar-logout-btn"
-                    style={{ minHeight: 32, flexShrink: 0 }}
-                  >
-                    Выйти
-                  </Button>
-                </Group>
-              </Stack>
-            )}
           </AppShell.Section>
         </AppShell.Navbar>
 

@@ -229,30 +229,31 @@ test.describe('Навигация по всем экранам и переклю
   }) => {
     await setupMockCrm(page, { role: 'owner' });
 
-    // 1. Невысокий экран ноутбука 1280×650: секция разделов реально скроллится колесом мыши до «Настройки», футер прижат к низу
+    // 1. На 1280×650 нет дублирующегося нижнего футера сайдбара, «Касса» первая, а на компактной высоте 1280×420 секция разделов реально скроллится колесом мыши до «Настройки»
     await page.setViewportSize({ width: 1280, height: 650 });
     await gotoCrmRoute(page, '/pos');
     await expect(page.getByTestId('sidebar-nav-link-pos')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('sidebar-bottom-section')).toHaveCount(0);
+    await expect(page.getByTestId('sidebar-logout-btn')).toHaveCount(0);
 
+    await page.setViewportSize({ width: 1280, height: 420 });
     const scrollMetrics = await page.evaluate(() => {
       const scrollRoot = document.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]');
       const viewport = scrollRoot?.querySelector<HTMLElement>('.mantine-ScrollArea-viewport');
       const bottomSec = document.querySelector<HTMLElement>('[data-testid="sidebar-bottom-section"]');
-      if (!scrollRoot || !viewport || !bottomSec) return null;
-      const bottomRect = bottomSec.getBoundingClientRect();
+      if (!scrollRoot || !viewport) return null;
       return {
         minHeight: window.getComputedStyle(scrollRoot).minHeight,
         clientHeight: viewport.clientHeight,
         scrollHeight: viewport.scrollHeight,
-        footerBottom: Math.round(bottomRect.bottom),
-        footerVisible: bottomRect.bottom <= window.innerHeight + 1 && bottomRect.height > 30,
+        hasBottomFooter: Boolean(bottomSec),
       };
     });
 
     expect(scrollMetrics).not.toBeNull();
     expect(scrollMetrics!.minHeight).toBe('0px');
+    expect(scrollMetrics!.hasBottomFooter).toBe(false);
     expect(scrollMetrics!.scrollHeight).toBeGreaterThan(scrollMetrics!.clientHeight);
-    expect(scrollMetrics!.footerVisible).toBe(true);
 
     // Скроллим сайдбар колесом мыши вниз и кликаем самый нижний пункт «Настройки»
     const navBox = await page.getByTestId('sidebar-nav-scroll').boundingBox();
