@@ -12,7 +12,12 @@ import {
   extractStorageFromText,
   isAccessoryOrSparePartName,
 } from '../stock/tacDatabase';
-import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
+import { formatDateTime, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import {
+  buildRepairLegalDisclaimer,
+  parseAppearanceField,
+  parseDevicePassField,
+} from '../repairs/repairIntakeCodec';
 import {
   dedupeStoreBrandPrefix,
   formatPriceTagInputs,
@@ -839,47 +844,52 @@ export function buildDefaultPrintTemplates(): PrintTemplateRecord[] {
           fontName: 'Montserrat-Bold',
         }),
 
-        rectSchema('rep_dev_box', 16, 72, 178, 62, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
-        textSchema('rep_lbl_model', 20, 77, 42, 6, {
+        rectSchema('rep_dev_box', 16, 70, 178, 70, { borderColor: '#CBD5E1', borderWidth: 0.4 }),
+        textSchema('rep_lbl_model', 20, 74, 42, 6, {
           fontSize: 9.5,
           fontColor: '#475569',
           content: 'Устройство:',
           readOnly: true,
         }),
-        textSchema('model', 64, 77, 126, 7, {
+        textSchema('model', 64, 74, 126, 7, {
           fontSize: 10.5,
           fontName: 'Montserrat-Bold',
         }),
-        textSchema('rep_lbl_imei', 20, 86, 42, 6, {
+        textSchema('rep_lbl_imei', 20, 82.5, 42, 6, {
           fontSize: 9.5,
           fontColor: '#475569',
           content: 'IMEI / S/N:',
           readOnly: true,
         }),
-        textSchema('imei', 64, 86, 126, 6.5, { fontSize: 10, fontName: 'Montserrat-Bold' }),
-        textSchema('rep_lbl_defect', 20, 95, 42, 6, {
+        textSchema('imei', 64, 82.5, 126, 6.5, { fontSize: 10, fontName: 'Montserrat-Bold' }),
+        textSchema('rep_lbl_defect', 20, 91, 42, 6, {
           fontSize: 9.5,
           fontColor: '#475569',
           content: 'Неисправность:',
           readOnly: true,
         }),
-        textSchema('defect', 64, 95, 126, 14, { fontSize: 9.5, lineHeight: 1.3 }),
-        textSchema('rep_lbl_comp', 20, 111, 42, 6, {
+        textSchema('defect', 64, 91, 126, 23, {
+          fontSize: 9,
+          lineHeight: 1.25,
+          dynamicFontSize: { min: 7, max: 9.5, fit: 'vertical' },
+        }),
+        textSchema('rep_lbl_comp', 20, 116, 42, 6, {
           fontSize: 9.5,
           fontColor: '#475569',
           content: 'Комплектность:',
           readOnly: true,
         }),
-        textSchema('completeness', 64, 111, 126, 8, { fontSize: 9.5 }),
-        textSchema('rep_lbl_sum', 20, 122, 52, 6, {
+        textSchema('completeness', 64, 116, 126, 8, { fontSize: 9.2 }),
+        textSchema('rep_lbl_sum', 20, 127, 52, 6, {
           fontSize: 9.5,
           fontColor: '#475569',
           content: 'Ориент. стоимость:',
           readOnly: true,
         }),
-        textSchema('total_sum', 74, 122, 116, 7, {
-          fontSize: 12,
+        textSchema('total_sum', 74, 127, 116, 8, {
+          fontSize: 11,
           fontName: 'Montserrat-Bold',
+          dynamicFontSize: { min: 8.5, max: 12, fit: 'horizontal' },
         }),
 
         barcodeCode128Schema('barcode_imei', 16, 142, 72, 13),
@@ -2101,19 +2111,77 @@ export function repairToIntakeActPrintData(
     | 'appearance'
     | 'estimate'
     | 'computedTotal'
-  >,
+  > & {
+    devicePass?: string;
+    paidAmount?: number;
+    dueDate?: string | null;
+  },
   fallbackStoreName = 'iCase',
 ): PrintDataMap {
-  const code = (repair.imei || repair.num || '000000000000000').trim();
-  const displaySum =
+  const rawImei = (repair.imei || '').trim();
+  const isNoSerial = !rawImei || rawImei.toUpperCase() === 'БЕЗ S/N';
+  const barcodeCandidate = (!isNoSerial ? rawImei : repair.num || '000000000000000')
+    .replace(/[^0-9A-Za-z-]/g, '')
+    .trim();
+
+  const parsedApp = parseAppearanceField(repair.appearance);
+  const parsedPass = parseDevicePassField(repair.devicePass);
+  const legal = buildRepairLegalDisclaimer({
+    problem: repair.problem,
+    appearance: repair.appearance,
+  });
+
+  const baseSumRub =
     repair.computedTotal > 0
-      ? formatMoney(repair.computedTotal)
+      ? repair.computedTotal
       : repair.estimate > 0
-        ? formatMoney(repair.estimate)
-        : 'По диагностике';
+        ? repair.estimate
+        : 0;
+  const prepayRub =
+    repair.paidAmount && repair.paidAmount > 0
+      ? repair.paidAmount
+      : parsedApp.prepayment;
+  const remainingRub = fromKopeks(
+    Math.max(0, toKopeks(baseSumRub) - toKopeks(prepayRub)),
+  );
+
+  let displaySum = 'По диагностике';
+  if (baseSumRub > 0 && prepayRub > 0) {
+    displaySum = `${formatMoney(baseSumRub)} (аванс ${formatMoney(prepayRub)}, к оплате ${formatMoney(remainingRub)})`;
+  } else if (baseSumRub > 0) {
+    displaySum = formatMoney(baseSumRub);
+  } else if (prepayRub > 0) {
+    displaySum = `По диагностике (аванс ${formatMoney(prepayRub)})`;
+  }
+
+  const accessMarks: string[] = [];
+  if (parsedPass.passcodeNotProvided) {
+    accessMarks.push('Пароль не предоставлен');
+  } else if (parsedPass.passcode) {
+    accessMarks.push('Код доступа предоставлен');
+  }
+  if (parsedApp.fmiDisabled) {
+    accessMarks.push('FMI отключён');
+  }
+
   const defectFull = [
     repair.problem,
-    repair.appearance ? `Внешний вид: ${repair.appearance}` : '',
+    parsedApp.cleanAppearanceSummary
+      ? `Осмотр: ${parsedApp.cleanAppearanceSummary}`
+      : '',
+    accessMarks.length > 0 ? `Доступ: ${accessMarks.join(', ')}` : '',
+    legal.requiresSpecialDisclaimer ? legal.shortActNotice : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const completenessWithDue = [
+    repair.kit || 'Только устройство',
+    parsedApp.duePresetLabel
+      ? `Срок: ${parsedApp.duePresetLabel}`
+      : repair.dueDate
+        ? `Срок: до ${new Date(`${repair.dueDate}T00:00:00`).toLocaleDateString('ru-RU')}`
+        : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -2126,12 +2194,14 @@ export function repairToIntakeActPrintData(
     client_name: repair.customerName || 'Клиент',
     client_phone: repair.customerPhone || '—',
     model: repair.device,
-    imei: repair.imei || '—',
-    barcode_imei: code.replace(/\s+/g, '') || '000000000000000',
+    imei: isNoSerial ? (rawImei ? 'Без S/N' : '—') : rawImei,
+    barcode_imei: barcodeCandidate || '000000000000000',
     defect: defectFull || 'Диагностика',
-    completeness: repair.kit || 'Только устройство',
+    completeness: completenessWithDue || 'Только устройство',
     total_sum: displaySum,
-    price: displaySum,
+    price: baseSumRub > 0 ? formatMoney(baseSumRub) : 'По диагностике',
+    prepayment: prepayRub > 0 ? formatMoney(prepayRub) : '0 ₽',
+    remaining_sum: baseSumRub > 0 ? formatMoney(remainingRub) : 'По диагностике',
     warranty_period: '90 дней',
   };
 }

@@ -1,6 +1,5 @@
-import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
-import { SafeDrawer, SafeModal, SafeMultiSelect, SafeNumberInput, SafeSelect } from '../../core/ui';
 import { useEffect, useMemo, useState } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
 import {
   ActionIcon,
   Alert,
@@ -13,7 +12,6 @@ import {
   Group,
   Image,
   Loader,
-  NumberInput,
   Paper,
   ScrollArea,
   SegmentedControl,
@@ -23,28 +21,32 @@ import {
   Textarea,
   Tooltip,
 } from '@mantine/core';
-import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Controller, useForm } from 'react-hook-form';
 import {
   AlertCircle,
+  AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
   Cpu,
-  FileText,
+  Droplets,
+  Eye,
+  EyeOff,
   KeyRound,
+  Pencil,
   Phone,
   Plus,
   Printer,
   RotateCcw,
+  ShieldCheck,
   Trash2,
+  User,
   Wrench,
   ZoomIn,
 } from 'lucide-react';
+import { Controller, useForm } from 'react-hook-form';
 import { useShopSettings } from '../../api/pos';
-import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import {
   useAddRepairPart,
   useAddRepairWork,
@@ -56,7 +58,6 @@ import {
   useServicePriceCatalog,
   useUpdateRepairStatus,
 } from '../../api/repairs';
-import { useServicesCatalog } from '../../services/servicesCatalog';
 import {
   REPAIR_STATUS_META,
   type RepairRecord,
@@ -66,17 +67,42 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
+import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
+import { MessengerActionMenu } from '../../components/MessengerActionMenu';
+import {
+  MoneyInput,
+  SafeDrawer,
+  SafeModal,
+  SafeMultiSelect,
+  SafeNumberInput,
+  SafeSelect,
+} from '../../core/ui';
+import {
+  NO_POWER_CONDITION_CHIP,
+  parseRepairRecordToIntakeSnapshot,
+  PASSCODE_NOT_PROVIDED_LABEL,
+  WATER_DAMAGE_CHIP,
+} from '../../features/repairs/utils/repairIntakeCodec';
+import { useResponsive } from '../../hooks/useResponsive';
 import {
   repairToIntakeActPrintData,
   repairToWarrantyPrintData,
 } from '../../services/printing/presets';
 import { printByTemplateType, printRepairActA4 } from '../../services/printing/printEngine';
-import { formatDateTime, formatMoney, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
+import { useServicesCatalog } from '../../services/servicesCatalog';
+import {
+  formatDateTime,
+  formatMoney,
+  fromKopeks,
+  generateUuid,
+  toKopeks,
+} from '../../utils/format';
 import {
   createCompleteRepairSchema,
   type CompleteRepairFormValues,
   type RepairPaymentMode,
 } from '../../validators/repair.schema';
+import { EditRepairModal } from './CreateRepairModal';
 
 const WORKFLOW_STATUS_OPTIONS: Array<{
   value: Exclude<RepairStatusKey, 'done' | 'cancel'>;
@@ -90,7 +116,7 @@ const WORKFLOW_STATUS_OPTIONS: Array<{
   { value: 'ready', label: 'Готов к выдаче' },
 ];
 
-interface RepairDetailsDrawerProps {
+export interface RepairDetailsDrawerProps {
   repairId: string | null;
   fallbackRepair: RepairRecord | null;
   onClose: () => void;
@@ -98,6 +124,7 @@ interface RepairDetailsDrawerProps {
   points: StorePoint[];
   currentShift: ShiftRecord | null;
   onRequestOpenShift: () => void;
+  pastRepairs?: readonly RepairRecord[];
 }
 
 export function RepairDetailsDrawer({
@@ -108,6 +135,7 @@ export function RepairDetailsDrawer({
   points,
   currentShift,
   onRequestOpenShift,
+  pastRepairs = [],
 }: RepairDetailsDrawerProps) {
   const { isMobile } = useResponsive();
   const shopSettingsQuery = useShopSettings();
@@ -142,20 +170,6 @@ export function RepairDetailsDrawer({
     return list;
   }, [localCatalogServices, serviceCatalogQuery.data]);
 
-  const handleBatchAddCatalogWorks = async () => {
-    if (!repair || pickedCatalogIds.length === 0) return;
-    for (const cid of pickedCatalogIds) {
-      const found = mergedRepairCatalog.find((x) => x.id === cid);
-      if (!found) continue;
-      await addWorkMutation.mutateAsync({
-        repairId: repair.id,
-        name: found.name,
-        price: found.price,
-        serviceId: found.dbId,
-      });
-    }
-    setPickedCatalogIds([]);
-  };
   const availablePartsQuery = useAvailableServiceParts(repairPoint);
 
   const updateStatusMutation = useUpdateRepairStatus();
@@ -171,23 +185,37 @@ export function RepairDetailsDrawer({
   const [partPriceMode, setPartPriceMode] = useState<'retail' | 'included'>('retail');
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [editIntakeOpen, setEditIntakeOpen] = useState(false);
+  const [passcodeRevealed, setPasscodeRevealed] = useState(false);
   const [printingAct, setPrintingAct] = useState(false);
   const [printingWarranty, setPrintingWarranty] = useState(false);
 
   useEffect(() => {
     setDiagnosisDraft(repair?.diagnosis ?? '');
+    setPasscodeRevealed(false);
   }, [repair?.id, repair?.diagnosis]);
 
   const isClosed = repair?.status === 'done' || repair?.status === 'cancel';
   const perms = usePermissions(staff);
   const canInstallParts = perms.canInstallRepairParts;
+  const canEditIntake = !isClosed || isOwnerOrAdminUser(staff);
+
+  const intakeSnapshot = useMemo(
+    () => (repair ? parseRepairRecordToIntakeSnapshot(repair) : null),
+    [repair],
+  );
 
   const services = repair?.services ?? [];
   const activeParts = (repair?.parts ?? []).filter((p) => !p.returned);
 
   const worksTotalK = services.reduce((acc, s) => acc + toKopeks(s.price) * s.qty, 0);
   const partsTotalK = activeParts.reduce((acc, p) => acc + toKopeks(p.price) * p.qty, 0);
-  const linesSumK = worksTotalK + partsTotalK;
+  const intakePartsOnlyK =
+    partsTotalK === 0 && intakeSnapshot && intakeSnapshot.partsCostRub > 0
+      ? toKopeks(intakeSnapshot.partsCostRub)
+      : 0;
+  const linesSumK = worksTotalK + partsTotalK + intakePartsOnlyK;
+
   const baseTotalRub =
     linesSumK > 0
       ? fromKopeks(linesSumK)
@@ -195,8 +223,34 @@ export function RepairDetailsDrawer({
         ? repair.approvedSum
         : repair?.estimate ?? 0;
 
-  const paidAmountRub = repair?.paidAmount ?? 0;
-  const dueAmountRub = fromKopeks(Math.max(0, toKopeks(baseTotalRub) - toKopeks(paidAmountRub)));
+  // Кассовая предоплата из RPC repair_paid (используется при выдаче через repair_issue)
+  const cashRecordedPaidRub = repair?.paidAmount ?? 0;
+  // Отображаемая предоплата с учётом отметки при приёмке (если смена была закрыта при создании)
+  const displayedPrepayRub =
+    cashRecordedPaidRub > 0
+      ? cashRecordedPaidRub
+      : intakeSnapshot?.prepaymentRub ?? 0;
+  const displayedDueRub = fromKopeks(
+    Math.max(0, toKopeks(baseTotalRub) - toKopeks(displayedPrepayRub)),
+  );
+  const checkoutDueRub = fromKopeks(
+    Math.max(0, toKopeks(baseTotalRub) - toKopeks(cashRecordedPaidRub)),
+  );
+
+  const handleBatchAddCatalogWorks = async () => {
+    if (!repair || pickedCatalogIds.length === 0) return;
+    for (const cid of pickedCatalogIds) {
+      const found = mergedRepairCatalog.find((x) => x.id === cid);
+      if (!found) continue;
+      await addWorkMutation.mutateAsync({
+        repairId: repair.id,
+        name: found.name,
+        price: found.price,
+        serviceId: found.dbId,
+      });
+    }
+    setPickedCatalogIds([]);
+  };
 
   const handleStatusChange = async (val: string | null) => {
     if (!repair || !val || val === repair.status) return;
@@ -325,7 +379,9 @@ export function RepairDetailsDrawer({
     if (!repair) return;
     setPrintingAct(true);
     try {
-      await printRepairActA4([repairToIntakeActPrintData(repair, repairPoint?.name || 'iCase')]);
+      await printRepairActA4([
+        repairToIntakeActPrintData(repair, repairPoint?.name || 'iCase'),
+      ]);
     } catch {
       // уведомление уже показано printEngine
     } finally {
@@ -369,6 +425,11 @@ export function RepairDetailsDrawer({
               <Badge size="sm" variant="light" color={statusMeta.color}>
                 {statusMeta.label}
               </Badge>
+              {intakeSnapshot?.hasWaterDamage && (
+                <Badge size="xs" color="orange" variant="filled">
+                  После влаги
+                </Badge>
+              )}
               {detailsQuery.isFetching && <Loader size={14} color="blue" />}
             </Group>
           ) : (
@@ -385,7 +446,7 @@ export function RepairDetailsDrawer({
           },
         }}
       >
-        {!repair ? (
+        {!repair || !intakeSnapshot ? (
           <Group justify="center" py="xl">
             <Loader color="blue" size="sm" />
           </Group>
@@ -393,23 +454,45 @@ export function RepairDetailsDrawer({
           <>
             <ScrollArea style={{ flex: 1, minHeight: 0 }} offsetScrollbars pr={4}>
               <Stack gap="sm" py="xs">
-                {/* 1. Шапка устройства, клиента и селектор статуса в 1 клик */}
-                <Paper p="sm" style={{ backgroundColor: '#F8FAFC' }}>
+                {/* 1. Блок «Устройство + IMEI» и быстрые статусы в 1 клик */}
+                <Paper
+                  p="sm"
+                  radius="md"
+                  withBorder
+                  style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}
+                >
                   <Stack gap="xs">
                     <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
                       <Box style={{ minWidth: 0, flex: 1 }}>
-                        <Text fw={700} size="md">
-                          {repair.device}
-                        </Text>
+                        <Group gap={6} wrap="wrap" align="center">
+                          <Text fw={700} size="md">
+                            {repair.device}
+                          </Text>
+                          {intakeSnapshot.duePresetLabel ? (
+                            <Badge size="xs" color="blue" variant="light">
+                              {intakeSnapshot.duePresetLabel}
+                            </Badge>
+                          ) : repair.dueDate ? (
+                            <Badge
+                              size="xs"
+                              color="blue"
+                              variant="light"
+                              leftSection={<Calendar size={10} />}
+                            >
+                              до {new Date(`${repair.dueDate.slice(0, 10)}T00:00:00`).toLocaleDateString('ru-RU')}
+                            </Badge>
+                          ) : null}
+                        </Group>
 
-                        {repair.imei && (
-                          <Group gap={4} mt={2} align="center">
-                            <Text size="xs" c="dimmed" className="mono-imei">
-                              IMEI / S/N: {repair.imei}
-                            </Text>
+                        <Group gap={4} mt={3} align="center" wrap="wrap">
+                          <Text size="xs" c="dimmed" className="mono-imei">
+                            IMEI / S/N:{' '}
+                            <b>{repair.imei ? repair.imei : 'Без серийника'}</b>
+                          </Text>
+                          {repair.imei && repair.imei.toUpperCase() !== 'БЕЗ S/N' && (
                             <CopyButton value={repair.imei} timeout={1500}>
                               {({ copied, copy }) => (
-                                <Tooltip label={copied ? 'Скопировано' : 'Копировать'}>
+                                <Tooltip label={copied ? 'Скопировано' : 'Копировать IMEI / S/N'}>
                                   <ActionIcon
                                     size="xs"
                                     variant="subtle"
@@ -422,73 +505,65 @@ export function RepairDetailsDrawer({
                                 </Tooltip>
                               )}
                             </CopyButton>
-                          </Group>
-                        )}
-
-                        <Group gap="xs" mt={4} wrap="wrap" align="center">
-                          <Text size="xs">
-                            Клиент: <b>{repair.customerName}</b>
-                          </Text>
-                          {repair.customerPhone && (
-                            <Anchor
-                              href={`tel:${repair.customerPhone.replace(/[^\d+]/g, '')}`}
-                              size="xs"
-                              fw={600}
-                              className="tabular-nums"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <Phone size={12} />
-                              {repair.customerPhone}
-                            </Anchor>
                           )}
-                          <MessengerActionMenu
-                            phone={repair.customerPhone}
-                            context="repair"
-                            defaultTemplateId={
-                              repair.status === 'diag' || repair.status === 'approve'
-                                ? 'repair_diag_approval'
-                                : 'repair_ready'
-                            }
-                            variables={{
-                              clientName: repair.customerName,
-                              model: repair.device,
-                              orderNumber: repair.num,
-                              sum:
-                                repair.finalPrice && repair.finalPrice > 0
-                                  ? repair.finalPrice
-                                  : baseTotalRub,
-                              storeName: repair.pointName
-                                ? `${shopSettingsQuery.data?.shopName || 'iCase'} (${repair.pointName})`
-                                : shopSettingsQuery.data?.shopName || 'iCase',
-                            }}
-                          />
                         </Group>
                       </Box>
 
-                      {!isClosed ? (
-                        <SafeSelect
-                          size="xs"
-                          w={175}
-                          label="Статус заказа"
-                          allowDeselect={false}
-                          disabled={updateStatusMutation.isPending}
-                          value={repair.status}
-                          onChange={(val) => void handleStatusChange(val)}
-                          data={WORKFLOW_STATUS_OPTIONS}
-                        />
-                      ) : (
-                        <Box ta="right">
-                          <Badge size="md" color={statusMeta.color} variant="filled">
-                            {statusMeta.label}
-                          </Badge>
-                          {repair.closedAt && (
-                            <Text size="10px" c="dimmed" mt={2}>
-                              {formatDateTime(repair.closedAt)}
-                            </Text>
-                          )}
-                        </Box>
-                      )}
+                      <Group gap={6} wrap="nowrap">
+                        {canEditIntake && (
+                          <Button
+                            size="compact-xs"
+                            variant="default"
+                            leftSection={<Pencil size={12} />}
+                            onClick={() => setEditIntakeOpen(true)}
+                            data-testid="repair-edit-intake-btn"
+                          >
+                            Изменить
+                          </Button>
+                        )}
+                        {isClosed && (
+                          <Box ta="right">
+                            <Badge size="md" color={statusMeta.color} variant="filled">
+                              {statusMeta.label}
+                            </Badge>
+                            {repair.closedAt && (
+                              <Text size="10px" c="dimmed" mt={2}>
+                                {formatDateTime(repair.closedAt)}
+                              </Text>
+                            )}
+                          </Box>
+                        )}
+                      </Group>
                     </Group>
+
+                    {/* Быстрые кнопки смены статуса в 1 клик */}
+                    {!isClosed && (
+                      <Box>
+                        <Text size="10px" fw={700} c="dimmed" tt="uppercase" mb={4}>
+                          Статус ремонта (смена в 1 клик)
+                        </Text>
+                        <Group gap={5} wrap="wrap">
+                          {WORKFLOW_STATUS_OPTIONS.map((opt) => {
+                            const active = repair.status === opt.value;
+                            const optMeta = REPAIR_STATUS_META[opt.value];
+                            return (
+                              <Button
+                                key={opt.value}
+                                size="compact-xs"
+                                radius="xl"
+                                variant={active ? 'filled' : 'light'}
+                                color={optMeta.color}
+                                disabled={updateStatusMutation.isPending}
+                                onClick={() => void handleStatusChange(opt.value)}
+                                data-testid={`repair-quick-status-${opt.value}`}
+                              >
+                                {opt.label}
+                              </Button>
+                            );
+                          })}
+                        </Group>
+                      </Box>
+                    )}
 
                     <Text size="11px" c="dimmed">
                       Принят: {formatDateTime(repair.createdAt)} · Точка: {repair.pointName} ·
@@ -497,53 +572,241 @@ export function RepairDetailsDrawer({
                   </Stack>
                 </Paper>
 
-                {/* 2. Информация при приёмке и фото состояния */}
-                <Paper p="sm">
-                  <Stack gap="xs">
-                    <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-                      Приёмка и состояние
-                    </Text>
+                {/* 2. Блок «Клиент и уведомление о готовности (WhatsApp / Telegram)» */}
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Stack gap={6}>
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Group gap={6} align="center">
+                        <User size={14} color="#2563EB" />
+                        <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                          Клиент и связь
+                        </Text>
+                      </Group>
 
+                      <MessengerActionMenu
+                        phone={repair.customerPhone}
+                        context="repair"
+                        defaultTemplateId={
+                          repair.status === 'diag' || repair.status === 'approve'
+                            ? 'repair_diag_approval'
+                            : 'repair_ready'
+                        }
+                        variables={{
+                          clientName: repair.customerName,
+                          model: repair.device,
+                          orderNumber: repair.num,
+                          sum:
+                            repair.status === 'done' && repair.finalPrice > 0
+                              ? repair.finalPrice
+                              : displayedDueRub,
+                          storeName: repair.pointName
+                            ? `${shopSettingsQuery.data?.shopName || 'iCase'} (${repair.pointName})`
+                            : shopSettingsQuery.data?.shopName || 'iCase',
+                        }}
+                      />
+                    </Group>
+
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Text size="sm" fw={700}>
+                        {repair.customerName}
+                      </Text>
+                      {repair.customerPhone ? (
+                        <Anchor
+                          href={`tel:${repair.customerPhone.replace(/[^\d+]/g, '')}`}
+                          size="xs"
+                          fw={700}
+                          className="tabular-nums"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        >
+                          <Phone size={12} />
+                          {repair.customerPhone}
+                        </Anchor>
+                      ) : (
+                        <Text size="xs" c="dimmed">
+                          Телефон не указан
+                        </Text>
+                      )}
+                    </Group>
+                  </Stack>
+                </Paper>
+
+                {/* 3. Блок «Код-пароль устройства, осмотр и симптомы при приёмке» */}
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                        Приёмка, доступ и первичный осмотр
+                      </Text>
+                      <Group gap={5} wrap="wrap">
+                        {intakeSnapshot.fmiDisabled && (
+                          <Badge
+                            size="xs"
+                            color="teal"
+                            variant="light"
+                            leftSection={<ShieldCheck size={10} />}
+                          >
+                            FMI отключён
+                          </Badge>
+                        )}
+                        {intakeSnapshot.hasWaterDamage && (
+                          <Badge
+                            size="xs"
+                            color="orange"
+                            variant="light"
+                            leftSection={<Droplets size={10} />}
+                          >
+                            После влаги
+                          </Badge>
+                        )}
+                        {intakeSnapshot.hasNoPower && (
+                          <Badge
+                            size="xs"
+                            color="red"
+                            variant="light"
+                            leftSection={<AlertTriangle size={10} />}
+                          >
+                            Не включается
+                          </Badge>
+                        )}
+                      </Group>
+                    </Group>
+
+                    {/* Код-пароль устройства (скрыт под глазиком для мастера) */}
+                    <Paper
+                      p="xs"
+                      radius="sm"
+                      style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
+                    >
+                      <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                        <Group gap={6} align="center">
+                          <KeyRound size={14} color="#2563EB" />
+                          <Text size="xs" c="dimmed" fw={600}>
+                            Код-пароль устройства:
+                          </Text>
+                        </Group>
+
+                        {intakeSnapshot.passcode ? (
+                          <Group gap={4} align="center" wrap="nowrap">
+                            <Badge
+                              size="sm"
+                              variant="light"
+                              color={passcodeRevealed ? 'blue' : 'gray'}
+                              className="mono-imei"
+                              data-testid="repair-passcode-badge"
+                            >
+                              {passcodeRevealed ? intakeSnapshot.passcode : '••••••'}
+                            </Badge>
+                            <Tooltip
+                              label={
+                                passcodeRevealed
+                                  ? 'Скрыть код-пароль'
+                                  : 'Показать код-пароль мастеру'
+                              }
+                            >
+                              <ActionIcon
+                                size="xs"
+                                variant="subtle"
+                                color="blue"
+                                onClick={() => setPasscodeRevealed((prev) => !prev)}
+                                aria-label="Показать код-пароль устройства"
+                                data-testid="repair-passcode-toggle"
+                              >
+                                {passcodeRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                              </ActionIcon>
+                            </Tooltip>
+                            <CopyButton value={intakeSnapshot.passcode} timeout={1500}>
+                              {({ copied, copy }) => (
+                                <Tooltip label={copied ? 'Скопировано' : 'Копировать код'}>
+                                  <ActionIcon
+                                    size="xs"
+                                    variant="subtle"
+                                    color={copied ? 'teal' : 'gray'}
+                                    onClick={copy}
+                                    aria-label="Скопировать код-пароль"
+                                  >
+                                    {copied ? <Check size={12} /> : <Copy size={12} />}
+                                  </ActionIcon>
+                                </Tooltip>
+                              )}
+                            </CopyButton>
+                          </Group>
+                        ) : (
+                          <Badge size="xs" color="gray" variant="light">
+                            {intakeSnapshot.passcodeNotProvided
+                              ? PASSCODE_NOT_PROVIDED_LABEL
+                              : 'Не указан'}
+                          </Badge>
+                        )}
+                      </Group>
+                    </Paper>
+
+                    {/* Заявленная неисправность (чипсы + текст) */}
                     <Box>
-                      <Text size="11px" c="dimmed">
+                      <Text size="11px" c="dimmed" mb={3}>
                         Заявленная неисправность:
                       </Text>
-                      <Text size="xs" fw={600}>
-                        {repair.problem}
-                      </Text>
+                      {intakeSnapshot.selectedFaultChips.length > 0 && (
+                        <Group gap={5} wrap="wrap" mb={intakeSnapshot.customProblemNotes ? 4 : 0}>
+                          {intakeSnapshot.selectedFaultChips.map((chip) => (
+                            <Badge
+                              key={chip}
+                              size="xs"
+                              variant="light"
+                              color={chip === WATER_DAMAGE_CHIP ? 'orange' : 'indigo'}
+                            >
+                              {chip}
+                            </Badge>
+                          ))}
+                        </Group>
+                      )}
+                      {(intakeSnapshot.customProblemNotes ||
+                        intakeSnapshot.selectedFaultChips.length === 0) && (
+                        <Text size="xs" fw={600}>
+                          {intakeSnapshot.customProblemNotes || repair.problem}
+                        </Text>
+                      )}
                     </Box>
 
+                    {/* Внешний вид при приёмке и комплектация */}
                     <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
                       <Box>
-                        <Text size="11px" c="dimmed">
+                        <Text size="11px" c="dimmed" mb={3}>
+                          Внешний вид при приёмке:
+                        </Text>
+                        {intakeSnapshot.conditionChips.length > 0 ? (
+                          <Stack gap={4}>
+                            <Group gap={4} wrap="wrap">
+                              {intakeSnapshot.conditionChips.map((cond) => (
+                                <Badge
+                                  key={cond}
+                                  size="xs"
+                                  variant="light"
+                                  color={cond === NO_POWER_CONDITION_CHIP ? 'orange' : 'gray'}
+                                >
+                                  {cond}
+                                </Badge>
+                              ))}
+                            </Group>
+                            {intakeSnapshot.customAppearanceNote && (
+                              <Text size="xs">{intakeSnapshot.customAppearanceNote}</Text>
+                            )}
+                          </Stack>
+                        ) : (
+                          <Text size="xs" c={intakeSnapshot.cleanAppearanceSummary ? undefined : 'dimmed'}>
+                            {intakeSnapshot.cleanAppearanceSummary || 'Без замечаний'}
+                          </Text>
+                        )}
+                      </Box>
+
+                      <Box>
+                        <Text size="11px" c="dimmed" mb={3}>
                           Комплектность:
                         </Text>
-                        <Text size="xs">{repair.kit || 'Только устройство'}</Text>
-                      </Box>
-
-                      {repair.devicePass && (
-                        <Box>
-                          <Text size="11px" c="dimmed">
-                            Пароль / ПИН экрана:
-                          </Text>
-                          <Group gap={4} align="center">
-                            <KeyRound size={12} color="#2563EB" />
-                            <Text size="xs" fw={700} className="mono-imei">
-                              {repair.devicePass}
-                            </Text>
-                          </Group>
-                        </Box>
-                      )}
-                    </SimpleGrid>
-
-                    {repair.appearance && (
-                      <Box>
-                        <Text size="11px" c="dimmed">
-                          Внешний вид при приёме:
+                        <Text size="xs" fw={500}>
+                          {repair.kit || 'Только устройство'}
                         </Text>
-                        <Text size="xs">{repair.appearance}</Text>
                       </Box>
-                    )}
+                    </SimpleGrid>
 
                     {/* Диагностика мастера */}
                     <Stack gap={4}>
@@ -617,8 +880,8 @@ export function RepairDetailsDrawer({
                   </Stack>
                 </Paper>
 
-                {/* 3. Выполненные работы */}
-                <Paper p="sm">
+                {/* 4. Выполненные работы */}
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
                   <Stack gap="xs">
                     <Group justify="space-between" align="center">
                       <Group gap={6}>
@@ -634,7 +897,7 @@ export function RepairDetailsDrawer({
 
                     {services.length === 0 ? (
                       <Text size="xs" c="dimmed">
-                        Работы пока не добавлены (используется ориентировочная оценка{' '}
+                        Работы пока не детализированы (ориентировочная оценка при приёмке:{' '}
                         {formatMoney(repair.estimate)})
                       </Text>
                     ) : (
@@ -714,33 +977,33 @@ export function RepairDetailsDrawer({
                               }
                             }}
                           />
-                        <SafeNumberInput
-                          size="xs"
-                          w={105}
-                          placeholder="Цена ₽"
-                          thousandSeparator=" "
-                          min={0}
-                          hideControls
-                          value={workPrice === 0 ? '' : workPrice}
-                          onChange={(safeNum) => setWorkPrice(safeNum)}
-                        />
-                        <Button
-                          size="xs"
-                          variant="light"
-                          leftSection={<Plus size={13} />}
-                          loading={addWorkMutation.isPending}
-                          onClick={() => void handleAddWork()}
-                        >
-                          Добавить
-                        </Button>
+                          <SafeNumberInput
+                            size="xs"
+                            w={105}
+                            placeholder="Цена ₽"
+                            thousandSeparator=" "
+                            min={0}
+                            hideControls
+                            value={workPrice === 0 ? '' : workPrice}
+                            onChange={(safeNum) => setWorkPrice(safeNum)}
+                          />
+                          <Button
+                            size="xs"
+                            variant="light"
+                            leftSection={<Plus size={13} />}
+                            loading={addWorkMutation.isPending}
+                            onClick={() => void handleAddWork()}
+                          >
+                            Добавить
+                          </Button>
                         </Group>
                       </Stack>
                     )}
                   </Stack>
                 </Paper>
 
-                {/* 4. Списанные запчасти со склада */}
-                <Paper p="sm">
+                {/* 5. Списанные запчасти со склада */}
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
                   <Stack gap="xs">
                     <Group justify="space-between" align="center">
                       <Group gap={6}>
@@ -750,13 +1013,15 @@ export function RepairDetailsDrawer({
                         </Text>
                       </Group>
                       <Text size="xs" fw={700} className="tabular-nums">
-                        {formatMoney(fromKopeks(partsTotalK))}
+                        {formatMoney(fromKopeks(partsTotalK + intakePartsOnlyK))}
                       </Text>
                     </Group>
 
                     {activeParts.length === 0 ? (
                       <Text size="xs" c="dimmed">
-                        Списанных запчастей по заказу нет
+                        {intakePartsOnlyK > 0
+                          ? `Предварительная оценка запчастей при приёмке: ${formatMoney(fromKopeks(intakePartsOnlyK))}`
+                          : 'Списанных запчастей по заказу нет'}
                       </Text>
                     ) : (
                       <Stack gap={6}>
@@ -800,7 +1065,12 @@ export function RepairDetailsDrawer({
                     {!isClosed && (
                       <>
                         {!repairPoint?.serviceWh ? (
-                          <Alert color="orange" variant="light" py={6} icon={<AlertCircle size={15} />}>
+                          <Alert
+                            color="orange"
+                            variant="light"
+                            py={6}
+                            icon={<AlertCircle size={15} />}
+                          >
                             <Text size="xs">
                               У точки «{repairPoint?.name}» не назначен склад сервиса (
                               <code>service_wh</code>). Назначьте сервисный склад для поштучного
@@ -822,21 +1092,34 @@ export function RepairDetailsDrawer({
                               value={selectedPartProductId}
                               onChange={setSelectedPartProductId}
                               data={Array.from(
-                                (availablePartsQuery.data ?? []).reduce((acc, p) => {
-                                  const key = String(p.productId);
-                                  const prev = acc.get(key);
-                                  if (prev) {
-                                    prev.qty += Number(p.qty) || 0;
-                                  } else {
-                                    acc.set(key, {
-                                      productId: key,
-                                      name: p.name,
-                                      qty: Number(p.qty) || 0,
-                                      price: Number(p.price) || 0,
-                                    });
-                                  }
-                                  return acc;
-                                }, new Map<string, { productId: string; name: string; qty: number; price: number }>()).values(),
+                                (availablePartsQuery.data ?? [])
+                                  .reduce(
+                                    (acc, p) => {
+                                      const key = String(p.productId);
+                                      const prev = acc.get(key);
+                                      if (prev) {
+                                        prev.qty += Number(p.qty) || 0;
+                                      } else {
+                                        acc.set(key, {
+                                          productId: key,
+                                          name: p.name,
+                                          qty: Number(p.qty) || 0,
+                                          price: Number(p.price) || 0,
+                                        });
+                                      }
+                                      return acc;
+                                    },
+                                    new Map<
+                                      string,
+                                      {
+                                        productId: string;
+                                        name: string;
+                                        qty: number;
+                                        price: number;
+                                      }
+                                    >(),
+                                  )
+                                  .values(),
                               ).map((p) => ({
                                 value: p.productId,
                                 label: `${p.name} — ${p.qty} шт. (${formatMoney(p.price)})`,
@@ -873,7 +1156,7 @@ export function RepairDetailsDrawer({
               </Stack>
             </ScrollArea>
 
-            {/* 5. Закреплённый подвал карточки ремонта */}
+            {/* 6. Закреплённый подвал карточки ремонта */}
             <Box pt="xs" style={{ borderTop: '1px solid #E2E8F0', flexShrink: 0 }}>
               <Stack gap="xs">
                 <Group justify="space-between" align="baseline">
@@ -881,14 +1164,16 @@ export function RepairDetailsDrawer({
                     <Text size="xs" c="dimmed">
                       {repair.status === 'done' ? 'Оплачено при выдаче' : 'Итого к оплате'}
                     </Text>
-                    {paidAmountRub > 0 && repair.status !== 'done' && (
+                    {displayedPrepayRub > 0 && repair.status !== 'done' && (
                       <Text size="11px" c="teal" className="tabular-nums">
-                        Предоплата: −{formatMoney(paidAmountRub)}
+                        Предоплата: −{formatMoney(displayedPrepayRub)}
                       </Text>
                     )}
                   </Box>
                   <Text size="xl" fw={800} c="blue.7" className="tabular-nums">
-                    {formatMoney(repair.status === 'done' ? repair.computedTotal : dueAmountRub)}
+                    {formatMoney(
+                      repair.status === 'done' ? repair.computedTotal : displayedDueRub,
+                    )}
                   </Text>
                 </Group>
 
@@ -896,12 +1181,12 @@ export function RepairDetailsDrawer({
                   <Button
                     variant="default"
                     className="crm-touch-btn"
-                    leftSection={<FileText size={15} />}
+                    leftSection={<Printer size={15} />}
                     loading={printingAct}
                     onClick={() => void handlePrintIntakeAct()}
                     style={{ flex: isClosed || isMobile ? '1 1 auto' : undefined }}
                   >
-                    Акт приёма (А4)
+                    Печать квитанции
                   </Button>
 
                   {repair.status === 'done' && (
@@ -921,11 +1206,11 @@ export function RepairDetailsDrawer({
                     <Button
                       color="teal"
                       className="crm-touch-btn tabular-nums"
-                      style={{ flex: '1 1 200px' }}
+                      style={{ flex: '1 1 210px' }}
                       leftSection={<CheckCircle2 size={16} />}
                       onClick={() => setCheckoutOpen(true)}
                     >
-                      Выдать и оплатить • {formatMoney(dueAmountRub)}
+                      Выдать / Провести через кассу • {formatMoney(checkoutDueRub)}
                     </Button>
                   )}
                 </Group>
@@ -934,6 +1219,16 @@ export function RepairDetailsDrawer({
           </>
         )}
       </SafeDrawer>
+
+      {/* Модалка редактирования приёмки ремонта */}
+      <EditRepairModal
+        opened={editIntakeOpen}
+        onClose={() => setEditIntakeOpen(false)}
+        repair={repair}
+        staff={staff}
+        currentStore={repairPoint}
+        pastRepairs={pastRepairs}
+      />
 
       {/* Lightbox-модалка увеличения фото состояния до ремонта */}
       <SafeModal
@@ -947,7 +1242,13 @@ export function RepairDetailsDrawer({
         title="Фото состояния устройства до ремонта"
       >
         {previewPhotoUrl && (
-          <Image src={previewPhotoUrl} alt="Увеличенное фото" radius="md" fit="contain" mah="75vh" />
+          <Image
+            src={previewPhotoUrl}
+            alt="Увеличенное фото"
+            radius="md"
+            fit="contain"
+            mah="75vh"
+          />
         )}
       </SafeModal>
 
@@ -957,7 +1258,7 @@ export function RepairDetailsDrawer({
           onClose={() => setCheckoutOpen(false)}
           repair={repair}
           baseTotal={baseTotalRub}
-          alreadyPaid={paidAmountRub}
+          alreadyPaid={cashRecordedPaidRub}
           staff={staff}
           currentShift={currentShift}
           onRequestOpenShift={onRequestOpenShift}
@@ -1067,7 +1368,8 @@ function CompleteRepairModal({
     toKopeks(watchedSplitCash) + toKopeks(watchedSplitCard) + toKopeks(watchedSplitSbp);
   const splitDiffKopeks = dueKopeks - splitSumKopeks;
 
-  const shiftMissing = (requireShift || watchedMode === 'cash') && dueKopeks > 0 && !currentShift;
+  const shiftMissing =
+    (requireShift || watchedMode === 'cash') && dueKopeks > 0 && !currentShift;
 
   const onValid = async (values: CompleteRepairFormValues) => {
     if (completeMutation.isPending) return;
@@ -1084,7 +1386,9 @@ function CompleteRepairModal({
     const finalPriceRub = fromKopeks(
       Math.max(0, toKopeks(baseTotal) - toKopeks(values.discount)),
     );
-    const dueToPayRub = fromKopeks(Math.max(0, toKopeks(finalPriceRub) - toKopeks(alreadyPaid)));
+    const dueToPayRub = fromKopeks(
+      Math.max(0, toKopeks(finalPriceRub) - toKopeks(alreadyPaid)),
+    );
 
     let payments: SalePaymentPayload[] = [];
     if (values.paymentMode === 'split') {
@@ -1203,19 +1507,15 @@ function CompleteRepairModal({
                 control={control}
                 name="discount"
                 render={({ field }) => (
-                  <NumberInput
+                  <MoneyInput
                     size="xs"
                     label="Скидка (₽)"
                     placeholder="0"
                     disabled={!allowDiscount}
                     description={!allowDiscount ? 'Доступно управляющему' : undefined}
-                    thousandSeparator=" "
-                    allowNegative={false}
-                    min={0}
                     max={baseTotal}
-                    hideControls
                     value={field.value}
-                    onChange={(v) => field.onChange(Number(v) || 0)}
+                    onChange={(safeVal) => field.onChange(safeVal)}
                     error={errors.discount?.message}
                   />
                 )}
@@ -1225,15 +1525,14 @@ function CompleteRepairModal({
                 control={control}
                 name="warrantyDays"
                 render={({ field }) => (
-                  <NumberInput
+                  <SafeNumberInput
                     size="xs"
                     label="Гарантия на ремонт (дней)"
-                    allowNegative={false}
                     allowDecimal={false}
                     min={0}
                     max={1095}
                     value={field.value}
-                    onChange={(v) => field.onChange(v === '' ? 0 : Number(v))}
+                    onChange={(safeVal) => field.onChange(safeVal)}
                   />
                 )}
               />
@@ -1276,16 +1575,17 @@ function CompleteRepairModal({
                   control={control}
                   name="cashReceived"
                   render={({ field }) => (
-                    <NumberInput
+                    <SafeNumberInput
                       size="xs"
                       label="Получено наличными (₽)"
                       placeholder={String(dueRub)}
                       thousandSeparator=" "
-                      allowNegative={false}
                       min={0}
                       hideControls
                       value={field.value}
-                      onChange={(val) => field.onChange(val)}
+                      onChange={(safeVal) =>
+                        field.onChange(safeVal === 0 ? '' : safeVal)
+                      }
                       error={errors.cashReceived?.message}
                     />
                   )}
@@ -1321,15 +1621,11 @@ function CompleteRepairModal({
                       control={control}
                       name="splitCash"
                       render={({ field }) => (
-                        <NumberInput
+                        <MoneyInput
                           size="xs"
                           label="Наличные"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          hideControls
                           value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
+                          onChange={(v) => field.onChange(v)}
                         />
                       )}
                     />
@@ -1337,15 +1633,11 @@ function CompleteRepairModal({
                       control={control}
                       name="splitCard"
                       render={({ field }) => (
-                        <NumberInput
+                        <MoneyInput
                           size="xs"
                           label="Карта"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          hideControls
                           value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
+                          onChange={(v) => field.onChange(v)}
                         />
                       )}
                     />
@@ -1353,15 +1645,11 @@ function CompleteRepairModal({
                       control={control}
                       name="splitSbp"
                       render={({ field }) => (
-                        <NumberInput
+                        <MoneyInput
                           size="xs"
                           label="СБП"
-                          thousandSeparator=" "
-                          allowNegative={false}
-                          min={0}
-                          hideControls
                           value={field.value}
-                          onChange={(v) => field.onChange(Number(v) || 0)}
+                          onChange={(v) => field.onChange(v)}
                         />
                       )}
                     />
@@ -1386,7 +1674,6 @@ function CompleteRepairModal({
                 </Stack>
               </Paper>
             )}
-
           </Stack>
 
           <Box className="crm-sticky-modal-footer">

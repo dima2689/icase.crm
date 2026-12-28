@@ -488,6 +488,8 @@ export async function createRepairOrder(
     problem: string;
     appearance: string;
     estimate: number;
+    prepay?: number;
+    prepayMethod?: 'cash' | 'card' | 'sbp';
     dueDate?: string;
     uploadedPhotos: UploadedDevicePhoto[];
   },
@@ -495,9 +497,11 @@ export async function createRepairOrder(
 ): Promise<RepairRecord> {
   const customer = await resolveOrCreateServiceCustomer(input.customerPhone, input.customerName);
   const estimateRub = Math.max(0, toKopeks(input.estimate)) / 100;
+  const rawPrepayRub = input.prepay && input.prepay > 0 ? Math.max(0, toKopeks(input.prepay)) / 100 : 0;
+  const clampedPrepayRub = estimateRub > 0 ? Math.min(rawPrepayRub, estimateRub) : rawPrepayRub;
   const reqId = input.requestId || generateUuid();
 
-  const payload = {
+  const basePayload = {
     request_id: reqId,
     point_id: input.point.id,
     customer_id: customer.id,
@@ -513,24 +517,44 @@ export async function createRepairOrder(
     services: [],
   };
 
+  const payload =
+    clampedPrepayRub > 0
+      ? {
+          ...basePayload,
+          prepay: clampedPrepayRub,
+          prepay_method: input.prepayMethod ?? 'cash',
+        }
+      : basePayload;
+
   let repairId = '';
+  let recordedPaidAmount = 0;
   const { data: rpcId, error: rpcErr } = await supabase.rpc('repair_create', { p: payload });
   if (rpcErr) {
-    if (isMissingRpcError(rpcErr)) {
+    const errMsg = String((rpcErr as { message?: string }).message ?? '');
+    if (clampedPrepayRub > 0 && /смена\s+закрыт|откройте\s+кассов/iu.test(errMsg)) {
+      const retryReqId = generateUuid();
+      const retryRes = await supabase.rpc('repair_create', {
+        p: { ...basePayload, request_id: retryReqId },
+      });
+      if (retryRes.error) {
+        throw mapBackendError(retryRes.error, 'repair_create');
+      }
+      repairId = String(retryRes.data ?? retryReqId);
+    } else if (isMissingRpcError(rpcErr)) {
       const fb = await supabase
         .from('repairs')
         .insert({
           point_id: input.point.id,
           customer_id: customer.id,
-          device: payload.device,
-          imei: payload.imei,
-          problem: payload.problem,
-          kit: payload.kit,
-          appearance: payload.appearance,
-          device_pass: payload.device_pass,
+          device: basePayload.device,
+          imei: basePayload.imei,
+          problem: basePayload.problem,
+          kit: basePayload.kit,
+          appearance: basePayload.appearance,
+          device_pass: basePayload.device_pass,
           master: normalizeUserRole(staff) === 'master' ? staff.fullName : null,
           estimate: estimateRub,
-          due_date: payload.due_date,
+          due_date: basePayload.due_date,
         })
         .select('id')
         .single();
@@ -541,6 +565,7 @@ export async function createRepairOrder(
     }
   } else {
     repairId = String(rpcId ?? reqId);
+    recordedPaidAmount = clampedPrepayRub;
   }
 
   // Сохраняем привязку фото состояния до ремонта в repair_photos
@@ -581,10 +606,10 @@ export async function createRepairOrder(
     customerId: customer.id,
     customerName: customer.name,
     customerPhone: customer.phone,
-    device: payload.device,
+    device: basePayload.device,
     imei: input.imei.trim(),
-    problem: payload.problem,
-    kit: payload.kit || 'Только устройство',
+    problem: basePayload.problem,
+    kit: basePayload.kit || 'Только устройство',
     appearance: input.appearance.trim(),
     devicePass: input.devicePass.trim(),
     status: 'new',
@@ -596,8 +621,8 @@ export async function createRepairOrder(
     approvedSum: null,
     finalPrice: 0,
     computedTotal: estimateRub,
-    paidAmount: 0,
-    dueDate: payload.due_date,
+    paidAmount: recordedPaidAmount,
+    dueDate: basePayload.due_date,
     readyAt: null,
     closedAt: null,
     warrantyDays: 90,
@@ -613,6 +638,78 @@ export async function createRepairOrder(
       createdAt,
     })),
   };
+}
+
+export async function updateRepairIntakeAction(input: {
+  repairId: string;
+  customerId?: string | null;
+  customerPhone: string;
+  customerName: string;
+  device: string;
+  imei: string;
+  devicePass: string;
+  kit: string;
+  problem: string;
+  appearance: string;
+  estimate: number;
+  dueDate?: string;
+}): Promise<void> {
+  const cleanName = input.customerName.trim();
+  const cleanPhone10 = extractPhone10(input.customerPhone);
+  if (input.customerId && (cleanName || cleanPhone10.length === 10)) {
+    const custPatch: Record<string, unknown> = {};
+    if (cleanName) custPatch.name = cleanName;
+    if (cleanPhone10.length === 10) custPatch.phone = cleanPhone10;
+    await supabase
+      .from('customers')
+      .update(custPatch)
+      .eq('id', input.customerId)
+      .then(
+        () => undefined,
+        () => undefined,
+      );
+  }
+
+  const estimateRub = Math.max(0, toKopeks(input.estimate)) / 100;
+  const dueDateVal =
+    input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : '';
+
+  const patch: Record<string, unknown> = {
+    device: input.device.trim(),
+    imei: input.imei.trim(),
+    problem: input.problem.trim(),
+    kit: input.kit.trim() || 'Только устройство',
+    appearance: input.appearance.trim(),
+    device_pass: input.devicePass.trim(),
+    estimate: estimateRub,
+    due_date: dueDateVal,
+  };
+
+  const { error } = await supabase.rpc('repair_update', {
+    p_id: input.repairId,
+    p: patch,
+  });
+
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const fb = await supabase
+        .from('repairs')
+        .update({
+          device: patch.device,
+          imei: input.imei.trim() || null,
+          problem: patch.problem,
+          kit: patch.kit,
+          appearance: input.appearance.trim() || null,
+          device_pass: input.devicePass.trim() || null,
+          estimate: estimateRub,
+          due_date: dueDateVal || null,
+        })
+        .eq('id', input.repairId);
+      if (fb.error) throw mapBackendError(fb.error, 'repairs');
+      return;
+    }
+    throw mapBackendError(error, 'repair_update');
+  }
 }
 
 export async function updateRepairStatusAction(input: {
@@ -869,6 +966,21 @@ export function useCreateRepair(staff: StaffProfile) {
   return useMutation({
     mutationFn: (input: Parameters<typeof createRepairOrder>[0]) =>
       createRepairOrder(input, staff),
+    onSuccess: (created) => {
+      if (created.paidAmount > 0) {
+        invalidateRepairsAndShift(queryClient);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+        void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+      }
+    },
+  });
+}
+
+export function useUpdateRepairIntake() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: updateRepairIntakeAction,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
       void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });

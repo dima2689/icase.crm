@@ -18,14 +18,14 @@ export const CreateRepairSchema = z
       .min(1, 'Укажите модель устройства')
       .max(160, 'Максимум 160 символов'),
     imei: z.string().trim().default(''),
-    devicePass: z.string().trim().max(80, 'Максимум 80 символов').default(''),
-    kit: z.string().trim().max(240, 'Максимум 240 символов').default('Только устройство'),
+    devicePass: z.string().trim().max(160, 'Максимум 160 символов').default(''),
+    kit: z.string().trim().max(320, 'Максимум 320 символов').default('Только устройство'),
     problem: z
       .string()
       .trim()
       .min(1, 'Опишите заявленную неисправность')
-      .max(1000, 'Максимум 1000 символов'),
-    appearance: z.string().trim().max(400, 'Максимум 400 символов').default(''),
+      .max(1500, 'Максимум 1500 символов'),
+    appearance: z.string().trim().max(1000, 'Максимум 1000 символов').default(''),
     estimate: z.coerce
       .number({ invalid_type_error: 'Укажите ориентировочную стоимость' })
       .min(0, 'Стоимость не может быть отрицательной')
@@ -42,18 +42,20 @@ export const CreateRepairSchema = z
       });
     }
 
-    const cleanCode = data.imei.replace(/\s+/g, '');
-    if (cleanCode.length > 0 && (cleanCode.length < 5 || cleanCode.length > 30)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['imei'],
-        message: 'IMEI или S/N должен содержать от 5 до 30 символов',
-      });
+    const upperTrimmed = data.imei.trim().toUpperCase();
+    if (upperTrimmed !== '' && upperTrimmed !== 'БЕЗ S/N') {
+      const cleanCode = data.imei.replace(/\s+/g, '');
+      if (cleanCode.length < 5 || cleanCode.length > 30) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['imei'],
+          message: 'IMEI или S/N должен содержать от 5 до 30 символов',
+        });
+      }
     }
   });
 
 export type CreateRepairFormValues = z.infer<typeof CreateRepairSchema>;
-
 
 export function createCompleteRepairSchema(params: {
   baseTotal: number;

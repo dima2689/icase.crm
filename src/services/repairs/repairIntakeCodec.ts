@@ -1,0 +1,655 @@
+import type { RepairRecord } from '../../api/types';
+import { fromKopeks, toKopeks } from '../../utils/format';
+
+export interface RepairFaultGroup {
+  readonly id: 'screen_body' | 'power' | 'audio_camera_comm' | 'special';
+  readonly title: string;
+  readonly chips: readonly string[];
+}
+
+export const WATER_DAMAGE_CHIP = 'После влаги' as const;
+export const NO_POWER_FAULT_CHIP = 'Не включается' as const;
+export const NO_POWER_CONDITION_CHIP = 'Не включается (проверка функций невозможна)' as const;
+export const PASSCODE_NOT_PROVIDED_LABEL = 'Пароль не предоставлен' as const;
+export const NO_SERIAL_PLACEHOLDER = 'БЕЗ S/N' as const;
+
+export const REPAIR_FAULT_GROUPS: readonly RepairFaultGroup[] = [
+  {
+    id: 'screen_body',
+    title: 'Экран / Корпус',
+    chips: [
+      'Разбит дисплей',
+      'Полосы / нет изображения',
+      'Разбита задняя крышка',
+      'Разбито стекло камеры',
+    ],
+  },
+  {
+    id: 'power',
+    title: 'Питание',
+    chips: [
+      'Замена АКБ / быстро садится',
+      'Вздулся АКБ',
+      'Не заряжается',
+      NO_POWER_FAULT_CHIP,
+    ],
+  },
+  {
+    id: 'audio_camera_comm',
+    title: 'Звук / Камеры / Связь',
+    chips: [
+      'Чистка / тихий динамик',
+      'Не работает микрофон',
+      'Не работает Face ID',
+      'Камера / фокус',
+      'Нет сети / Wi-Fi',
+    ],
+  },
+  {
+    id: 'special',
+    title: 'Особое',
+    chips: [WATER_DAMAGE_CHIP, 'Прошивка / забыт пароль'],
+  },
+] as const;
+
+export const ALL_REPAIR_FAULT_CHIPS: readonly string[] = REPAIR_FAULT_GROUPS.flatMap(
+  (group) => group.chips,
+);
+
+export const REPAIR_CONDITION_CHIPS = [
+  'Царапины / потёртости',
+  'Сколы / вмятины',
+  'Следы вскрытия',
+  NO_POWER_CONDITION_CHIP,
+] as const;
+
+export type RepairConditionChip = (typeof REPAIR_CONDITION_CHIPS)[number];
+
+export const REPAIR_KIT_CHIPS = [
+  'Только устройство',
+  'С чехлом',
+  'С SIM',
+  'С ЗУ/кабелем',
+  'Коробка',
+] as const;
+
+export type RepairKitChip = (typeof REPAIR_KIT_CHIPS)[number];
+
+export interface RepairDueDatePreset {
+  readonly id: 'today_1_2h' | 'tomorrow' | 'days_2_3' | 'diag_3d';
+  readonly label: string;
+  readonly offsetDays: number;
+}
+
+export const REPAIR_DUE_DATE_PRESETS: readonly RepairDueDatePreset[] = [
+  { id: 'today_1_2h', label: 'Сегодня (1–2 ч)', offsetDays: 0 },
+  { id: 'tomorrow', label: 'Завтра', offsetDays: 1 },
+  { id: 'days_2_3', label: '2–3 дня', offsetDays: 2 },
+  { id: 'diag_3d', label: 'Диагностика (до 3 дн.)', offsetDays: 3 },
+] as const;
+
+const LEGACY_KIT_SYNONYMS: Readonly<Record<string, RepairKitChip>> = {
+  'только устройство': 'Только устройство',
+  'с чехлом': 'С чехлом',
+  чехол: 'С чехлом',
+  'с sim': 'С SIM',
+  'sim-лоток': 'С SIM',
+  'сим-карта': 'С SIM',
+  'с зу/кабелем': 'С ЗУ/кабелем',
+  зарядка: 'С ЗУ/кабелем',
+  кабель: 'С ЗУ/кабелем',
+  коробка: 'Коробка',
+};
+
+const FAULT_CHIP_BY_LOWER = new Map<string, string>(
+  ALL_REPAIR_FAULT_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
+);
+
+const CONDITION_CHIP_BY_LOWER = new Map<string, RepairConditionChip>(
+  REPAIR_CONDITION_CHIPS.map((chip) => [chip.toLowerCase(), chip]),
+);
+
+function splitSemicolonSegments(raw: string | null | undefined): string[] {
+  return String(raw ?? '')
+    .split(/[;\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/**
+ * Разбирает строку описания неисправности (`problem`) на выбранные чипсы матрицы
+ * и произвольный пользовательский текст без потери ручных правок.
+ */
+export interface ParsedProblemField {
+  selectedChips: string[];
+  customNotes: string;
+  hasWaterDamage: boolean;
+  hasNoPowerSymptom: boolean;
+}
+
+export function parseProblemField(rawProblem: string | null | undefined): ParsedProblemField {
+  const segments = splitSemicolonSegments(rawProblem);
+  const selectedChips: string[] = [];
+  const seenChips = new Set<string>();
+  const customParts: string[] = [];
+
+  for (const segment of segments) {
+    const matchedChip = FAULT_CHIP_BY_LOWER.get(segment.toLowerCase());
+    if (matchedChip) {
+      if (!seenChips.has(matchedChip)) {
+        seenChips.add(matchedChip);
+        selectedChips.push(matchedChip);
+      }
+    } else {
+      customParts.push(segment);
+    }
+  }
+
+  const fullText = String(rawProblem ?? '');
+  const hasWaterDamage =
+    seenChips.has(WATER_DAMAGE_CHIP) ||
+    /(?:после\s+влаг|попадани[ея]\s+влаг|утоплен|залит|жидкост|коррози)/iu.test(fullText);
+  const hasNoPowerSymptom =
+    seenChips.has(NO_POWER_FAULT_CHIP) || /не\s+включаетс/iu.test(fullText);
+
+  return {
+    selectedChips,
+    customNotes: customParts.join('; '),
+    hasWaterDamage,
+    hasNoPowerSymptom,
+  };
+}
+
+/**
+ * Переключает чипс неисправности прямо внутри текста `problem`,
+ * сохраняя порядок остальных чипсов и любой ручной текст мастера/приёмщика.
+ */
+export function toggleFaultChipInProblemText(
+  currentProblemText: string,
+  chipLabel: string,
+): string {
+  const canonical = FAULT_CHIP_BY_LOWER.get(chipLabel.trim().toLowerCase()) ?? chipLabel.trim();
+  if (!canonical) return currentProblemText;
+
+  const segments = splitSemicolonSegments(currentProblemText);
+  const targetLower = canonical.toLowerCase();
+  const exists = segments.some((seg) => seg.toLowerCase() === targetLower);
+
+  const nextSegments = exists
+    ? segments.filter((seg) => seg.toLowerCase() !== targetLower)
+    : [...segments, canonical];
+
+  return nextSegments.join('; ');
+}
+
+export function serializeProblemField(params: {
+  selectedChips: readonly string[];
+  customNotes?: string | null;
+}): string {
+  const dedupedChips: string[] = [];
+  const seen = new Set<string>();
+  for (const chip of params.selectedChips) {
+    const clean = chip.trim();
+    if (!clean) continue;
+    const canonical = FAULT_CHIP_BY_LOWER.get(clean.toLowerCase()) ?? clean;
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      dedupedChips.push(canonical);
+    }
+  }
+
+  const customSegments = splitSemicolonSegments(params.customNotes).filter((seg) => {
+    const matched = FAULT_CHIP_BY_LOWER.get(seg.toLowerCase());
+    return !matched || !seen.has(matched);
+  });
+
+  return [...dedupedChips, ...customSegments].join('; ');
+}
+
+/**
+ * Сериализация и парсинг поля `kit` (комплектация при приёме).
+ */
+export interface ParsedKitField {
+  kitChips: RepairKitChip[];
+  customKitNote: string;
+}
+
+export function parseKitField(rawKit: string | null | undefined): ParsedKitField {
+  const text = String(rawKit ?? '').trim();
+  if (!text) {
+    return { kitChips: ['Только устройство'], customKitNote: '' };
+  }
+
+  const tokens = text
+    .split(/[,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const kitChips: RepairKitChip[] = [];
+  const seen = new Set<RepairKitChip>();
+  const customParts: string[] = [];
+
+  for (const tok of tokens) {
+    const mapped = LEGACY_KIT_SYNONYMS[tok.toLowerCase()];
+    if (mapped) {
+      if (!seen.has(mapped)) {
+        seen.add(mapped);
+        kitChips.push(mapped);
+      }
+    } else {
+      customParts.push(tok);
+    }
+  }
+
+  if (kitChips.length > 1 && kitChips.includes('Только устройство')) {
+    return {
+      kitChips: kitChips.filter((c) => c !== 'Только устройство'),
+      customKitNote: customParts.join(', '),
+    };
+  }
+
+  return {
+    kitChips: kitChips.length > 0 ? kitChips : customParts.length > 0 ? [] : ['Только устройство'],
+    customKitNote: customParts.join(', '),
+  };
+}
+
+export function toggleKitChipSelection(
+  currentChips: readonly string[],
+  nextChips: readonly string[],
+): RepairKitChip[] {
+  const validNext = nextChips.filter((c): c is RepairKitChip =>
+    (REPAIR_KIT_CHIPS as readonly string[]).includes(c),
+  );
+  if (
+    validNext.includes('Только устройство') &&
+    !currentChips.includes('Только устройство')
+  ) {
+    return ['Только устройство'];
+  }
+  if (validNext.length > 1 && validNext.includes('Только устройство')) {
+    return validNext.filter((c) => c !== 'Только устройство');
+  }
+  return validNext.length > 0 ? validNext : ['Только устройство'];
+}
+
+export function serializeKitField(params: {
+  kitChips: readonly string[];
+  customKitNote?: string | null;
+}): string {
+  const cleanChips = params.kitChips
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+  const custom = String(params.customKitNote ?? '')
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const effectiveChips =
+    custom.length > 0 && cleanChips.length === 1 && cleanChips[0] === 'Только устройство'
+      ? []
+      : cleanChips;
+
+  const combined = [...effectiveChips, ...custom];
+  return combined.length > 0 ? combined.join(', ') : 'Только устройство';
+}
+
+/**
+ * Сериализация и парсинг поля `devicePass` (код-пароль разблокировки / «Пароль не предоставлен»).
+ */
+export interface ParsedDevicePassField {
+  passcode: string;
+  passcodeNotProvided: boolean;
+}
+
+export function parseDevicePassField(rawPass: string | null | undefined): ParsedDevicePassField {
+  const trimmed = String(rawPass ?? '').trim();
+  if (!trimmed) {
+    return { passcode: '', passcodeNotProvided: false };
+  }
+  if (
+    trimmed.toLowerCase() === PASSCODE_NOT_PROVIDED_LABEL.toLowerCase() ||
+    /^(?:нет\s+пароля|без\s+пароля|не\s+предоставлен)$/iu.test(trimmed)
+  ) {
+    return { passcode: '', passcodeNotProvided: true };
+  }
+  return { passcode: trimmed, passcodeNotProvided: false };
+}
+
+export function serializeDevicePassField(params: {
+  passcode?: string | null;
+  passcodeNotProvided?: boolean;
+}): string {
+  if (params.passcodeNotProvided) {
+    return PASSCODE_NOT_PROVIDED_LABEL;
+  }
+  return String(params.passcode ?? '').trim();
+}
+
+/**
+ * Сериализация и парсинг поля `appearance` (первичный осмотр, статус FMI, оценка запчастей,
+ * предоплата и пресет срока готовности) в чисто читаемый русский текст без изменения схемы БД.
+ */
+export interface ParsedAppearanceField {
+  conditionChips: RepairConditionChip[];
+  customAppearanceNote: string;
+  fmiDisabled: boolean;
+  partsCost: number;
+  prepayment: number;
+  duePresetLabel: string;
+  hasNoPowerInspection: boolean;
+  /** Чистая строка осмотра для UI и печатного акта без внутренних финансовых тегов */
+  cleanAppearanceSummary: string;
+}
+
+const FMI_TAG_RE = /\[\s*FMI\s*:\s*отключ[её]н\s*\]/giu;
+const PARTS_TAG_RE = /\[\s*Запчасти\s*:\s*([\d\s]+(?:[.,]\d{1,2})?)\s*₽?\s*\]/iu;
+const PREPAY_TAG_RE = /\[\s*Предоплата\s*:\s*([\d\s]+(?:[.,]\d{1,2})?)\s*₽?\s*\]/iu;
+const DUE_PRESET_TAG_RE = /\[\s*Срок\s*:\s*([^\]]+?)\s*\]/iu;
+
+function parseMoneyTagAmount(rawNum: string | undefined): number {
+  if (!rawNum) return 0;
+  const normalized = rawNum.replace(/\s+/g, '').replace(',', '.');
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return fromKopeks(toKopeks(parsed));
+}
+
+export function parseAppearanceField(
+  rawAppearance: string | null | undefined,
+): ParsedAppearanceField {
+  const original = String(rawAppearance ?? '').trim();
+  if (!original) {
+    return {
+      conditionChips: [],
+      customAppearanceNote: '',
+      fmiDisabled: false,
+      partsCost: 0,
+      prepayment: 0,
+      duePresetLabel: '',
+      hasNoPowerInspection: false,
+      cleanAppearanceSummary: '',
+    };
+  }
+
+  const fmiDisabled = FMI_TAG_RE.test(original);
+  FMI_TAG_RE.lastIndex = 0;
+
+  const partsMatch = original.match(PARTS_TAG_RE);
+  const partsCost = parseMoneyTagAmount(partsMatch?.[1]);
+
+  const prepayMatch = original.match(PREPAY_TAG_RE);
+  const prepayment = parseMoneyTagAmount(prepayMatch?.[1]);
+
+  const dueMatch = original.match(DUE_PRESET_TAG_RE);
+  const duePresetLabel = dueMatch?.[1]?.trim() ?? '';
+
+  const stripped = original
+    .replace(FMI_TAG_RE, '')
+    .replace(/\s*\[\s*Запчасти\s*:[^\]]*\]/giu, '')
+    .replace(/\s*\[\s*Предоплата\s*:[^\]]*\]/giu, '')
+    .replace(/\s*\[\s*Срок\s*:[^\]]*\]/giu, '')
+    .trim();
+
+  const segments = splitSemicolonSegments(stripped);
+  const conditionChips: RepairConditionChip[] = [];
+  const seen = new Set<RepairConditionChip>();
+  const customParts: string[] = [];
+
+  for (const seg of segments) {
+    const matched = CONDITION_CHIP_BY_LOWER.get(seg.toLowerCase());
+    if (matched) {
+      if (!seen.has(matched)) {
+        seen.add(matched);
+        conditionChips.push(matched);
+      }
+    } else {
+      customParts.push(seg);
+    }
+  }
+
+  const hasNoPowerInspection =
+    seen.has(NO_POWER_CONDITION_CHIP) ||
+    /проверка\s+функций\s+невозможн|не\s+включаетс/iu.test(stripped);
+
+  const cleanSegments = [...conditionChips, ...customParts];
+  return {
+    conditionChips,
+    customAppearanceNote: customParts.join('; '),
+    fmiDisabled,
+    partsCost,
+    prepayment,
+    duePresetLabel,
+    hasNoPowerInspection,
+    cleanAppearanceSummary: cleanSegments.join('; '),
+  };
+}
+
+export function serializeAppearanceField(params: {
+  conditionChips: readonly string[];
+  customAppearanceNote?: string | null;
+  fmiDisabled?: boolean;
+  partsCost?: number;
+  prepayment?: number;
+  duePresetLabel?: string | null;
+}): string {
+  const chips: RepairConditionChip[] = [];
+  const seen = new Set<RepairConditionChip>();
+  for (const rawChip of params.conditionChips) {
+    const matched = CONDITION_CHIP_BY_LOWER.get(rawChip.trim().toLowerCase());
+    if (matched && !seen.has(matched)) {
+      seen.add(matched);
+      chips.push(matched);
+    }
+  }
+
+  const customNotes = splitSemicolonSegments(params.customAppearanceNote).filter((seg) => {
+    const matched = CONDITION_CHIP_BY_LOWER.get(seg.toLowerCase());
+    return !matched || !seen.has(matched);
+  });
+
+  const partsRub = fromKopeks(Math.max(0, toKopeks(Number(params.partsCost) || 0)));
+  const prepayRub = fromKopeks(Math.max(0, toKopeks(Number(params.prepayment) || 0)));
+  const duePreset = String(params.duePresetLabel ?? '').trim();
+
+  const metaTags: string[] = [];
+  if (params.fmiDisabled) {
+    metaTags.push('[FMI: отключён]');
+  }
+  if (partsRub > 0) {
+    metaTags.push(`[Запчасти: ${partsRub} ₽]`);
+  }
+  if (prepayRub > 0) {
+    metaTags.push(`[Предоплата: ${prepayRub} ₽]`);
+  }
+  if (duePreset) {
+    metaTags.push(`[Срок: ${duePreset}]`);
+  }
+
+  return [...chips, ...customNotes, ...metaTags].join('; ');
+}
+
+/**
+ * Детерминированный расчёт стоимости ремонта при приёмке (в копейках, строго без NaN и без циклов useEffect).
+ */
+export interface RepairIntakeFinancialTotals {
+  servicesSumRub: number;
+  partsCostRub: number;
+  totalEstimateRub: number;
+  prepaymentRub: number;
+  remainingDueRub: number;
+  isOverpaid: boolean;
+}
+
+export function calculateRepairIntakeTotals(input: {
+  servicesSum: number;
+  partsCost: number;
+  prepayment: number;
+}): RepairIntakeFinancialTotals {
+  const servicesK = Math.max(0, toKopeks(Number.isFinite(input.servicesSum) ? input.servicesSum : 0));
+  const partsK = Math.max(0, toKopeks(Number.isFinite(input.partsCost) ? input.partsCost : 0));
+  const totalK = servicesK + partsK;
+  const prepayK = Math.max(0, toKopeks(Number.isFinite(input.prepayment) ? input.prepayment : 0));
+  const remainingK = Math.max(0, totalK - prepayK);
+
+  return {
+    servicesSumRub: fromKopeks(servicesK),
+    partsCostRub: fromKopeks(partsK),
+    totalEstimateRub: fromKopeks(totalK),
+    prepaymentRub: fromKopeks(prepayK),
+    remainingDueRub: fromKopeks(remainingK),
+    isOverpaid: totalK > 0 && prepayK > totalK,
+  };
+}
+
+/**
+ * Вычисляет дату `YYYY-MM-DD` в локальном часовом поясе точки для чипсов срока готовности.
+ */
+export function computeRepairDueDateIso(offsetDays: number, baseDate: Date = new Date()): string {
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  d.setDate(d.getDate() + Math.max(0, Math.round(offsetDays)));
+  const yyyy = String(d.getFullYear());
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Юридический дисклеймер для печатной приёмной квитанции при приёме утопленного
+ * или не включающегося устройства.
+ */
+export function buildRepairLegalDisclaimer(params: {
+  problem: string | null | undefined;
+  appearance: string | null | undefined;
+}): {
+  requiresSpecialDisclaimer: boolean;
+  hasWaterDamage: boolean;
+  hasNoPower: boolean;
+  shortActNotice: string;
+  fullLegalClause: string;
+} {
+  const parsedProblem = parseProblemField(params.problem);
+  const parsedAppearance = parseAppearanceField(params.appearance);
+  const hasWaterDamage = parsedProblem.hasWaterDamage;
+  const hasNoPower =
+    parsedProblem.hasNoPowerSymptom || parsedAppearance.hasNoPowerInspection;
+  const requiresSpecialDisclaimer = hasWaterDamage || hasNoPower;
+
+  if (!requiresSpecialDisclaimer) {
+    return {
+      requiresSpecialDisclaimer: false,
+      hasWaterDamage: false,
+      hasNoPower: false,
+      shortActNotice: '',
+      fullLegalClause: '',
+    };
+  }
+
+  const reasons: string[] = [];
+  if (hasWaterDamage) reasons.push('после попадания влаги');
+  if (hasNoPower) reasons.push('в не включающемся состоянии без возможности проверки функций');
+
+  const shortActNotice = `ОСОБАЯ ОТМЕТКА: принято ${reasons.join(' и ')}; клиент согласен с рисками скрытых дефектов при диагностике.`;
+  const fullLegalClause =
+    `Устройство принято ${reasons.join(' и ')}. Первичная проверка всех модулей до разборки невозможна. ` +
+    'Клиент уведомлён и согласен с риском выявления скрытой электрохимической коррозии, обрывов цепей питания и возможной полной утраты работоспособности устройства в процессе диагностики и восстановительных работ.';
+
+  return {
+    requiresSpecialDisclaimer: true,
+    hasWaterDamage,
+    hasNoPower,
+    shortActNotice,
+    fullLegalClause,
+  };
+}
+
+/**
+ * Полный структурированный снимок приёмки карточки ремонта (для редактирования и отображения в шторке).
+ */
+export interface ParsedRepairIntakeSnapshot {
+  selectedFaultChips: string[];
+  customProblemNotes: string;
+  hasWaterDamage: boolean;
+  hasNoPower: boolean;
+  kitChips: RepairKitChip[];
+  customKitNote: string;
+  conditionChips: RepairConditionChip[];
+  customAppearanceNote: string;
+  cleanAppearanceSummary: string;
+  fmiDisabled: boolean;
+  passcode: string;
+  passcodeNotProvided: boolean;
+  servicesSumRub: number;
+  partsCostRub: number;
+  prepaymentRub: number;
+  totalEstimateRub: number;
+  remainingDueRub: number;
+  duePresetLabel: string;
+}
+
+export function parseRepairRecordToIntakeSnapshot(
+  repair: Pick<
+    RepairRecord,
+    | 'problem'
+    | 'kit'
+    | 'appearance'
+    | 'devicePass'
+    | 'estimate'
+    | 'computedTotal'
+    | 'paidAmount'
+    | 'services'
+    | 'parts'
+  >,
+): ParsedRepairIntakeSnapshot {
+  const prob = parseProblemField(repair.problem);
+  const kit = parseKitField(repair.kit);
+  const app = parseAppearanceField(repair.appearance);
+  const pass = parseDevicePassField(repair.devicePass);
+
+  const dbServicesK = (repair.services ?? []).reduce(
+    (acc, s) => acc + toKopeks(s.price) * (Number(s.qty) || 1),
+    0,
+  );
+  const dbPartsK = (repair.parts ?? [])
+    .filter((p) => !p.returned)
+    .reduce((acc, p) => acc + toKopeks(p.price) * (Number(p.qty) || 1), 0);
+
+  const partsCostRub =
+    dbPartsK > 0 ? fromKopeks(dbPartsK) : app.partsCost;
+
+  const rawEstimateK = Math.max(0, toKopeks(repair.estimate ?? 0));
+  const servicesSumRub =
+    dbServicesK > 0
+      ? fromKopeks(dbServicesK)
+      : fromKopeks(Math.max(0, rawEstimateK - toKopeks(partsCostRub)));
+
+  const effectivePrepaymentRub =
+    repair.paidAmount && repair.paidAmount > 0 ? repair.paidAmount : app.prepayment;
+
+  const totals = calculateRepairIntakeTotals({
+    servicesSum: servicesSumRub,
+    partsCost: partsCostRub,
+    prepayment: effectivePrepaymentRub,
+  });
+
+  return {
+    selectedFaultChips: prob.selectedChips,
+    customProblemNotes: prob.customNotes,
+    hasWaterDamage: prob.hasWaterDamage,
+    hasNoPower: prob.hasNoPowerSymptom || app.hasNoPowerInspection,
+    kitChips: kit.kitChips,
+    customKitNote: kit.customKitNote,
+    conditionChips: app.conditionChips,
+    customAppearanceNote: app.customAppearanceNote,
+    cleanAppearanceSummary: app.cleanAppearanceSummary,
+    fmiDisabled: app.fmiDisabled,
+    passcode: pass.passcode,
+    passcodeNotProvided: pass.passcodeNotProvided,
+    servicesSumRub: totals.servicesSumRub,
+    partsCostRub: totals.partsCostRub,
+    prepaymentRub: totals.prepaymentRub,
+    totalEstimateRub: totals.totalEstimateRub,
+    remainingDueRub: totals.remainingDueRub,
+    duePresetLabel: app.duePresetLabel,
+  };
+}

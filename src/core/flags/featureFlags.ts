@@ -7,6 +7,7 @@ export const FEATURE_FLAGS_STORAGE_KEY = 'crm_feature_flags_v1';
 export type FeatureFlagName =
   | 'enablePosQuickCrossSell'
   | 'enableMarketPriceAdvisor'
+  | 'enableRepairSmartIntake'
   | 'enableTelegramAutoCloudBackup'
   | 'enableExtendedFlightRecorder'
   | 'enableExperimentalTurboBatchScan'
@@ -33,6 +34,13 @@ export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
     label: 'Подсказки рыночных цен поставщиков при приёмке',
     description:
       'Сверяет закупочную и розничную цену принимаемого устройства со свежей сводкой мониторинга цен.',
+    defaultValue: true,
+  },
+  {
+    name: 'enableRepairSmartIntake',
+    label: 'Умная Bento-приёмка в ремонт по IMEI/TAC с чипсами симптомов',
+    description:
+      'Включает 2-колоночную форму приёмки с автоопределением клиента/гарантии по IMEI, матрицей неисправностей и юридическим чек-листом осмотра.',
     defaultValue: true,
   },
   {
@@ -72,15 +80,17 @@ export type FeatureFlagsState = Record<FeatureFlagName, boolean>;
 export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
   enablePosQuickCrossSell: true,
   enableMarketPriceAdvisor: true,
+  enableRepairSmartIntake: true,
   enableTelegramAutoCloudBackup: true,
   enableExtendedFlightRecorder: true,
   enableExperimentalTurboBatchScan: false,
   enableExperimentalCompactPosCards: false,
 };
 
-const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState> = z.object({
+const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknown> = z.object({
   enablePosQuickCrossSell: z.boolean(),
   enableMarketPriceAdvisor: z.boolean(),
+  enableRepairSmartIntake: z.boolean().default(true),
   enableTelegramAutoCloudBackup: z.boolean(),
   enableExtendedFlightRecorder: z.boolean(),
   enableExperimentalTurboBatchScan: z.boolean(),
@@ -98,6 +108,10 @@ function normalizeFeatureFlagsRecord(raw: unknown): FeatureFlagsState {
       typeof src.enableMarketPriceAdvisor === 'boolean'
         ? src.enableMarketPriceAdvisor
         : DEFAULT_FEATURE_FLAGS.enableMarketPriceAdvisor,
+    enableRepairSmartIntake:
+      typeof src.enableRepairSmartIntake === 'boolean'
+        ? src.enableRepairSmartIntake
+        : DEFAULT_FEATURE_FLAGS.enableRepairSmartIntake,
     enableTelegramAutoCloudBackup:
       typeof src.enableTelegramAutoCloudBackup === 'boolean'
         ? src.enableTelegramAutoCloudBackup
