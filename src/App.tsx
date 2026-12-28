@@ -168,7 +168,7 @@ function normalizeSectionAlias(raw: string): string {
   if (raw === 'print') return 'printing';
   if (raw === 'dashboard') return 'summary';
   if (raw === 'market' || raw === 'prices') return 'price-monitor';
-  if (raw === 'tg-bot' || raw === 'telegram-price-bot') return 'telegram-bot';
+  if (raw === 'tg-bot' || raw === 'telegram-price-bot' || raw === 'publish') return 'telegram-bot';
   if (raw === 'tradein') return 'tradein-bot';
   return raw;
 }
@@ -1147,7 +1147,13 @@ export function App() {
             return wrapRouteView(
               <LazyTelegramBotPage
                 staff={staff}
-                onOpenTradeInBot={() => handleSelectSection('tradein-bot')}
+                currentStore={currentStore}
+                onStartReceiveFromMarket={(draft) => {
+                  setPendingMarketReceive(draft);
+                  applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true, { push: true });
+                }}
+                onStartPosForClient={handleStartPosSaleForClient}
+                onOpenPreorders={() => handleSelectSection('preorders')}
               />,
               'Telegram-бот',
             );
@@ -1167,7 +1173,8 @@ export function App() {
             return wrapRouteView(
               <LazyTradeInBotPage
                 staff={staff}
-                onOpenTelegramBot={() => handleSelectSection('telegram-bot')}
+                currentStore={currentStore}
+                onOpenPos={() => handleSelectSection('pos')}
               />,
               'Trade-in · бот',
             );

@@ -169,7 +169,7 @@ function mapRouteSegmentAlias(segment: string): string {
   if (segment === 'print') return 'printing';
   if (segment === 'dashboard') return 'summary';
   if (segment === 'market' || segment === 'prices') return 'price-monitor';
-  if (segment === 'tg-bot' || segment === 'telegram-price-bot') return 'telegram-bot';
+  if (segment === 'tg-bot' || segment === 'telegram-price-bot' || segment === 'publish') return 'telegram-bot';
   if (segment === 'tradein') return 'tradein-bot';
   return segment;
 }

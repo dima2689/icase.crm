@@ -1,29 +1,38 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebouncedValue } from '@mantine/hooks';
 import {
+  ActionIcon,
   Alert,
   Badge,
   Box,
   Button,
+  Chip,
   Divider,
   Group,
-  Loader,
   Paper,
-  ScrollArea,
+  SegmentedControl,
   SimpleGrid,
+  Skeleton,
   Stack,
   Switch,
   Table,
+  Tabs,
   Text,
   TextInput,
-  ThemeIcon,
   Title,
+  Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
+  MantineReactTable,
+  useMantineReactTable,
+  type MRT_ColumnDef,
+  type MRT_Localization,
+  type MRT_PaginationState,
+  type MRT_SortingState,
+} from 'mantine-react-table';
+import {
   AlertCircle,
-  Bot,
-  ChevronDown,
-  ChevronUp,
   Database,
   ExternalLink,
   RefreshCw,
@@ -31,13 +40,17 @@ import {
   RotateCcw,
   Save,
   Search,
+  ShoppingCart,
   Sliders,
+  SlidersHorizontal,
   Smartphone,
+  Wrench,
+  X,
 } from 'lucide-react';
+import { useStockList } from '../../api/stock';
 import {
   formatBotMemoryLabel,
   formatMskDateTime,
-  isTelegramPriceBotUnavailableError,
   useSaveTgAdvancedSettings,
   useSaveTgTradeInSettings,
   useTgAdvancedStatus,
@@ -46,46 +59,42 @@ import {
   type TgTradeInRow,
   type TgTradeInRules,
 } from '../../api/telegramPriceBot';
-import type { StaffProfile } from '../../api/types';
+import type { StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { SafeDrawer, SafeNumberInput } from '../../core/ui';
+import { usePersistedState } from '../../hooks/usePersistedState';
 import {
-  HorizontalPillBar,
-  SafeNumberInput,
-  SafeSelect,
-  type HorizontalPillItem,
-} from '../../core/ui';
-import { useResponsive } from '../../hooks/useResponsive';
+  RESPONSIVE_MRT_CONTAINER_PROPS,
+  useResponsive,
+  useResponsiveMrtState,
+} from '../../hooks/useResponsive';
 import { formatMoney } from '../../utils/format';
 
-export type TradeInBotTabKey = 'models' | 'rules' | 'sources' | 'advanced';
+export type TradeInBotTabKey = 'models' | 'rules' | 'advanced' | 'sources';
 
 export interface TradeInBotPageProps {
   staff: StaffProfile;
-  onOpenTelegramBot?: () => void;
+  currentStore?: StorePoint | null;
+  onOpenPos?: () => void;
 }
 
+const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
+  noRecordsToDisplay: 'Модели по выбранным фильтрам не найдены',
+  rowsPerPage: 'Строк на странице',
+  of: 'из',
+  search: 'Поиск',
+  showHideColumns: 'Колонки',
+  toggleDensity: 'Плотность строк',
+  sortByColumnAsc: 'Сортировать по возрастанию',
+  sortByColumnDesc: 'Сортировать по убыванию',
+  clearSort: 'Сбросить сортировку',
+};
+
 const TRADEIN_KIND_LABELS: Readonly<Record<string, string>> = {
-  retail_catalog: 'Розничная цена Б/У',
+  retail_catalog: 'Розница Б/У',
   buyback_reference: 'Прайс выкупа',
   manual: 'Ручная цена',
 };
-
-const MODELS_PAGE_SIZE = 20;
-
-const cardStyle = {
-  backgroundColor: '#FFFFFF',
-  border: '1px solid #E2E8F0',
-} as const;
-
-const subtleCardStyle = {
-  backgroundColor: '#F8FAFC',
-  border: '1px solid #E2E8F0',
-} as const;
-
-function formatRub(val: number | null | undefined): string {
-  if (val == null || !Number.isFinite(val)) return '—';
-  return formatMoney(val);
-}
 
 const DEFAULT_RULES: TgTradeInRules = {
   enabled: true,
@@ -100,357 +109,624 @@ const DEFAULT_RULES: TgTradeInRules = {
   battery_85_discount_pct: 5,
 };
 
-export function TradeInBotPage({ staff, onOpenTelegramBot }: TradeInBotPageProps) {
+const paperStyle = {
+  backgroundColor: '#FFFFFF',
+  border: '1px solid #E2E8F0',
+} as const;
+
+interface CrmUsedStockSummary {
+  usedQty: number;
+  avgRetailPrice: number;
+}
+
+interface EnrichedTradeInRow extends TgTradeInRow {
+  sourcesCount: number;
+  crmUsed: CrmUsedStockSummary | null;
+}
+
+function normalizeIphoneModelMemoryKey(model: string, memoryGb: number | string): string {
+  const cleanModel = model
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/\bapple\b/giu, ' ')
+    .replace(/[^a-z0-9]+/giu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const memNum = Number(String(memoryGb).replace(/\D/g, '')) || 0;
+  const memToken = memNum >= 1024 ? `${Math.round(memNum / 1024)}tb` : `${memNum}gb`;
+  return `${cleanModel} ${memToken}`.trim();
+}
+
+function formatRub(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return '—';
+  return formatMoney(Math.round(val));
+}
+
+export function TradeInBotPage({ staff, onOpenPos }: TradeInBotPageProps) {
   const perms = usePermissions(staff);
   const { isMobile } = useResponsive();
-  const isOwner = perms.isOwner;
 
-  const [activeTab, setActiveTab] = useState<TradeInBotTabKey>('models');
+  const [activeTab, setActiveTab] = usePersistedState<TradeInBotTabKey>(
+    'crm_page_tradein_bot_tab',
+    'models',
+  );
+  const [searchQuery, setSearchQuery] = usePersistedState<string>(
+    'crm_page_tradein_bot_search',
+    '',
+  );
+  const [debouncedSearch] = useDebouncedValue(searchQuery, 180);
+  const [genFilter, setGenFilter] = usePersistedState<string>(
+    'crm_page_tradein_bot_gen',
+    'all',
+  );
+  const [modeFilter, setModeFilter] = usePersistedState<
+    'all' | 'manual' | 'in_crm_used' | 'missing'
+  >('crm_page_tradein_bot_mode', 'all');
 
-  const tradeInQuery = useTgTradeInStatus(isOwner);
-  const advancedQuery = useTgAdvancedStatus(isOwner && activeTab === 'advanced');
+  const [sorting, setSorting] = useState<MRT_SortingState>([]);
+  const [pagination, setPagination] = useState<MRT_PaginationState>({
+    pageIndex: 0,
+    pageSize: 25,
+  });
 
-  const saveTradeInMutation = useSaveTgTradeInSettings();
-  const refreshSourcesMutation = useTriggerTgTradeInRefresh();
-  const saveAdvancedMutation = useSaveTgAdvancedSettings();
+  // Ручные цены по строкам
+  const [manualInputs, setManualInputs] = useState<Record<string, number | string>>({});
+  const [selectedDrawerRowKey, setSelectedDrawerRowKey] = useState<string | null>(null);
 
-  // Фильтры таблицы моделей
-  const [searchQuery, setSearchQuery] = useState('');
-  const [generationFilter, setGenerationFilter] = useState('');
-  const [modeFilter, setModeFilter] = useState('');
-  const [page, setPage] = useState(0);
-  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
-  const [manualDrafts, setManualDrafts] = useState<Record<string, number | ''>>({});
-
-  // Форма правил оценки выкупа
+  // Правила оценки
   const [rulesDraft, setRulesDraft] = useState<TgTradeInRules>(DEFAULT_RULES);
   const [rulesDirty, setRulesDirty] = useState(false);
 
-  // Индивидуальные условия моделей
-  const [selectedAdvModel, setSelectedAdvModel] = useState('');
-  const [advPercent, setAdvPercent] = useState<number | ''>('');
-  const [advBatteryReserve, setAdvBatteryReserve] = useState<number | ''>('');
-  const [advRepairReserve, setAdvRepairReserve] = useState<number | ''>('');
+  // Индивидуальные вычеты по моделям
+  const [advSearch, setAdvSearch] = useState('');
+  const [advPercentDraft, setAdvPercentDraft] = useState<Record<string, number | string>>({});
+  const [advBatteryDraft, setAdvBatteryDraft] = useState<Record<string, number | string>>({});
+  const [advRepairDraft, setAdvRepairDraft] = useState<Record<string, number | string>>({});
+  const [advDirty, setAdvDirty] = useState(false);
 
-  useEffect(() => {
-    const incomingRules = tradeInQuery.data?.settings?.rules;
-    if (!incomingRules || rulesDirty) return;
-    setRulesDraft({ ...DEFAULT_RULES, ...incomingRules });
-  }, [tradeInQuery.data?.settings?.rules, rulesDirty]);
+  const isAllowed = perms.canAccessSection('tradein-bot');
 
-  useEffect(() => {
-    const adv = advancedQuery.data;
-    if (!adv || adv.models.length === 0) return;
-    const targetModel =
-      selectedAdvModel && adv.models.includes(selectedAdvModel)
-        ? selectedAdvModel
-        : adv.models[0];
-    if (targetModel !== selectedAdvModel) {
-      setSelectedAdvModel(targetModel);
-    }
-    setAdvPercent(adv.settings.model_percent?.[targetModel] ?? '');
-    setAdvBatteryReserve(adv.settings.battery_cost?.[targetModel] ?? '');
-    setAdvRepairReserve(adv.settings.repair_cost?.[targetModel] ?? '');
-  }, [advancedQuery.data, selectedAdvModel]);
+  // Склад самой CRM для сверки Б/У остатков и розницы
+  const stockQuery = useStockList(staff);
+  const tradeInQuery = useTgTradeInStatus(isAllowed);
+  const advancedQuery = useTgAdvancedStatus(isAllowed && activeTab === 'advanced');
+
+  const refreshMutation = useTriggerTgTradeInRefresh();
+  const saveSettingsMutation = useSaveTgTradeInSettings();
+  const saveAdvancedMutation = useSaveTgAdvancedSettings();
 
   const data = tradeInQuery.data;
 
-  const coveredCount = useMemo(
-    () => (data?.rows ?? []).filter((r) => r.automatic !== null).length,
-    [data?.rows],
-  );
+  useEffect(() => {
+    if (!data?.settings?.rules || rulesDirty) return;
+    setRulesDraft({
+      ...DEFAULT_RULES,
+      ...data.settings.rules,
+    });
+  }, [data?.settings?.rules, rulesDirty]);
 
-  const activeSourcesCount = useMemo(
-    () =>
-      Object.values(data?.source_status ?? {}).filter((s) => Number(s?.count ?? 0) > 0).length,
-    [data?.source_status],
-  );
-
-  const manualOverridesCount = useMemo(
-    () => Object.keys(data?.settings?.overrides ?? {}).length,
-    [data?.settings?.overrides],
-  );
-
-  const generationOptions = useMemo(() => {
-    const opts = [{ value: '', label: 'Все поколения' }];
-    for (let g = 18; g >= 11; g -= 1) {
-      opts.push({ value: String(g), label: `iPhone ${g}` });
+  useEffect(() => {
+    if (!data?.rows) return;
+    const nextInputs: Record<string, number | string> = {};
+    for (const r of data.rows) {
+      if (r.manual != null && r.manual > 0) {
+        nextInputs[r.key] = r.manual;
+      }
     }
-    return opts;
-  }, []);
+    setManualInputs(nextInputs);
+  }, [data?.rows, data?.settings?.revision]);
+
+  useEffect(() => {
+    const adv = advancedQuery.data?.settings;
+    if (!adv || advDirty) return;
+    setAdvPercentDraft({ ...(adv.model_percent ?? {}) });
+    setAdvBatteryDraft({ ...(adv.battery_cost ?? {}) });
+    setAdvRepairDraft({ ...(adv.repair_cost ?? {}) });
+  }, [advancedQuery.data?.settings, advDirty]);
+
+  // Индекс Б/У остатков iPhone на складах самой CRM
+  const crmUsedStockIndex = useMemo(() => {
+    const acc = new Map<string, { qty: number; sumPrice: number; countPrice: number }>();
+    for (const row of stockQuery.data?.rows ?? []) {
+      if (row.status === 'sold' || row.qty <= 0) continue;
+      const isUsedItem =
+        row.conditionLabel !== 'Новый' || /б\/у|бу|used|trade/iu.test(row.categoryName || '');
+      if (!isUsedItem) continue;
+
+      const memNum =
+        Number(String(row.memory || '').replace(/\D/g, '')) ||
+        Number((/(?<![a-zа-я0-9])(64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-я0-9])/iu.exec(row.model)?.[1]) ?? 0) ||
+        (/(?<![a-zа-я0-9])1\s*(?:tb|тб)(?![a-zа-я0-9])/iu.test(`${row.model} ${row.memory}`) ? 1024 : 0);
+      if (!memNum) continue;
+
+      const baseModel = row.model
+        .replace(/(?<![a-zа-я0-9])(64|128|256|512|1024)\s*(?:gb|гб)(?![a-zа-я0-9])/giu, '')
+        .replace(/(?<![a-zа-я0-9])1\s*(?:tb|тб)(?![a-zа-я0-9])/giu, '')
+        .trim();
+      const key = normalizeIphoneModelMemoryKey(baseModel, memNum);
+      const prev = acc.get(key) ?? { qty: 0, sumPrice: 0, countPrice: 0 };
+      acc.set(key, {
+        qty: prev.qty + row.qty,
+        sumPrice: prev.sumPrice + (row.price > 0 ? row.price * row.qty : 0),
+        countPrice: prev.countPrice + (row.price > 0 ? row.qty : 0),
+      });
+    }
+
+    const res = new Map<string, CrmUsedStockSummary>();
+    for (const [k, v] of acc.entries()) {
+      res.set(k, {
+        usedQty: v.qty,
+        avgRetailPrice: v.countPrice > 0 ? Math.round(v.sumPrice / v.countPrice) : 0,
+      });
+    }
+    return res;
+  }, [stockQuery.data?.rows]);
+
+  const enrichedRows = useMemo<EnrichedTradeInRow[]>(() => {
+    return (data?.rows ?? []).map((r) => {
+      const srcKeys = Object.keys(r.sources ?? {}).filter(
+        (k) => (r.sources?.[k]?.length ?? 0) > 0,
+      );
+      const matchKey = normalizeIphoneModelMemoryKey(r.model, r.memory);
+      return {
+        ...r,
+        sourcesCount: srcKeys.length,
+        crmUsed: crmUsedStockIndex.get(matchKey) ?? null,
+      };
+    });
+  }, [data?.rows, crmUsedStockIndex]);
 
   const filteredRows = useMemo(() => {
-    const rows = data?.rows ?? [];
-    const words = searchQuery
-      .toLowerCase()
-      .trim()
-      .replace(/,/g, ' ')
-      .split(/\s+/)
-      .filter(Boolean);
-
-    return rows.filter((r) => {
-      if (generationFilter && String(r.generation) !== generationFilter) return false;
-      if (modeFilter === 'manual' && r.manual === null) return false;
-      if (modeFilter === 'missing' && r.effective !== null) return false;
-      if (words.length > 0) {
-        const hay = `${r.model} ${formatBotMemoryLabel(r.memory)} ${r.memory}`.toLowerCase();
-        if (!words.every((w) => hay.includes(w))) return false;
+    const q = debouncedSearch.trim().toLowerCase();
+    return enrichedRows.filter((row) => {
+      if (genFilter !== 'all' && String(row.generation) !== genFilter) return false;
+      if (modeFilter === 'manual' && (row.manual == null || row.manual <= 0)) return false;
+      if (modeFilter === 'in_crm_used' && (!row.crmUsed || row.crmUsed.usedQty <= 0)) {
+        return false;
       }
-      return true;
+      if (modeFilter === 'missing' && row.effective != null && row.effective > 0) return false;
+      if (!q) return true;
+      const hay = `${row.model} ${row.memory} ${formatBotMemoryLabel(row.memory)} ${row.key}`.toLowerCase();
+      return hay.includes(q);
     });
-  }, [data?.rows, searchQuery, generationFilter, modeFilter]);
+  }, [enrichedRows, debouncedSearch, genFilter, modeFilter]);
 
-  const pagedRows = useMemo(() => {
-    const maxPage = Math.max(0, Math.ceil(filteredRows.length / MODELS_PAGE_SIZE) - 1);
-    const safePage = Math.min(page, maxPage);
-    return filteredRows.slice(safePage * MODELS_PAGE_SIZE, (safePage + 1) * MODELS_PAGE_SIZE);
-  }, [filteredRows, page]);
+  useEffect(() => {
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+  }, [debouncedSearch, genFilter, modeFilter]);
 
-  const pillItems: HorizontalPillItem[] = useMemo(
-    () => [
-      {
-        value: 'models',
-        label: 'Цены по моделям',
-        icon: <Smartphone size={14} />,
-        count: data?.rows?.length ?? null,
-      },
-      {
-        value: 'rules',
-        label: 'Правила оценки выкупа',
-        icon: <Sliders size={14} />,
-      },
-      {
-        value: 'sources',
-        label: 'Источники рынка',
-        icon: <Database size={14} />,
-        count: activeSourcesCount > 0 ? activeSourcesCount : null,
-      },
-      {
-        value: 'advanced',
-        label: 'Индивидуальные условия',
-        icon: <Bot size={14} />,
-      },
-    ],
-    [data?.rows?.length, activeSourcesCount],
+  const coveredCount = useMemo(
+    () => enrichedRows.filter((r) => r.effective != null && r.effective > 0).length,
+    [enrichedRows],
+  );
+  const manualOverridesCount = useMemo(
+    () => enrichedRows.filter((r) => r.manual != null && r.manual > 0).length,
+    [enrichedRows],
+  );
+  const inCrmUsedModelsCount = useMemo(
+    () => enrichedRows.filter((r) => r.crmUsed && r.crmUsed.usedQty > 0).length,
+    [enrichedRows],
+  );
+  const totalUsedUnitsInCrm = useMemo(
+    () => enrichedRows.reduce((acc, r) => acc + (r.crmUsed?.usedQty ?? 0), 0),
+    [enrichedRows],
   );
 
-  if (!isOwner) {
-    return (
-      <Alert color="orange" title="Доступ только для владельца" icon={<AlertCircle size={18} />}>
-        Настройка калькулятора выкупа Trade-in в Telegram-боте доступна исключительно владельцу CRM.
-      </Alert>
-    );
-  }
+  const sourceEntries = useMemo(() => {
+    const names = data?.sources ?? {};
+    const statuses = data?.source_status ?? {};
+    const keys = Array.from(new Set([...Object.keys(names), ...Object.keys(statuses)]));
+    return keys.map((k) => ({
+      key: k,
+      title: names[k] || k,
+      health: statuses[k] ?? {},
+    }));
+  }, [data?.sources, data?.source_status]);
 
-  const isUnavailable = isTelegramPriceBotUnavailableError(tradeInQuery.error);
-  const isEnabled = Boolean(data?.settings?.rules?.enabled ?? rulesDraft.enabled);
+  const activeSourcesCount = useMemo(
+    () => sourceEntries.filter((s) => !s.health.error && (s.health.count ?? 0) > 0).length,
+    [sourceEntries],
+  );
 
-  const handleSaveManualPrice = async (row: TgTradeInRow, manualVal: number | null) => {
-    if (!data) return;
-    if (rulesDirty) {
-      notifications.show({
-        color: 'orange',
-        title: 'Сначала сохраните правила выкупа',
-        message: 'Во вкладке «Правила оценки выкупа» есть несохранённые изменения.',
-      });
-      return;
-    }
-    const nextOverrides = { ...data.settings.overrides };
-    if (manualVal === null) {
-      delete nextOverrides[row.key];
+  const selectedDrawerRow = useMemo(
+    () => enrichedRows.find((r) => r.key === selectedDrawerRowKey) ?? null,
+    [enrichedRows, selectedDrawerRowKey],
+  );
+
+  const handleSaveOverride = async (rowKey: string, nextValue: number | null) => {
+    const currentOverrides = { ...(data?.settings?.overrides ?? {}) };
+    if (nextValue == null || nextValue <= 0) {
+      delete currentOverrides[rowKey];
     } else {
-      nextOverrides[row.key] = Math.max(500, Math.min(500_000, Math.round(manualVal)));
+      currentOverrides[rowKey] = Math.round(nextValue);
     }
+
     try {
-      await saveTradeInMutation.mutateAsync({
-        ...data.settings,
-        overrides: nextOverrides,
+      await saveSettingsMutation.mutateAsync({
+        revision: data?.settings?.revision,
+        rules: rulesDraft,
+        overrides: currentOverrides,
       });
-      setManualDrafts((prev) => {
-        const copy = { ...prev };
-        delete copy[row.key];
-        return copy;
-      });
+      if (nextValue == null) {
+        setManualInputs((prev) => {
+          const copy = { ...prev };
+          delete copy[rowKey];
+          return copy;
+        });
+      }
       notifications.show({
         color: 'teal',
-        title: manualVal === null ? 'Возвращена автооценка' : 'Ручная цена выкупа сохранена',
-        message: `${row.model} ${formatBotMemoryLabel(row.memory)} обновлена в боте.`,
+        title: nextValue == null ? 'Ручная цена сброшена' : 'Ручная цена сохранена',
+        message:
+          nextValue == null
+            ? 'Модель переведена обратно на автоматический расчёт по рынку.'
+            : `В калькуляторе выкупа зафиксирована цена ${formatRub(nextValue)}.`,
       });
     } catch (err) {
       notifications.show({
         color: 'red',
-        title: 'Не удалось сохранить цену',
-        message: err instanceof Error ? err.message : 'Проверьте соединение с сервером',
+        title: 'Ошибка сохранения цены',
+        message: err instanceof Error ? err.message : 'Обновите страницу и повторите',
       });
     }
   };
 
   const handleSaveRules = async () => {
-    if (!data) return;
     try {
-      await saveTradeInMutation.mutateAsync({
-        ...data.settings,
+      await saveSettingsMutation.mutateAsync({
+        revision: data?.settings?.revision,
         rules: rulesDraft,
+        overrides: data?.settings?.overrides ?? {},
       });
       setRulesDirty(false);
       notifications.show({
         color: 'teal',
-        title: 'Правила оценки Trade-in сохранены',
-        message: 'Новые коэффициенты выкупа и поправки уже действуют в Telegram-калькуляторе.',
+        title: 'Правила оценки выкупа сохранены',
+        message: 'Формулы пересчитаны для всех 104 модификаций.',
       });
     } catch (err) {
       notifications.show({
         color: 'red',
         title: 'Ошибка сохранения правил',
+        message: err instanceof Error ? err.message : 'Проверьте введённые значения',
+      });
+    }
+  };
+
+  const handleSaveAdvanced = async () => {
+    const cleanNumericMap = (src: Record<string, number | string>) => {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(src)) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) {
+          out[k] = Math.round(n);
+        }
+      }
+      return out;
+    };
+
+    try {
+      await saveAdvancedMutation.mutateAsync({
+        model_percent: cleanNumericMap(advPercentDraft),
+        battery_cost: cleanNumericMap(advBatteryDraft),
+        repair_cost: cleanNumericMap(advRepairDraft),
+      });
+      setAdvDirty(false);
+      notifications.show({
+        color: 'teal',
+        title: 'Индивидуальные вычеты сохранены',
+        message: 'Стоимость замены АКБ и ремонта по моделям обновлена.',
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка сохранения',
         message: err instanceof Error ? err.message : 'Повторите попытку',
       });
     }
   };
 
-  const handleSaveAdvancedModel = async () => {
-    if (!advancedQuery.data || !selectedAdvModel) return;
-    const next = {
-      model_percent: { ...advancedQuery.data.settings.model_percent },
-      battery_cost: { ...advancedQuery.data.settings.battery_cost },
-      repair_cost: { ...advancedQuery.data.settings.repair_cost },
-    };
-    if (advPercent === '') delete next.model_percent[selectedAdvModel];
-    else next.model_percent[selectedAdvModel] = Number(advPercent);
-
-    if (advBatteryReserve === '') delete next.battery_cost[selectedAdvModel];
-    else next.battery_cost[selectedAdvModel] = Math.round(Number(advBatteryReserve));
-
-    if (advRepairReserve === '') delete next.repair_cost[selectedAdvModel];
-    else next.repair_cost[selectedAdvModel] = Math.round(Number(advRepairReserve));
-
-    try {
-      await saveAdvancedMutation.mutateAsync(next);
-      notifications.show({
-        color: 'teal',
-        title: `Условия для ${selectedAdvModel} сохранены`,
-        message: 'Индивидуальные резервы и процент выкупа применены.',
-      });
-    } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось сохранить условия модели',
-        message: err instanceof Error ? err.message : 'Проверьте связь с сервером',
-      });
-    }
-  };
-
-  const renderRowSourcesBreakdown = (row: TgTradeInRow) => {
-    const sourcesMap = data?.sources ?? {};
-    return (
-      <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="xs">
-        {Object.entries(sourcesMap).map(([srcKey, srcLabel]) => {
-          const offers = (row.sources?.[srcKey] ?? []).slice().sort((a, b) => a.price - b.price);
+  const columns = useMemo<MRT_ColumnDef<EnrichedTradeInRow>[]>(
+    () => [
+      {
+        accessorKey: 'model',
+        header: 'Модель и память',
+        size: 220,
+        Cell: ({ row }) => {
+          const item = row.original;
           return (
-            <Paper key={srcKey} p="xs" radius="md" style={cardStyle}>
-              <Group justify="space-between" align="center" mb={4}>
-                <Text fw={700} size="xs">
-                  {srcLabel}
+            <Box>
+              <Text size="sm" fw={700}>
+                {item.model} {formatBotMemoryLabel(item.memory)}
+              </Text>
+              <Text size="11px" c="dimmed" className="tabular-nums">
+                Источников с ценой: {item.sourcesCount}
+              </Text>
+            </Box>
+          );
+        },
+      },
+      {
+        accessorKey: 'automatic',
+        header: 'Автооценка',
+        size: 135,
+        Cell: ({ row }) => (
+          <Text size="sm" fw={600} className="tabular-nums">
+            {formatRub(row.original.automatic)}
+          </Text>
+        ),
+      },
+      {
+        accessorKey: 'effective',
+        header: 'Цена выкупа в боте',
+        size: 170,
+        Cell: ({ row }) => {
+          const item = row.original;
+          const isManual = item.manual != null && item.manual > 0;
+          const kindLabel =
+            TRADEIN_KIND_LABELS[isManual ? 'manual' : (item.kind ?? '')] || 'Авто';
+          return (
+            <Stack gap={2}>
+              <Text
+                size="sm"
+                fw={800}
+                c={isManual ? 'indigo.7' : 'teal.8'}
+                className="tabular-nums"
+              >
+                {formatRub(item.effective)}
+              </Text>
+              <Badge
+                size="xs"
+                variant="light"
+                color={isManual ? 'indigo' : 'blue'}
+                w="fit-content"
+              >
+                {kindLabel}
+              </Badge>
+            </Stack>
+          );
+        },
+      },
+      {
+        id: 'crmUsedStock',
+        header: 'Б/У на складе CRM',
+        size: 175,
+        accessorFn: (r) => r.crmUsed?.usedQty ?? 0,
+        Cell: ({ row }) => {
+          const item = row.original;
+          if (!item.crmUsed || item.crmUsed.usedQty <= 0) {
+            return (
+              <Text size="xs" c="dimmed">
+                0 шт. на витрине
+              </Text>
+            );
+          }
+          const spread =
+            item.crmUsed.avgRetailPrice > 0 && item.effective
+              ? item.crmUsed.avgRetailPrice - item.effective
+              : null;
+          return (
+            <Stack gap={2}>
+              <Badge size="xs" variant="light" color="teal" w="fit-content" className="tabular-nums">
+                В наличии: {item.crmUsed.usedQty} шт.
+              </Badge>
+              {item.crmUsed.avgRetailPrice > 0 && (
+                <Text size="11px" c="dimmed" className="tabular-nums">
+                  Витрина: {formatRub(item.crmUsed.avgRetailPrice)}
+                  {spread != null && spread > 0 ? ` (+${formatRub(spread)})` : ''}
                 </Text>
+              )}
+            </Stack>
+          );
+        },
+      },
+      {
+        id: 'manualControl',
+        header: 'Ручная цена выкупа, ₽',
+        size: 290,
+        enableSorting: false,
+        Cell: ({ row }) => {
+          const item = row.original;
+          const draftVal = manualInputs[item.key] ?? '';
+          const numericVal = Number(draftVal);
+          const hasChanged =
+            Number.isFinite(numericVal) &&
+            numericVal > 0 &&
+            Math.round(numericVal) !== (item.manual ?? -1);
+
+          return (
+            <Group gap={6} wrap="nowrap" onClick={(e) => e.stopPropagation()}>
+              <SafeNumberInput
+                aria-label={`Ручная цена ${item.model} ${item.memory}`}
+                size="xs"
+                placeholder="Авто"
+                min={0}
+                step={500}
+                thousandSeparator=" "
+                value={draftVal}
+                onChange={(v) =>
+                  setManualInputs((prev) => ({
+                    ...prev,
+                    [item.key]: v,
+                  }))
+                }
+                style={{ width: 115 }}
+              />
+              <Button
+                type="button"
+                size="compact-xs"
+                color="blue"
+                disabled={!hasChanged || saveSettingsMutation.isPending}
+                onClick={() => void handleSaveOverride(item.key, numericVal)}
+              >
+                Сохранить
+              </Button>
+              <Tooltip label="Сбросить ручную цену к автоматике">
+                <ActionIcon
+                  variant="default"
+                  size="sm"
+                  disabled={item.manual == null || saveSettingsMutation.isPending}
+                  aria-label="Сбросить ручную цену"
+                  onClick={() => void handleSaveOverride(item.key, null)}
+                >
+                  <RotateCcw size={13} />
+                </ActionIcon>
+              </Tooltip>
+              <Button
+                type="button"
+                size="compact-xs"
+                variant="light"
+                color="gray"
+                onClick={() => setSelectedDrawerRowKey(item.key)}
+              >
+                Источники ({item.sourcesCount})
+              </Button>
+            </Group>
+          );
+        },
+      },
+    ],
+    [manualInputs, saveSettingsMutation.isPending, rulesDraft, data?.settings],
+  );
+
+  const mobileHiddenCols = useMemo(
+    () => ({
+      automatic: false,
+      crmUsedStock: false,
+    }),
+    [],
+  );
+  const mrtState = useResponsiveMrtState(mobileHiddenCols, isMobile);
+
+  const table = useMantineReactTable({
+    columns,
+    data: filteredRows,
+    localization: MRT_RU_LOCALIZATION,
+    getRowId: (r) => r.key,
+    autoResetPageIndex: false,
+    onSortingChange: setSorting,
+    onPaginationChange: setPagination,
+    onDensityChange: mrtState.onDensityChange,
+    onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
+    enableGlobalFilter: false,
+    enableColumnFilters: false,
+    enableDensityToggle: true,
+    enableFullScreenToggle: false,
+    enableHiding: true,
+    enableStickyHeader: !isMobile,
+    initialState: {
+      density: isMobile ? 'xs' : 'md',
+    },
+    state: {
+      sorting,
+      pagination,
+      density: mrtState.density,
+      columnVisibility: mrtState.columnVisibility,
+      isLoading: tradeInQuery.isLoading,
+      showProgressBars: tradeInQuery.isFetching,
+    },
+    mantinePaperProps: {
+      shadow: 'none',
+      radius: 'md',
+      withBorder: true,
+      style: {
+        ...paperStyle,
+        maxWidth: '100%',
+      },
+    },
+    mantineTableContainerProps: {
+      style: {
+        ...RESPONSIVE_MRT_CONTAINER_PROPS.style,
+        maxHeight: isMobile ? undefined : 'calc(100dvh - 360px)',
+      },
+    },
+    mantineTableProps: {
+      highlightOnHover: true,
+      striped: false,
+      withColumnBorders: false,
+    },
+    mantineTableBodyRowProps: ({ row }) => ({
+      className: 'crm-mrt-row',
+      onClick: (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('button, input, a')) return;
+        setSelectedDrawerRowKey(row.original.key);
+      },
+      style: { cursor: 'pointer' },
+    }),
+    renderTopToolbarCustomActions: () => (
+      <Group gap="xs" wrap="wrap" align="center">
+        <Badge variant="light" color="blue" size="md" className="tabular-nums">
+          Моделей: {filteredRows.length}
+        </Badge>
+        <Badge variant="light" color="teal" size="md" className="tabular-nums">
+          Б/У на складе CRM: {totalUsedUnitsInCrm} шт.
+        </Badge>
+      </Group>
+    ),
+  });
+
+  if (!isAllowed) {
+    return (
+      <Alert color="orange" title="Доступ ограничен" icon={<AlertCircle size={18} />}>
+        Раздел управления Trade-in ботом доступен только владельцу CRM.
+      </Alert>
+    );
+  }
+
+  const isEnabled = Boolean(data?.settings?.rules?.enabled ?? rulesDraft.enabled);
+
+  return (
+    <Stack gap="md" className="crm-page-shell" data-testid="tradein-bot-page">
+      {/* 1. Шапка раздела — 1-в-1 в стилистике PriceMonitorPage и SettingsPage */}
+      <Paper p={{ base: 'sm', md: 'md' }} style={paperStyle}>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box style={{ minWidth: 0 }}>
+            <Group gap="xs" align="center" wrap="wrap">
+              <Repeat size={22} color="#2563EB" />
+              <Title order={3}>Trade-in · бот и матрица выкупа</Title>
+              <Badge variant="light" color={isEnabled ? 'teal' : 'orange'}>
+                {isEnabled ? 'Выкуп активен' : 'На паузе'}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" mt={4}>
+              Автоматический расчёт выкупных цен Б/У iPhone по {sourceEntries.length || 9} рыночным источникам с сверкой Б/У остатков нашего склада CRM, защитой минимальной прибыли и уценками по АКБ.
+            </Text>
+          </Box>
+
+          <Group gap="xs" wrap="wrap">
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              leftSection={<SlidersHorizontal size={15} />}
+              rightSection={
                 <Badge
                   size="xs"
                   variant="light"
-                  color={offers.length > 0 ? 'teal' : 'gray'}
+                  color={activeSourcesCount > 0 ? 'teal' : 'gray'}
                   className="tabular-nums"
                 >
-                  {offers.length > 0 ? `${offers.length} цен` : 'Нет данных'}
+                  {activeSourcesCount}/{sourceEntries.length || 9}
                 </Badge>
-              </Group>
-              {offers.length > 0 && (
-                <Stack gap={4}>
-                  {offers.slice(0, 4).map((off, idx) => (
-                    <Box
-                      key={`${srcKey}-${idx}`}
-                      style={{
-                        borderTop: idx > 0 ? '1px solid #F1F5F9' : undefined,
-                        paddingTop: idx > 0 ? 4 : 0,
-                      }}
-                    >
-                      <Text fw={700} size="xs" className="tabular-nums">
-                        {formatRub(off.price)}
-                      </Text>
-                      <Text size="xs" c="dimmed" style={{ fontSize: 11 }}>
-                        {TRADEIN_KIND_LABELS[off.kind] || off.kind}
-                        {off.sim && off.sim !== 'unspecified' ? ` · ${off.sim}` : ''}
-                        {off.battery != null ? ` · АКБ ${off.battery}%` : ''}
-                        {off.good_price ? ` · Хорошее: ${formatRub(off.good_price)}` : ''}
-                        {off.fresh === false ? ' · устарела' : ''}
-                        {' · '}
-                        {formatMskDateTime(off.checked_at)}
-                      </Text>
-                    </Box>
-                  ))}
-                </Stack>
-              )}
-            </Paper>
-          );
-        })}
-      </SimpleGrid>
-    );
-  };
+              }
+              onClick={() => setActiveTab('sources')}
+            >
+              Источники ({sourceEntries.length || 9})
+            </Button>
 
-  return (
-    <Stack gap="md" data-testid="tradein-bot-page">
-      {/* Шапка раздела */}
-      <Paper p="md" radius="md" style={cardStyle}>
-        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Group gap="sm" align="center" wrap="wrap">
-            <ThemeIcon size={40} radius="md" variant="light" color="indigo">
-              <Repeat size={20} />
-            </ThemeIcon>
-            <Box>
-              <Group gap="xs" align="center" wrap="wrap">
-                <Title order={3} style={{ fontSize: 20 }}>
-                  Trade-in · бот (оценка выкупа и правила)
-                </Title>
-                {data && (
-                  <Badge color={isEnabled ? 'teal' : 'orange'} variant="light" size="md">
-                    {isEnabled ? 'Калькулятор активен' : 'На паузе'}
-                  </Badge>
-                )}
-              </Group>
-              <Text size="xs" c="dimmed" mt={2}>
-                Автоматический расчёт выкупных цен Б/У iPhone по 9 рыночным источникам с защитой минимальной прибыли, резервами на АКБ/ремонт и ручными ценами.
-              </Text>
-            </Box>
-          </Group>
-
-          <Group gap="xs" wrap="wrap">
-            {onOpenTelegramBot && (
-              <Button variant="light" color="blue" size="sm" onClick={onOpenTelegramBot}>
-                Прайс и заявки
+            {onOpenPos && (
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                leftSection={<ShoppingCart size={15} />}
+                onClick={onOpenPos}
+              >
+                Выкуп в POS
               </Button>
             )}
-            <Button
-              variant="light"
-              color="teal"
-              size="sm"
-              leftSection={<RefreshCw size={15} />}
-              loading={refreshSourcesMutation.isPending || Boolean(data?.refreshing)}
-              disabled={isUnavailable}
-              onClick={async () => {
-                try {
-                  await refreshSourcesMutation.mutateAsync();
-                  notifications.show({
-                    color: 'teal',
-                    title: 'Обновление источников запущено',
-                    message: 'Свежие цены Б/У рынка и прайсов выкупа подтянутся в течение минуты.',
-                  });
-                } catch (err) {
-                  notifications.show({
-                    color: 'red',
-                    title: 'Ошибка запуска обновления',
-                    message: err instanceof Error ? err.message : 'Повторите позже',
-                  });
-                }
-              }}
-            >
-              Обновить источники
-            </Button>
+
             <Button
               component="a"
               href="https://t.me/iCase52PriceBot?start=tradein"
@@ -460,698 +736,713 @@ export function TradeInBotPage({ staff, onOpenTelegramBot }: TradeInBotPageProps
               size="sm"
               rightSection={<ExternalLink size={14} />}
             >
-              Открыть калькулятор
+              Бот @iCase52PriceBot
+            </Button>
+
+            <Button
+              type="button"
+              color="blue"
+              size="sm"
+              leftSection={<RefreshCw size={15} />}
+              loading={refreshMutation.isPending}
+              onClick={async () => {
+                try {
+                  await refreshMutation.mutateAsync();
+                  notifications.show({
+                    color: 'teal',
+                    title: 'Обновление источников запущено',
+                    message: 'Свежие прайсы скупок и Б/У витрин подтянутся в течение минуты.',
+                  });
+                } catch (err) {
+                  notifications.show({
+                    color: 'red',
+                    title: 'Ошибка запуска обхода',
+                    message: err instanceof Error ? err.message : 'Проверьте соединение с сервисом бота',
+                  });
+                }
+              }}
+            >
+              Обновить источники
             </Button>
           </Group>
         </Group>
+
+        {tradeInQuery.isError && (
+          <Alert
+            mt="sm"
+            py="xs"
+            color="orange"
+            variant="light"
+            icon={<AlertCircle size={16} />}
+          >
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Text size="xs">
+                {tradeInQuery.error instanceof Error
+                  ? tradeInQuery.error.message
+                  : 'Не удалось загрузить матрицу выкупа /telegram-price-bot/api/tradein/status.'}
+              </Text>
+              <Button
+                size="compact-xs"
+                variant="light"
+                color="orange"
+                onClick={() => void tradeInQuery.refetch()}
+              >
+                Повторить
+              </Button>
+            </Group>
+          </Alert>
+        )}
       </Paper>
 
-      {/* KPI-карточки */}
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Text size="xs" c="dimmed" fw={600}>
+      {/* 2. Единая полоса из 4 KPI-карточек (1-в-1 как в Мониторинге цен) */}
+      <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
+        <Paper p="sm" style={paperStyle}>
+          <Text size="xs" c="dimmed">
             Автооценки моделей
           </Text>
-          <Text fw={800} size="xl" mt={4} className="tabular-nums">
-            {tradeInQuery.isLoading ? '…' : data ? `${coveredCount} / ${data.rows.length}` : '—'}
-          </Text>
-          <Text size="xs" c="dimmed" mt={4}>
+          {tradeInQuery.isLoading ? (
+            <Skeleton height={24} width={90} mt={4} />
+          ) : (
+            <Text size="lg" fw={800} mt={2} className="tabular-nums">
+              {coveredCount} / {enrichedRows.length}
+            </Text>
+          )}
+          <Text size="11px" c="dimmed">
             Отличное сост., АКБ 95–100%
           </Text>
         </Paper>
 
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Text size="xs" c="dimmed" fw={600}>
+        <Paper p="sm" style={paperStyle}>
+          <Text size="xs" c="dimmed">
             Активных источников
           </Text>
-          <Text fw={800} size="xl" mt={4} c="teal.7" className="tabular-nums">
-            {tradeInQuery.isLoading ? '…' : data ? activeSourcesCount : '—'}
-          </Text>
-          <Text size="xs" c="dimmed" mt={4}>
-            Обход каждые 6 часов (свежесть 24ч)
-          </Text>
-        </Paper>
-
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Text size="xs" c="dimmed" fw={600}>
-            Ручных цен
-          </Text>
-          <Text fw={800} size="xl" mt={4} className="tabular-nums">
-            {tradeInQuery.isLoading ? '…' : data ? manualOverridesCount : '—'}
-          </Text>
-          <Text size="xs" c="dimmed" mt={4}>
-            Приоритет над автоматикой
+          {tradeInQuery.isLoading ? (
+            <Skeleton height={24} width={60} mt={4} />
+          ) : (
+            <Text size="lg" fw={800} mt={2} c="teal.7" className="tabular-nums">
+              {activeSourcesCount}
+            </Text>
+          )}
+          <Text size="11px" c="dimmed">
+            Обход каждые 6 часов (свежесть 24 ч)
           </Text>
         </Paper>
 
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Text size="xs" c="dimmed" fw={600}>
-            Статус выкупа
+        <Paper p="sm" style={paperStyle}>
+          <Text size="xs" c="dimmed">
+            Б/У iPhone на складе CRM
           </Text>
-          <Text fw={800} size="xl" mt={4} c={isEnabled ? 'teal.7' : 'orange.7'}>
-            {tradeInQuery.isLoading ? '…' : isEnabled ? 'Включён' : 'Пауза'}
+          {stockQuery.isLoading ? (
+            <Skeleton height={24} width={70} mt={4} />
+          ) : (
+            <Text size="lg" fw={800} mt={2} className="tabular-nums">
+              {totalUsedUnitsInCrm} шт.
+            </Text>
+          )}
+          <Text size="11px" c="dimmed" className="tabular-nums">
+            Ручных фикс-цен в боте: {manualOverridesCount}
           </Text>
-          <Text size="xs" c="dimmed" mt={4}>
-            Мин. прибыль: {formatRub(data?.settings?.rules?.min_profit_rub ?? rulesDraft.min_profit_rub)}
+        </Paper>
+
+        <Paper p="sm" style={paperStyle}>
+          <Text size="xs" c="dimmed">
+            Защита минимальной маржи
+          </Text>
+          {tradeInQuery.isLoading ? (
+            <Skeleton height={24} width={95} mt={4} />
+          ) : (
+            <Text size="lg" fw={800} mt={2} c="teal.8" className="tabular-nums">
+              {formatRub(data?.settings?.rules?.min_profit_rub ?? rulesDraft.min_profit_rub)}
+            </Text>
+          )}
+          <Text size="11px" c="dimmed" className="tabular-nums">
+            Резерв Б/У: {formatRub(data?.settings?.rules?.retail_reserve_rub ?? rulesDraft.retail_reserve_rub)}
           </Text>
         </Paper>
       </SimpleGrid>
 
-      <HorizontalPillBar
-        items={pillItems}
+      {/* 3. Нативные вкладки Mantine Tabs (1-в-1 как в SettingsPage) */}
+      <Tabs
         value={activeTab}
-        onChange={(next) => setActiveTab(next as TradeInBotTabKey)}
-        accent="blue"
-        ariaLabel="Разделы управления Trade-in ботом"
-        data-testid="tradein-bot-tabs"
-      />
+        onChange={(v) => setActiveTab((v as TradeInBotTabKey) || 'models')}
+        variant="outline"
+        radius="md"
+        keepMounted={false}
+      >
+        <Box className="crm-scroll-strip" mb="md">
+          <Tabs.List style={{ flexWrap: 'nowrap' }} data-testid="tradein-bot-tabs">
+            <Tabs.Tab value="models" leftSection={<Smartphone size={15} />}>
+              Матрица выкупа ({enrichedRows.length})
+            </Tabs.Tab>
+            <Tabs.Tab value="rules" leftSection={<Sliders size={15} />}>
+              Правила оценки выкупа
+            </Tabs.Tab>
+            <Tabs.Tab value="advanced" leftSection={<Wrench size={15} />}>
+              Индивидуальные вычеты
+            </Tabs.Tab>
+            <Tabs.Tab value="sources" leftSection={<Database size={15} />}>
+              Источники рынка ({sourceEntries.length})
+            </Tabs.Tab>
+          </Tabs.List>
+        </Box>
 
-      {isUnavailable ? (
-        <Alert color="blue" variant="light" title="Локальный стенд / автономный режим" icon={<Bot size={18} />}>
-          Калькулятор выкупа <code>/telegram-price-bot/api/tradein/*</code> работает на боевом сервере <code>crm.icase-dzr.ru</code> и автоматически загружает матрицу из 104 моделей и 9 источников при входе владельца.
-        </Alert>
-      ) : tradeInQuery.isError ? (
-        <Alert color="red" variant="light" title="Не удалось загрузить матрицу Trade-in" icon={<AlertCircle size={18} />}>
-          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-            <Text size="sm">
-              {tradeInQuery.error instanceof Error
-                ? tradeInQuery.error.message
-                : 'Ошибка соединения с сервисом Trade-in бота.'}
-            </Text>
-            <Button size="xs" variant="light" color="red" onClick={() => void tradeInQuery.refetch()}>
-              Повторить загрузку
-            </Button>
-          </Group>
-        </Alert>
-      ) : null}
-
-      {/* 1. ЦЕНЫ ПО МОДЕЛЯМ */}
-      {activeTab === 'models' && (
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Stack gap="sm">
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Box>
-                <Text fw={700} size="md">
-                  Матрица выкупных цен по моделям
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Базовая оценка рассчитана для отличного состояния (АКБ 95–100%, без ремонта). Ручная цена перекрывает автоматику до сброса.
-                </Text>
-              </Box>
-              <Badge variant="light" color="indigo" className="tabular-nums">
-                {filteredRows.length} поз.
-              </Badge>
-            </Group>
-
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <TextInput
-                placeholder="Поиск: iPhone 15 Pro 256…"
-                leftSection={<Search size={15} />}
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.currentTarget.value);
-                  setPage(0);
-                }}
-              />
-              <SafeSelect
-                aria-label="Поколение iPhone"
-                data={generationOptions}
-                value={generationFilter}
-                onChange={(v) => {
-                  setGenerationFilter(v ?? '');
-                  setPage(0);
-                }}
-              />
-              <SafeSelect
-                aria-label="Режим цены"
-                data={[
-                  { value: '', label: 'Все позиции' },
-                  { value: 'manual', label: 'Только ручные цены' },
-                  { value: 'missing', label: 'Без автооценки' },
-                ]}
-                value={modeFilter}
-                onChange={(v) => {
-                  setModeFilter(v ?? '');
-                  setPage(0);
-                }}
-              />
-            </SimpleGrid>
-
-            {tradeInQuery.isLoading ? (
-              <Group justify="center" py="lg">
-                <Loader size="sm" />
-              </Group>
-            ) : pagedRows.length === 0 ? (
-              <Text size="sm" c="dimmed" ta="center" py="md">
-                Нет моделей, подходящих под выбранный фильтр.
-              </Text>
-            ) : isMobile ? (
-              <Stack gap="xs">
-                {pagedRows.map((row) => {
-                  const draftVal =
-                    manualDrafts[row.key] !== undefined
-                      ? manualDrafts[row.key]
-                      : (row.manual ?? '');
-                  const isExp = Boolean(expandedKeys[row.key]);
-                  return (
-                    <Paper key={row.key} p="sm" radius="md" style={subtleCardStyle}>
-                      <Group justify="space-between" align="flex-start">
-                        <Box>
-                          <Text fw={700} size="sm">
-                            {row.model}
-                          </Text>
-                          <Badge size="xs" variant="outline" color="gray" mt={2}>
-                            {formatBotMemoryLabel(row.memory)}
-                          </Badge>
-                        </Box>
-                        <Box ta="right">
-                          <Text fw={800} size="md" c="indigo.7" className="tabular-nums">
-                            {formatRub(row.effective)}
-                          </Text>
-                          <Text size="xs" c="dimmed" className="tabular-nums">
-                            Авто: {formatRub(row.automatic)}
-                          </Text>
-                        </Box>
-                      </Group>
-
-                      <Group gap="xs" mt="xs" align="flex-end">
-                        <SafeNumberInput
-                          aria-label={`Ручная цена ${row.model}`}
-                          placeholder="Авторасчёт"
-                          min={500}
-                          max={500000}
-                          value={draftVal}
-                          onChange={(v) =>
-                            setManualDrafts((prev) => ({
-                              ...prev,
-                              [row.key]: typeof v === 'number' ? v : '',
-                            }))
-                          }
-                          style={{ flex: 1 }}
-                        />
-                        <Button
-                          size="xs"
-                          color="blue"
-                          disabled={draftVal === ''}
-                          loading={saveTradeInMutation.isPending}
-                          onClick={() =>
-                            typeof draftVal === 'number' && void handleSaveManualPrice(row, draftVal)
-                          }
+        {/* ВКЛАДКА 1: МАТРИЦА ВЫКУПА */}
+        <Tabs.Panel value="models">
+          <Stack gap="md">
+            <Paper p={{ base: 'sm', md: 'md' }} style={paperStyle}>
+              <Stack gap="sm">
+                <Group gap="sm" wrap="wrap" align="center">
+                  <TextInput
+                    style={{ flex: '1 1 240px', minWidth: 0 }}
+                    size="sm"
+                    placeholder="Поиск модели iPhone (например: iPhone 15 Pro 256, 16 Pro Max)…"
+                    leftSection={<Search size={16} color="#2563EB" />}
+                    rightSection={
+                      searchQuery ? (
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="gray"
+                          aria-label="Очистить поиск"
+                          onClick={() => setSearchQuery('')}
                         >
-                          ОК
-                        </Button>
-                        {row.manual !== null && (
-                          <Button
-                            size="xs"
-                            variant="default"
-                            onClick={() => void handleSaveManualPrice(row, null)}
-                          >
-                            Сброс
-                          </Button>
-                        )}
-                        <Button
-                          size="xs"
-                          variant="light"
-                          onClick={() =>
-                            setExpandedKeys((prev) => ({ ...prev, [row.key]: !isExp }))
-                          }
-                        >
-                          {isExp ? 'Скрыть' : 'Источники'}
-                        </Button>
-                      </Group>
+                          <X size={14} />
+                        </ActionIcon>
+                      ) : undefined
+                    }
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.currentTarget.value)}
+                  />
 
-                      {isExp && <Box mt="xs">{renderRowSourcesBreakdown(row)}</Box>}
-                    </Paper>
-                  );
-                })}
+                  <Box className="crm-scroll-strip" style={{ maxWidth: '100%' }}>
+                    <SegmentedControl
+                      size="xs"
+                      radius="md"
+                      color="blue"
+                      value={genFilter}
+                      onChange={setGenFilter}
+                      data={[
+                        { value: 'all', label: 'Все серии' },
+                        { value: '16', label: 'iPhone 16' },
+                        { value: '15', label: 'iPhone 15' },
+                        { value: '14', label: 'iPhone 14' },
+                        { value: '13', label: 'iPhone 13' },
+                        { value: '12', label: 'iPhone 12' },
+                        { value: '11', label: 'iPhone 11' },
+                      ]}
+                    />
+                  </Box>
+                </Group>
+
+                <Chip.Group
+                  multiple={false}
+                  value={modeFilter}
+                  onChange={(v) =>
+                    setModeFilter(
+                      (v as 'all' | 'manual' | 'in_crm_used' | 'missing') || 'all',
+                    )
+                  }
+                >
+                  <Group gap={6} wrap="wrap">
+                    <Chip value="all" size="xs" variant="light">
+                      Все модели ({enrichedRows.length})
+                    </Chip>
+                    <Chip value="in_crm_used" size="xs" variant="light" color="teal">
+                      Есть Б/У на складе CRM ({inCrmUsedModelsCount})
+                    </Chip>
+                    <Chip value="manual" size="xs" variant="light" color="indigo">
+                      Ручная цена ({manualOverridesCount})
+                    </Chip>
+                    <Chip value="missing" size="xs" variant="light" color="orange">
+                      Без автооценки ({Math.max(0, enrichedRows.length - coveredCount)})
+                    </Chip>
+                  </Group>
+                </Chip.Group>
               </Stack>
-            ) : (
-              <ScrollArea>
-                <Table striped highlightOnHover withTableBorder verticalSpacing="xs">
+            </Paper>
+
+            <MantineReactTable table={table} />
+          </Stack>
+        </Tabs.Panel>
+
+        {/* ВКЛАДКА 2: ПРАВИЛА ОЦЕНКИ ВЫКУПА */}
+        <Tabs.Panel value="rules">
+          <Paper p="md" style={paperStyle}>
+            <Stack gap="md">
+              <Group justify="space-between" align="center" wrap="wrap">
+                <Box>
+                  <Text fw={700} size="md">
+                    Формулы расчёта выкупной цены и уценки по состоянию / АКБ
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    Бот выбирает ориентир по свежим прайсам выкупа или Б/У витринам конкурентов и вычитает резервы и минимальную прибыль магазина.
+                  </Text>
+                </Box>
+                <Switch
+                  checked={rulesDraft.enabled}
+                  onChange={(e) => {
+                    setRulesDraft((prev) => ({ ...prev, enabled: e.currentTarget.checked }));
+                    setRulesDirty(true);
+                  }}
+                  color="teal"
+                  label="Калькулятор выкупа в Telegram включён"
+                />
+              </Group>
+
+              <Divider label="Расчёт от розничных витрин Б/У" labelPosition="left" />
+
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                <SafeNumberInput
+                  label="Доля от Б/У розницы рынка, %"
+                  min={40}
+                  max={98}
+                  step={1}
+                  value={rulesDraft.retail_percent}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      retail_percent: typeof v === 'number' ? v : 85,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="Минимальная прибыль магазина, ₽"
+                  min={0}
+                  step={500}
+                  thousandSeparator=" "
+                  value={rulesDraft.min_profit_rub}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      min_profit_rub: typeof v === 'number' ? v : 3000,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="Резерв на подготовку Б/У, ₽"
+                  min={0}
+                  step={500}
+                  thousandSeparator=" "
+                  value={rulesDraft.retail_reserve_rub}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      retail_reserve_rub: typeof v === 'number' ? v : 1500,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+              </SimpleGrid>
+
+              <Divider label="Расчёт от прайсов скупок конкурентов" labelPosition="left" />
+
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                <SafeNumberInput
+                  label="От медианы при 2+ источниках, %"
+                  min={50}
+                  max={100}
+                  step={1}
+                  value={rulesDraft.reference_percent}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      reference_percent: typeof v === 'number' ? v : 92,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="При 1 источнике скупки, %"
+                  min={50}
+                  max={100}
+                  step={1}
+                  value={rulesDraft.single_reference_percent}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      single_reference_percent: typeof v === 'number' ? v : 85,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="Доп. резерв от прайса скупки, ₽"
+                  min={0}
+                  step={250}
+                  thousandSeparator=" "
+                  value={rulesDraft.reference_reserve_rub}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      reference_reserve_rub: typeof v === 'number' ? v : 500,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+              </SimpleGrid>
+
+              <Divider label="Уценка за следы носки и износ аккумулятора" labelPosition="left" />
+
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                <SafeNumberInput
+                  label="Хорошее сост. (от Б/У розницы), −%"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={rulesDraft.good_discount_pct}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      good_discount_pct: typeof v === 'number' ? v : 5,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="Хорошее сост. (от прайса скупки), −%"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={rulesDraft.reference_good_discount_pct}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      reference_good_discount_pct: typeof v === 'number' ? v : 10,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+                <SafeNumberInput
+                  label="Износ АКБ 85–89%, −%"
+                  min={0}
+                  max={35}
+                  step={1}
+                  value={rulesDraft.battery_85_discount_pct}
+                  onChange={(v) => {
+                    setRulesDraft((p) => ({
+                      ...p,
+                      battery_85_discount_pct: typeof v === 'number' ? v : 5,
+                    }));
+                    setRulesDirty(true);
+                  }}
+                />
+              </SimpleGrid>
+
+              <Group justify="flex-end">
+                <Button
+                  color="blue"
+                  leftSection={<Save size={15} />}
+                  loading={saveSettingsMutation.isPending}
+                  onClick={() => void handleSaveRules()}
+                >
+                  Сохранить правила оценки
+                </Button>
+              </Group>
+            </Stack>
+          </Paper>
+        </Tabs.Panel>
+
+        {/* ВКЛАДКА 3: ИНДИВИДУАЛЬНЫЕ ВЫЧЕТЫ ПО МОДЕЛЯМ */}
+        <Tabs.Panel value="advanced">
+          <Paper p="md" style={paperStyle}>
+            <Stack gap="sm">
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Box>
+                  <Text fw={700} size="md">
+                    Индивидуальные коэффициенты и стоимость замены АКБ / ремонта по линейкам
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    Если поле пустое — применяется общее базовое правило. Заполненные суммы вычитаются при износе АКБ &lt; 85% или дефектах.
+                  </Text>
+                </Box>
+                <Button
+                  color="blue"
+                  size="sm"
+                  leftSection={<Save size={15} />}
+                  loading={saveAdvancedMutation.isPending}
+                  onClick={() => void handleSaveAdvanced()}
+                >
+                  Сохранить вычеты
+                </Button>
+              </Group>
+
+              <TextInput
+                size="sm"
+                placeholder="Фильтр линейки (iPhone 15 Pro, iPhone 16)…"
+                leftSection={<Search size={16} color="#2563EB" />}
+                value={advSearch}
+                onChange={(e) => setAdvSearch(e.currentTarget.value)}
+              />
+
+              <Box style={{ overflowX: 'auto' }}>
+                <Table withTableBorder highlightOnHover>
                   <Table.Thead>
                     <Table.Tr>
-                      <Table.Th>Модель / память</Table.Th>
-                      <Table.Th>Автооценка</Table.Th>
-                      <Table.Th>Цена в боте</Table.Th>
-                      <Table.Th style={{ width: 170 }}>Ручная цена, ₽</Table.Th>
-                      <Table.Th>Действия</Table.Th>
+                      <Table.Th>Линейка iPhone</Table.Th>
+                      <Table.Th style={{ width: 170 }}>Свой % от рынка</Table.Th>
+                      <Table.Th style={{ width: 190 }}>Вычет замены АКБ, ₽</Table.Th>
+                      <Table.Th style={{ width: 190 }}>Базовый вычет ремонта, ₽</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {pagedRows.map((row) => {
-                      const draftVal =
-                        manualDrafts[row.key] !== undefined
-                          ? manualDrafts[row.key]
-                          : (row.manual ?? '');
-                      const isExp = Boolean(expandedKeys[row.key]);
-                      return (
-                        <Fragment key={row.key}>
-                          <Table.Tr>
-                            <Table.Td>
-                              <Text fw={700} size="sm">
-                                {row.model}
-                              </Text>
-                              <Text size="xs" c="dimmed">
-                                {formatBotMemoryLabel(row.memory)}
-                              </Text>
-                            </Table.Td>
-                            <Table.Td className="tabular-nums">{formatRub(row.automatic)}</Table.Td>
-                            <Table.Td>
-                              <Text fw={800} size="sm" className="tabular-nums">
-                                {formatRub(row.effective)}
-                              </Text>
-                              <Text size="xs" c={row.manual !== null ? 'indigo.7' : 'dimmed'}>
-                                {row.effective != null
-                                  ? TRADEIN_KIND_LABELS[row.kind || ''] || 'Автооценка'
-                                  : 'Оценка менеджером'}
-                              </Text>
-                            </Table.Td>
-                            <Table.Td>
-                              <SafeNumberInput
-                                size="xs"
-                                placeholder="Авто"
-                                min={500}
-                                max={500000}
-                                step={500}
-                                value={draftVal}
-                                onChange={(v) =>
-                                  setManualDrafts((prev) => ({
-                                    ...prev,
-                                    [row.key]: typeof v === 'number' ? v : '',
-                                  }))
-                                }
-                              />
-                            </Table.Td>
-                            <Table.Td>
-                              <Group gap={6} wrap="nowrap">
-                                <Button
-                                  size="xs"
-                                  color="blue"
-                                  disabled={draftVal === ''}
-                                  loading={saveTradeInMutation.isPending}
-                                  onClick={() =>
-                                    typeof draftVal === 'number' &&
-                                    void handleSaveManualPrice(row, draftVal)
-                                  }
-                                >
-                                  Сохранить
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  variant="default"
-                                  disabled={row.manual === null}
-                                  onClick={() => void handleSaveManualPrice(row, null)}
-                                  leftSection={<RotateCcw size={12} />}
-                                >
-                                  Сброс
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  variant="light"
-                                  color="gray"
-                                  rightSection={
-                                    isExp ? <ChevronUp size={13} /> : <ChevronDown size={13} />
-                                  }
-                                  onClick={() =>
-                                    setExpandedKeys((prev) => ({ ...prev, [row.key]: !isExp }))
-                                  }
-                                >
-                                  Источники
-                                </Button>
-                              </Group>
-                            </Table.Td>
-                          </Table.Tr>
-                          {isExp && (
-                            <Table.Tr style={{ backgroundColor: '#F8FAFC' }}>
-                              <Table.Td colSpan={5} p="sm">
-                                {renderRowSourcesBreakdown(row)}
-                              </Table.Td>
-                            </Table.Tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
+                    {(advancedQuery.data?.models ?? [])
+                      .filter((m) =>
+                        advSearch.trim()
+                          ? m.toLowerCase().includes(advSearch.trim().toLowerCase())
+                          : true,
+                      )
+                      .map((modelName) => (
+                        <Table.Tr key={modelName}>
+                          <Table.Td fw={600}>{modelName}</Table.Td>
+                          <Table.Td>
+                            <SafeNumberInput
+                              size="xs"
+                              placeholder="По правилу"
+                              min={40}
+                              max={99}
+                              value={advPercentDraft[modelName] ?? ''}
+                              onChange={(v) => {
+                                setAdvPercentDraft((p) => ({ ...p, [modelName]: v }));
+                                setAdvDirty(true);
+                              }}
+                            />
+                          </Table.Td>
+                          <Table.Td>
+                            <SafeNumberInput
+                              size="xs"
+                              placeholder="Авто"
+                              min={0}
+                              step={500}
+                              thousandSeparator=" "
+                              value={advBatteryDraft[modelName] ?? ''}
+                              onChange={(v) => {
+                                setAdvBatteryDraft((p) => ({ ...p, [modelName]: v }));
+                                setAdvDirty(true);
+                              }}
+                            />
+                          </Table.Td>
+                          <Table.Td>
+                            <SafeNumberInput
+                              size="xs"
+                              placeholder="Авто"
+                              min={0}
+                              step={500}
+                              thousandSeparator=" "
+                              value={advRepairDraft[modelName] ?? ''}
+                              onChange={(v) => {
+                                setAdvRepairDraft((p) => ({ ...p, [modelName]: v }));
+                                setAdvDirty(true);
+                              }}
+                            />
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
                   </Table.Tbody>
                 </Table>
-              </ScrollArea>
+              </Box>
+            </Stack>
+          </Paper>
+        </Tabs.Panel>
+
+        {/* ВКЛАДКА 4: ИСТОЧНИКИ РЫНКА (9 ИСТОЧНИКОВ) */}
+        <Tabs.Panel value="sources">
+          <Paper p="md" style={paperStyle}>
+            <Stack gap="md">
+              <Group justify="space-between" align="center" wrap="wrap">
+                <Box>
+                  <Text fw={700} size="md">
+                    Подключённые рыночные источники выкупа и Б/У витрин
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    Автоматический сбор и кросс-проверка цен каждые 6 часов. Устаревшие записи старше 24 часов исключаются из расчёта.
+                  </Text>
+                </Box>
+                <Badge variant="light" color="teal" size="lg" className="tabular-nums">
+                  Доступно: {activeSourcesCount} из {sourceEntries.length}
+                </Badge>
+              </Group>
+
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="sm">
+                {sourceEntries.map((src) => {
+                  const hasError = Boolean(src.health.error);
+                  const count = src.health.count ?? 0;
+                  return (
+                    <Paper
+                      key={src.key}
+                      p="sm"
+                      style={{
+                        borderRadius: 10,
+                        backgroundColor: '#F8FAFC',
+                        border: '1px solid #E2E8F0',
+                      }}
+                    >
+                      <Group justify="space-between" align="flex-start" wrap="nowrap">
+                        <Box style={{ minWidth: 0 }}>
+                          <Text size="sm" fw={700} lineClamp={1}>
+                            {src.title}
+                          </Text>
+                          <Text size="11px" c="dimmed" mt={2} className="tabular-nums">
+                            Проверен: {formatMskDateTime(src.health.checked_at)}
+                          </Text>
+                        </Box>
+                        <Badge
+                          size="xs"
+                          variant="light"
+                          color={hasError ? 'red' : count > 0 ? 'teal' : 'gray'}
+                        >
+                          {hasError ? 'Ошибка' : 'Доступен'}
+                        </Badge>
+                      </Group>
+
+                      <Group justify="space-between" mt="xs">
+                        <Text size="xs" c="dimmed">
+                          Найдено цен моделей:
+                        </Text>
+                        <Text size="sm" fw={800} className="tabular-nums">
+                          {count}
+                        </Text>
+                      </Group>
+                      {src.health.error && (
+                        <Text size="11px" c="red.7" mt={4} lineClamp={2}>
+                          {src.health.error}
+                        </Text>
+                      )}
+                    </Paper>
+                  );
+                })}
+              </SimpleGrid>
+            </Stack>
+          </Paper>
+        </Tabs.Panel>
+      </Tabs>
+
+      {/* Правая шторка SafeDrawer: детальная карточка модели по 9 источникам и состояниям */}
+      <SafeDrawer
+        opened={Boolean(selectedDrawerRow)}
+        onClose={() => setSelectedDrawerRowKey(null)}
+        position="right"
+        size="md"
+        title={
+          <Text fw={700} size="sm">
+            {selectedDrawerRow
+              ? `${selectedDrawerRow.model} ${formatBotMemoryLabel(selectedDrawerRow.memory)}`
+              : 'Источники оценки модели'}
+          </Text>
+        }
+      >
+        {selectedDrawerRow && (
+          <Stack gap="md">
+            <SimpleGrid cols={3} spacing="xs">
+              <Paper p="xs" style={paperStyle}>
+                <Text size="11px" c="dimmed">
+                  Отличное (95–100%)
+                </Text>
+                <Text size="sm" fw={800} c="teal.8" className="tabular-nums">
+                  {formatRub(selectedDrawerRow.effective)}
+                </Text>
+              </Paper>
+              <Paper p="xs" style={paperStyle}>
+                <Text size="11px" c="dimmed">
+                  Хорошее сост.
+                </Text>
+                <Text size="sm" fw={700} className="tabular-nums">
+                  {selectedDrawerRow.effective
+                    ? formatRub(
+                        Math.round(
+                          (selectedDrawerRow.effective *
+                            (100 -
+                              (selectedDrawerRow.kind === 'buyback_reference'
+                                ? rulesDraft.reference_good_discount_pct
+                                : rulesDraft.good_discount_pct))) /
+                            100 /
+                            500,
+                        ) * 500,
+                      )
+                    : '—'}
+                </Text>
+              </Paper>
+              <Paper p="xs" style={paperStyle}>
+                <Text size="11px" c="dimmed">
+                  АКБ 85–89%
+                </Text>
+                <Text size="sm" fw={700} className="tabular-nums">
+                  {selectedDrawerRow.effective
+                    ? formatRub(
+                        Math.round(
+                          (selectedDrawerRow.effective *
+                            (100 - rulesDraft.battery_85_discount_pct)) /
+                            100 /
+                            500,
+                        ) * 500,
+                      )
+                    : '—'}
+                </Text>
+              </Paper>
+            </SimpleGrid>
+
+            {selectedDrawerRow.crmUsed && selectedDrawerRow.crmUsed.usedQty > 0 && (
+              <Alert color="teal" variant="light" py="xs">
+                <Text size="xs">
+                  На складах CRM сейчас в наличии <b>{selectedDrawerRow.crmUsed.usedQty} шт.</b> Б/У этой модификации (средняя цена витрины:{' '}
+                  <b>{formatRub(selectedDrawerRow.crmUsed.avgRetailPrice)}</b>).
+                </Text>
+              </Alert>
             )}
 
-            <Group justify="space-between" align="center" pt="xs">
-              <Text size="xs" c="dimmed" className="tabular-nums">
-                {filteredRows.length > 0
-                  ? `${page * MODELS_PAGE_SIZE + 1}–${Math.min((page + 1) * MODELS_PAGE_SIZE, filteredRows.length)} из ${filteredRows.length}`
-                  : '0 поз.'}
-              </Text>
-              <Group gap="xs">
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={page === 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                >
-                  Назад
-                </Button>
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={(page + 1) * MODELS_PAGE_SIZE >= filteredRows.length}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Далее
-                </Button>
-              </Group>
-            </Group>
-          </Stack>
-        </Paper>
-      )}
-
-      {/* 2. ПРАВИЛА ОЦЕНКИ ВЫКУПА */}
-      {activeTab === 'rules' && (
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Stack gap="md">
-            <Group justify="space-between" align="center" wrap="wrap">
-              <Box>
-                <Text fw={700} size="md">
-                  Формулы и поправки оценки выкупа Б/У устройств
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Применяются мгновенно в Telegram-калькуляторе и никогда не превышают текущую розничную цену iCase.
-                </Text>
-              </Box>
-              {rulesDirty && (
-                <Badge color="orange" variant="light">
-                  Есть несохранённые изменения
-                </Badge>
-              )}
-            </Group>
-
-            <Switch
-              checked={rulesDraft.enabled}
-              onChange={(e) => {
-                setRulesDraft((prev) => ({ ...prev, enabled: e.currentTarget.checked }));
-                setRulesDirty(true);
-              }}
-              color="teal"
-              label="Автоматическая оценка и ручные цены выкупа включены в боте"
-            />
-
-            <Divider color="#E2E8F0" label="1. Расчёт от розничных цен Б/У рынка" />
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <SafeNumberInput
-                label="Процент выкупа от розницы Б/У, %"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.retail_percent}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    retail_percent: typeof v === 'number' ? v : 85,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Минимальная прибыль, ₽"
-                min={0}
-                max={100000}
-                step={500}
-                value={rulesDraft.min_profit_rub}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    min_profit_rub: typeof v === 'number' ? v : 3000,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Страховой резерв, ₽"
-                min={0}
-                max={100000}
-                step={500}
-                value={rulesDraft.retail_reserve_rub}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    retail_reserve_rub: typeof v === 'number' ? v : 1500,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-            </SimpleGrid>
-
-            <Divider color="#E2E8F0" label="2. Расчёт от прайсов выкупа Trade-in конкурентов" />
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <SafeNumberInput
-                label="Процент выкупа (2+ источника), %"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.reference_percent}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    reference_percent: typeof v === 'number' ? v : 92,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Процент выкупа (1 источник), %"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.single_reference_percent}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    single_reference_percent: typeof v === 'number' ? v : 85,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Резерв к прайсу выкупа, ₽"
-                min={0}
-                max={100000}
-                step={500}
-                value={rulesDraft.reference_reserve_rub}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    reference_reserve_rub: typeof v === 'number' ? v : 500,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-            </SimpleGrid>
-
-            <Divider color="#E2E8F0" label="3. Скидки на состояние и износ АКБ" />
-            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-              <SafeNumberInput
-                label="Хорошее состояние (от розницы), −%"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.good_discount_pct}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    good_discount_pct: typeof v === 'number' ? v : 5,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Хорошее состояние (от прайса выкупа), −%"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.reference_good_discount_pct}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    reference_good_discount_pct: typeof v === 'number' ? v : 10,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-              <SafeNumberInput
-                label="Ёмкость АКБ 85–89%, −%"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={rulesDraft.battery_85_discount_pct}
-                onChange={(v) => {
-                  setRulesDraft((p) => ({
-                    ...p,
-                    battery_85_discount_pct: typeof v === 'number' ? v : 5,
-                  }));
-                  setRulesDirty(true);
-                }}
-              />
-            </SimpleGrid>
-
-            <Text size="xs" c="dimmed">
-              При ремонте, видимых дефектах или ёмкости АКБ ниже 85% бот автоматически переводит заявку на живую диагностику мастера.
-            </Text>
-
-            <Group justify="flex-end">
-              <Button
-                color="blue"
-                leftSection={<Save size={16} />}
-                loading={saveTradeInMutation.isPending}
-                onClick={() => void handleSaveRules()}
-              >
-                Сохранить правила оценки
-              </Button>
-            </Group>
-          </Stack>
-        </Paper>
-      )}
-
-      {/* 3. ИСТОЧНИКИ РЫНКА */}
-      {activeTab === 'sources' && (
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Stack gap="md">
-            <Group justify="space-between" align="center" wrap="wrap">
-              <Box>
-                <Text fw={700} size="md">
-                  Подключённые источники рынка Б/У и прайсов Trade-in
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Автоматический обход каждые 6 часов. Котировки старше 24 часов исключаются из расчёта.
-                </Text>
-              </Box>
-              <Button
-                size="xs"
-                variant="light"
-                color="teal"
-                leftSection={<RefreshCw size={14} />}
-                loading={refreshSourcesMutation.isPending || Boolean(data?.refreshing)}
-                onClick={() => void refreshSourcesMutation.mutateAsync()}
-              >
-                Обновить сейчас
-              </Button>
-            </Group>
-
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="sm">
-              {Object.entries(data?.sources ?? {}).map(([srcKey, srcName]) => {
-                const st = data?.source_status?.[srcKey];
-                const lastChecked =
-                  st?.checked_at ||
-                  Object.values(st?.pages ?? {})
-                    .map((p) => p.checked_at)
-                    .filter(Boolean)
-                    .sort()
-                    .at(-1);
-                const hasError = Boolean(st?.error);
-                const count = Number(st?.count ?? 0);
-
-                return (
-                  <Paper key={srcKey} p="sm" radius="md" style={subtleCardStyle}>
-                    <Group justify="space-between" align="center">
-                      <Text fw={700} size="sm">
-                        {srcName}
-                      </Text>
-                      <Badge
-                        size="sm"
-                        variant="light"
-                        color={hasError ? 'red' : count > 0 ? 'teal' : 'gray'}
-                      >
-                        {hasError ? 'Сбой' : count > 0 ? 'Доступен' : 'Нет данных'}
-                      </Badge>
-                    </Group>
-                    <Group justify="space-between" mt="xs">
-                      <Text size="xs" fw={600} className="tabular-nums">
-                        {count} цен
-                      </Text>
-                      <Text size="xs" c="dimmed" className="tabular-nums">
-                        {formatMskDateTime(lastChecked)}
-                      </Text>
-                    </Group>
-                  </Paper>
-                );
-              })}
-            </SimpleGrid>
-          </Stack>
-        </Paper>
-      )}
-
-      {/* 4. ИНДИВИДУАЛЬНЫЕ УСЛОВИЯ МОДЕЛЕЙ */}
-      {activeTab === 'advanced' && (
-        <Paper p="md" radius="md" style={cardStyle}>
-          <Stack gap="md">
             <Box>
-              <Text fw={700} size="md">
-                Индивидуальные коэффициенты и резервы по моделям
+              <Text size="xs" fw={700} mb={6}>
+                Цены в рыночных источниках ({selectedDrawerRow.sourcesCount})
               </Text>
-              <Text size="xs" c="dimmed">
-                Позволяет задать особый процент выкупа или фиксированный вычет на замену аккумулятора (&lt; 85%) и предыдущий ремонт для конкретной линейки iPhone. Пустые поля оставляют общую формулу.
-              </Text>
+              {selectedDrawerRow.sourcesCount === 0 ? (
+                <Text size="xs" c="dimmed">
+                  По этой модификации пока нет активных котировок в источниках.
+                </Text>
+              ) : (
+                <Stack gap={6}>
+                  {Object.entries(selectedDrawerRow.sources ?? {}).flatMap(([srcKey, offers]) =>
+                    (offers ?? []).map((off, idx) => (
+                      <Paper
+                        key={`${srcKey}-${idx}`}
+                        p="xs"
+                        style={{
+                          borderRadius: 8,
+                          backgroundColor: '#F8FAFC',
+                          border: '1px solid #E2E8F0',
+                        }}
+                      >
+                        <Group justify="space-between" align="center">
+                          <Box>
+                            <Text size="xs" fw={700}>
+                              {data?.sources?.[srcKey] || srcKey}
+                            </Text>
+                            <Text size="11px" c="dimmed">
+                              {TRADEIN_KIND_LABELS[off.kind] || off.kind}
+                              {off.sim ? ` · ${off.sim}` : ''}
+                              {off.battery ? ` · АКБ ${off.battery}%` : ''}
+                            </Text>
+                          </Box>
+                          <Stack gap={2} align="flex-end">
+                            <Text size="sm" fw={800} className="tabular-nums">
+                              {formatRub(off.price)}
+                            </Text>
+                            {off.good_price != null && (
+                              <Text size="11px" c="dimmed" className="tabular-nums">
+                                Хор.: {formatRub(off.good_price)}
+                              </Text>
+                            )}
+                          </Stack>
+                        </Group>
+                      </Paper>
+                    )),
+                  )}
+                </Stack>
+              )}
             </Box>
-
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-              <SafeSelect
-                label="Модель iPhone"
-                searchable
-                data={(advancedQuery.data?.models ?? []).map((m) => ({ value: m, label: m }))}
-                value={selectedAdvModel}
-                onChange={(v) => setSelectedAdvModel(v ?? '')}
-              />
-              <SafeNumberInput
-                label="Процент выкупа от рынка, %"
-                placeholder="Общий процент"
-                min={0}
-                max={100}
-                step={0.5}
-                decimalScale={1}
-                value={advPercent}
-                onChange={(v) => setAdvPercent(typeof v === 'number' ? v : '')}
-              />
-              <SafeNumberInput
-                label="Вычет на АКБ < 85%, ₽"
-                placeholder="Оценка менеджера"
-                min={0}
-                max={100000}
-                step={500}
-                value={advBatteryReserve}
-                onChange={(v) => setAdvBatteryReserve(typeof v === 'number' ? v : '')}
-              />
-              <SafeNumberInput
-                label="Вычет за прошлый ремонт, ₽"
-                placeholder="Оценка менеджера"
-                min={0}
-                max={100000}
-                step={500}
-                value={advRepairReserve}
-                onChange={(v) => setAdvRepairReserve(typeof v === 'number' ? v : '')}
-              />
-            </SimpleGrid>
-
-            <Group justify="flex-end">
-              <Button
-                color="blue"
-                leftSection={<Save size={16} />}
-                loading={saveAdvancedMutation.isPending}
-                disabled={!selectedAdvModel}
-                onClick={() => void handleSaveAdvancedModel()}
-              >
-                Сохранить условия модели
-              </Button>
-            </Group>
           </Stack>
-        </Paper>
-      )}
+        )}
+      </SafeDrawer>
     </Stack>
   );
 }
-
-export default TradeInBotPage;

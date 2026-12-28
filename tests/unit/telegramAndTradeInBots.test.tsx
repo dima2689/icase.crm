@@ -314,9 +314,8 @@ describe('Нативные разделы «Telegram-бот» и «Trade-in · �
       expect(screen.getByTestId('telegram-bot-page')).toHaveTextContent('@iCase52');
     });
 
-    // Переключаемся на вкладку «Цены и наценка» и активируем конкурентную подстройку в 1 клик
-    const smartTabBtn = screen.getByRole('button', { name: /Цены и наценка/i });
-    fireEvent.click(smartTabBtn);
+    // По умолчанию открыта нативная вкладка Mantine Tabs «Цены и наценка» с MantineReactTable
+    expect(screen.getByRole('tab', { name: /Цены и наценка/i })).toHaveAttribute('aria-selected', 'true');
 
     const enableBtn = await screen.findByRole('button', { name: /Включить \(−500 ₽ к рынку\)/i });
     fireEvent.click(enableBtn);
@@ -365,8 +364,8 @@ describe('Нативные разделы «Telegram-бот» и «Trade-in · �
       expect(screen.getByTestId('tradein-bot-page')).toHaveTextContent('iPhone 15 Pro');
     });
 
-    // Открываем вкладку «Источники (9)» и проверяем отображение Айфомании и RepairMyApple
-    const sourcesTab = screen.getByRole('button', { name: /Источники рынка/i });
+    // Открываем нативную вкладку Mantine Tabs «Источники рынка (9)» и проверяем Айфоманию и RepairMyApple
+    const sourcesTab = screen.getByRole('tab', { name: /Источники рынка/i });
     fireEvent.click(sourcesTab);
 
     await waitFor(() => {
