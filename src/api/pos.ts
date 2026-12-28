@@ -3,6 +3,11 @@ import {
   recordPosSaleManualSerials,
 } from '../services/posSerialPromptConfig';
 import { normalizeCatalogCategoryLabel } from '../utils/categoryLabel';
+import {
+  classifyOutboxServerError,
+  invokeIdempotentRpcWithOutbox,
+  type OutboxDeferredCustomer,
+} from '../services/offlineOutbox';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { encodePreorderNote, parsePreorderNote } from './preorders';
 import { triggerWooSyncInBackground } from './woo';
@@ -89,8 +94,15 @@ export async function fetchStores(): Promise<StorePoint[]> {
   return ((data as RawPointRow[]) ?? []).map(mapPointRow);
 }
 
+export const POS_SHOP_SETTINGS_COLUMNS =
+  'shop_name,city,address,phone,inn,require_shift,receipt_footer,device_warranty_months';
+
 export async function fetchShopSettings(): Promise<ShopSettings> {
-  const { data, error } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+  const { data, error } = await supabase
+    .from('settings')
+    .select(POS_SHOP_SETTINGS_COLUMNS)
+    .limit(1)
+    .maybeSingle();
   if (error) throw mapBackendError(error, 'settings');
   const row = (data ?? {}) as Record<string, unknown>;
   return {
@@ -440,33 +452,53 @@ export async function lookupCustomerByPhone(phoneInput: string): Promise<Custome
 async function resolveOrCreateCustomer(
   phoneInput: string,
   nameInput: string,
-): Promise<string | null> {
+): Promise<{ customerId: string | null; deferredCustomer: OutboxDeferredCustomer | null }> {
   const key = extractPhone10(phoneInput);
   const trimmedName = nameInput.trim();
-  if (!key && !trimmedName) return null;
-
-  if (key.length === 10) {
-    const existing = await lookupCustomerByPhone(key);
-    if (existing) {
-      if (trimmedName && (!existing.name || existing.name === 'Без имени')) {
-        await supabase.from('customers').update({ name: trimmedName }).eq('id', existing.id);
-      }
-      return existing.id;
-    }
+  if (!key && !trimmedName) {
+    return { customerId: null, deferredCustomer: null };
   }
 
-  const { data, error } = await supabase
-    .from('customers')
-    .insert({
-      name: trimmedName || 'Без имени',
-      phone: key.length === 10 ? key : null,
-      source: 'Магазин',
-    })
-    .select('id')
-    .single();
+  try {
+    if (key.length === 10) {
+      const existing = await lookupCustomerByPhone(key);
+      if (existing) {
+        if (trimmedName && (!existing.name || existing.name === 'Без имени')) {
+          await supabase.from('customers').update({ name: trimmedName }).eq('id', existing.id);
+        }
+        return { customerId: existing.id, deferredCustomer: null };
+      }
+    }
 
-  if (error) throw mapBackendError(error, 'customers');
-  return String((data as { id: string }).id);
+    const { data, error } = await supabase
+      .from('customers')
+      .insert({
+        name: trimmedName || 'Без имени',
+        phone: key.length === 10 ? key : null,
+        source: 'Магазин',
+      })
+      .select('id')
+      .single();
+
+    if (error) {
+      if (classifyOutboxServerError(error).category === 'network') {
+        return {
+          customerId: null,
+          deferredCustomer: { phone: key, name: trimmedName },
+        };
+      }
+      throw mapBackendError(error, 'customers');
+    }
+    return { customerId: String((data as { id: string }).id), deferredCustomer: null };
+  } catch (err) {
+    if (classifyOutboxServerError(err).category === 'network') {
+      return {
+        customerId: null,
+        deferredCustomer: { phone: key, name: trimmedName },
+      };
+    }
+    throw err;
+  }
 }
 
 export async function createPosSale(
@@ -480,7 +512,11 @@ export async function createPosSale(
     throw new Error('Откройте кассовую смену перед оформлением продажи');
   }
 
-  const customerId = await resolveOrCreateCustomer(input.customerPhone, input.customerName);
+  const { customerId, deferredCustomer } = await resolveOrCreateCustomer(
+    input.customerPhone,
+    input.customerName,
+  );
+  const saleOutboxTitle = `Продажа на сумму ${Math.round(input.total)} ₽`;
   const canOverrideCatalogPriceDirectly = checkPermissionForStaff(staff, 'canManageStock');
 
   const pItems = input.items.map((item) => {
@@ -549,11 +585,17 @@ export async function createPosSale(
 
   if (poCtx) {
     // Проверяем актуальный статус предзаказа в БД (на случай авто-резерва при приёмке)
-    const { data: livePo } = await supabase
-      .from('preorders')
-      .select('id,num,status,price,unit_id,product_id,note')
-      .eq('id', poCtx.preorderId)
-      .maybeSingle();
+    let livePo: unknown = null;
+    try {
+      const poRes = await supabase
+        .from('preorders')
+        .select('id,num,status,price,unit_id,product_id,note')
+        .eq('id', poCtx.preorderId)
+        .maybeSingle();
+      livePo = poRes.data ?? null;
+    } catch {
+      livePo = null;
+    }
 
     const liveStatus = String((livePo as { status?: string } | null)?.status ?? poCtx.dbStatus);
     const livePoPrice = Number((livePo as { price?: number } | null)?.price ?? poCtx.agreedPrice);
@@ -611,12 +653,18 @@ export async function createPosSale(
             p_tradein_amount: 0,
             p_tradein_imei: null,
           };
-          const { data: extraUuid, error: extraErr } = await supabase.rpc('create_pos_sale_once', {
-            p_request: input.requestId,
-            p_point: input.point.id,
-            p_shift: input.shiftId,
-            p: extraPayload,
-            p_bonus: 0,
+          const { data: extraUuid, error: extraErr } = await invokeIdempotentRpcWithOutbox<string>({
+            requestId: input.requestId,
+            rpcName: 'create_pos_sale_once',
+            title: saleOutboxTitle,
+            deferredCustomer,
+            args: {
+              p_request: input.requestId,
+              p_point: input.point.id,
+              p_shift: input.shiftId,
+              p: extraPayload,
+              p_bonus: 0,
+            },
           });
           if (extraErr) throw mapBackendError(extraErr, 'create_pos_sale_once');
           saleId = String(extraUuid ?? saleId);
@@ -657,12 +705,18 @@ export async function createPosSale(
         p_tradein_imei: !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
       };
 
-      const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
-        p_request: input.requestId,
-        p_point: input.point.id,
-        p_shift: input.shiftId,
-        p: payload,
-        p_bonus: 0,
+      const { data: saleUuid, error } = await invokeIdempotentRpcWithOutbox<string>({
+        requestId: input.requestId,
+        rpcName: 'create_pos_sale_once',
+        title: saleOutboxTitle,
+        deferredCustomer,
+        args: {
+          p_request: input.requestId,
+          p_point: input.point.id,
+          p_shift: input.shiftId,
+          p: payload,
+          p_bonus: 0,
+        },
       });
       if (error) throw mapBackendError(error, 'create_pos_sale_once');
       saleId = String(saleUuid ?? '');
@@ -704,12 +758,18 @@ export async function createPosSale(
       p_tradein_imei: !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
     };
 
-    const { data: saleUuid, error } = await supabase.rpc('create_pos_sale_once', {
-      p_request: input.requestId,
-      p_point: input.point.id,
-      p_shift: input.shiftId,
-      p: payload,
-      p_bonus: 0,
+    const { data: saleUuid, error } = await invokeIdempotentRpcWithOutbox<string>({
+      requestId: input.requestId,
+      rpcName: 'create_pos_sale_once',
+      title: saleOutboxTitle,
+      deferredCustomer,
+      args: {
+        p_request: input.requestId,
+        p_point: input.point.id,
+        p_shift: input.shiftId,
+        p: payload,
+        p_bonus: 0,
+      },
     });
 
     if (error) throw mapBackendError(error, 'create_pos_sale_once');

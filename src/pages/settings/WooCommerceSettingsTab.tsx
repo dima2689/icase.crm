@@ -64,7 +64,12 @@ import {
   testWordPressMediaAccess,
   type WpMediaAccessCheckResult,
 } from '../../services/woocommerce/wpMediaConfig';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabaseConfig } from '../../api/client';
+import {
+  fetchExtProxyStatusAsync,
+  saveExtProxySecretsAsync,
+} from '../../utils/extProxyAuth';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 export interface WooCommerceSettingsTabProps {
@@ -88,8 +93,15 @@ function generateRandomSecretHex(): string {
 export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
   const perms = usePermissions(staff);
   const canManage = perms.canManageSettings;
+  const queryClient = useQueryClient();
 
   const adminQuery = useWooAdminState(canManage);
+  const extProxyStatusQuery = useQuery({
+    queryKey: ['extProxyStatus'],
+    queryFn: fetchExtProxyStatusAsync,
+    enabled: canManage && supabaseConfig.isConfigured,
+    staleTime: 60_000,
+  });
   const saveSettingsMutation = useSaveWooSettings();
   const testConnectionMutation = useTestWooConnection();
   const fullSyncMutation = useRunFullWooSync();
@@ -131,12 +143,21 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
 
   const wpMediaConfigured = useMemo(
     () =>
-      isWpMediaConfigured({
-        siteUrl: siteUrl.trim() || adminQuery.data?.config?.siteUrl || '',
-        wpUsername,
-        wpAppPassword,
-      }),
-    [siteUrl, adminQuery.data?.config?.siteUrl, wpUsername, wpAppPassword],
+      isWpMediaConfigured(
+        {
+          siteUrl: siteUrl.trim() || adminQuery.data?.config?.siteUrl || '',
+          wpUsername,
+          wpAppPassword,
+        },
+        extProxyStatusQuery.data ?? null,
+      ),
+    [
+      siteUrl,
+      adminQuery.data?.config?.siteUrl,
+      wpUsername,
+      wpAppPassword,
+      extProxyStatusQuery.data,
+    ],
   );
 
   const allUnmatchedItems: WooUnmatchedProductItem[] = useMemo(
@@ -192,6 +213,14 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
     }
 
     try {
+      const effectiveSiteUrl = siteUrl.trim() || adminQuery.data?.config?.siteUrl || '';
+      if (wpUsername.trim() && wpAppPassword.trim()) {
+        await saveExtProxySecretsAsync({
+          siteUrl: effectiveSiteUrl,
+          wpUsername: wpUsername.trim(),
+          wpAppPassword: wpAppPassword.trim(),
+        });
+      }
       await saveSettingsMutation.mutateAsync({
         siteUrl: siteUrl.trim(),
         consumerKey: consumerKey.trim() || undefined,
@@ -200,6 +229,7 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
         syncEnabled,
         ordersEnabled,
       });
+      void queryClient.invalidateQueries({ queryKey: ['extProxyStatus'] });
       setConsumerKey('');
       setConsumerSecret('');
       setWebhookSecret('');
@@ -224,6 +254,14 @@ export function WooCommerceSettingsTab({ staff }: WooCommerceSettingsTabProps) {
     const effectiveSiteUrl = siteUrl.trim() || adminQuery.data?.config?.siteUrl || '';
     setWpMediaTesting(true);
     try {
+      if (supabaseConfig.isConfigured && wpUsername.trim() && wpAppPassword.trim()) {
+        await saveExtProxySecretsAsync({
+          siteUrl: effectiveSiteUrl,
+          wpUsername: wpUsername.trim(),
+          wpAppPassword: wpAppPassword.trim(),
+        });
+        void queryClient.invalidateQueries({ queryKey: ['extProxyStatus'] });
+      }
       const result = await testWordPressMediaAccess({
         siteUrl: effectiveSiteUrl,
         wpUsername: wpUsername.trim(),

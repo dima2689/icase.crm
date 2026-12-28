@@ -1,9 +1,14 @@
+import { supabaseConfig } from '../../api/client';
 import { isClientSecretAccessBlocked } from '../../utils/clientSecretHygiene';
 import {
+  EXT_PROXY_STATUS_UPDATED_EVENT,
   bootstrapOwnerExtProxySecretsOnce,
+  fetchExtProxyStatusAsync,
+  getCachedExtProxyStatus,
   getExtProxyAuthHeaders,
   isServerExtProxyPreferred,
   syncExtProxySecretsToServer,
+  type ExtProxyServerStatus,
 } from '../../utils/extProxyAuth';
 import { useEffect, useState } from 'react';
 
@@ -46,9 +51,40 @@ export function isExtProxyDefaultEnabled(): boolean {
 }
 
 /**
+ * Извлекает структурированное JSON-сообщение об ошибке `{ "error": "..." }` от серверного прокси `site-sync` (`/ext/*`).
+ */
+export function extractExtProxyJsonError(res: Response, rawText: string): string | null {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith('{') && !ct.includes('application/json')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+      return parsed.error.trim();
+    }
+  } catch {
+    // not JSON
+  }
+  return null;
+}
+
+/**
+ * Определяет, что серверный маршрут `/ext/*` активен, но на сервере ещё не сохранены ключи WordPress Media / WooCommerce (`HTTP 503`).
+ * В этом случае при наличии прямых локальных ключей в форме (`hasDirect`) клиент бесшовно тестирует / отправляет запрос напрямую,
+ * а при пустых локальных полях честно возвращает серверное сообщение вместо ложной ошибки «прокси Nginx не настроен».
+ */
+export function isExtProxyMissingServerSecrets(res: Response, rawText: string): boolean {
+  if (res.status !== 503) return false;
+  const errText = extractExtProxyJsonError(res, rawText);
+  return Boolean(errText && /Серверные ключи .* ещё не настроены/i.test(errText));
+}
+
+/**
  * Определяет, что ответ от относительного пути `/ext/*` означает отсутствие настроенного Nginx-прокси
- * (например, SPA вернула `index.html`, либо dev-сервер / старый прокси ответил `404`/`405`/`502`),
- * в отличие от настоящего JSON-ответа WordPress REST API (`{"code":"rest_..."}`).
+ * (например, SPA вернула `index.html`, либо dev-сервер / старый прокси ответил текстовым `404`/`405`/`502`),
+ * в отличие от настоящего JSON-ответа WordPress REST API (`{"code":"rest_..."}`) или прокси `site-sync` (`{"error":"..."}`).
  */
 export function isExtProxyRouteUnavailable(res: Response, rawText: string): boolean {
   const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -56,15 +92,24 @@ export function isExtProxyRouteUnavailable(res: Response, rawText: string): bool
   if (ct.includes('text/html') || /^<!doctype\s+html/i.test(trimmed) || /^<html/i.test(trimmed)) {
     return true;
   }
-  if (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503 || res.status === 504) {
+  if (
+    res.status === 404 ||
+    res.status === 405 ||
+    res.status === 502 ||
+    res.status === 503 ||
+    res.status === 504
+  ) {
     if (trimmed.startsWith('{')) {
       try {
         const parsed = JSON.parse(trimmed) as Record<string, unknown>;
         if (typeof parsed.code === 'string' && parsed.code.startsWith('rest_')) {
           return false;
         }
+        if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+          return false;
+        }
       } catch {
-        // not valid WP REST JSON
+        // not valid JSON
       }
     }
     return true;
@@ -204,12 +249,27 @@ export function hasDirectWpCredentials(cfg?: Partial<WpMediaClientConfig> | null
   );
 }
 
-export function isWpMediaConfigured(cfg?: Partial<WpMediaClientConfig> | null): boolean {
+/**
+ * Возвращает `true` строго тогда, когда либо заполнены локальные учётные данные (`siteUrl` + `wpUsername` + `wpAppPassword`),
+ * либо серверный прокси `/ext/wp-media` подтвердил наличие сохранённых ключей (`hasWpCredentials === true`).
+ */
+export function isWpMediaConfigured(
+  cfg?: Partial<WpMediaClientConfig> | null,
+  serverStatus?: Pick<ExtProxyServerStatus, 'hasWpCredentials'> | null,
+): boolean {
   const effective = cfg ?? loadWpMediaConfig();
-  if (effective.useServerProxy || isExtProxyDefaultEnabled()) {
+  if (hasDirectWpCredentials(effective)) {
     return true;
   }
-  return hasDirectWpCredentials(effective);
+  const resolvedServerStatus =
+    serverStatus !== undefined ? serverStatus : getCachedExtProxyStatus();
+  if (
+    (effective.useServerProxy || isExtProxyDefaultEnabled()) &&
+    resolvedServerStatus?.hasWpCredentials === true
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -232,10 +292,19 @@ export function translateWpRestError(err: unknown, status?: number, bodyMessage?
   const msg = String(bodyMessage || (err instanceof Error ? err.message : err) || '').trim();
   const lower = msg.toLowerCase();
 
-  if (status === 401 || lower.includes('rest_not_logged_in') || lower.includes('invalid_username') || lower.includes('incorrect_password')) {
+  if (
+    status === 401 ||
+    lower.includes('rest_not_logged_in') ||
+    lower.includes('invalid_username') ||
+    lower.includes('incorrect_password')
+  ) {
     return 'Ошибка авторизации WordPress (401): проверьте Логин WordPress и Пароль приложения.';
   }
-  if (status === 403 || lower.includes('rest_cannot_create') || lower.includes('rest_forbidden')) {
+  if (
+    status === 403 ||
+    lower.includes('rest_cannot_create') ||
+    lower.includes('rest_forbidden')
+  ) {
     return 'Доступ запрещён (403): у пользователя WordPress нет прав загрузки в Медиабиблиотеку или редактирования товаров WooCommerce.';
   }
   if (status === 404 || lower.includes('rest_no_route')) {
@@ -324,8 +393,11 @@ export async function testWordPressMediaAccess(
       try {
         const proxyAttempt = await probeEndpoint(EXT_WP_MEDIA_PROXY_BASE);
         if (!isExtProxyRouteUnavailable(proxyAttempt.res, proxyAttempt.rawText)) {
-          outcome = proxyAttempt;
-          usedProxy = true;
+          // Если на сервере ещё не сохранены ключи WP Media (503), но пользователь ввёл их в форме — проверяем напрямую
+          if (!(isExtProxyMissingServerSecrets(proxyAttempt.res, proxyAttempt.rawText) && hasDirect)) {
+            outcome = proxyAttempt;
+            usedProxy = true;
+          }
         }
       } catch {
         // Если локальный прокси недоступен и есть прямые ключи — ниже выполним fallback
@@ -389,7 +461,10 @@ export async function testWordPressMediaAccess(
     }
 
     if (!res.ok) {
-      const apiMsg = typeof parsed.message === 'string' ? parsed.message : '';
+      const apiMsg =
+        (typeof parsed.message === 'string' && parsed.message.trim()) ||
+        (typeof parsed.error === 'string' && parsed.error.trim()) ||
+        '';
       return {
         ok: false,
         siteUrl,
@@ -437,28 +512,41 @@ export async function testWordPressMediaAccess(
 export function useWpMediaConfig(): {
   config: WpMediaClientConfig;
   isConfigured: boolean;
+  serverStatus: ExtProxyServerStatus | null;
   updateConfig: (patch: Partial<WpMediaClientConfig>) => WpMediaClientConfig;
 } {
   const [config, setConfig] = useState<WpMediaClientConfig>(() => loadWpMediaConfig());
+  const [serverStatus, setServerStatus] = useState<ExtProxyServerStatus | null>(() =>
+    getCachedExtProxyStatus(),
+  );
 
   useEffect(() => {
     const refresh = () => setConfig(loadWpMediaConfig());
+    const refreshServer = () => setServerStatus(getCachedExtProxyStatus());
     const onStorage = (ev: StorageEvent) => {
       if (!ev.key || ev.key === WP_MEDIA_CONFIG_STORAGE_KEY) {
         refresh();
       }
     };
     window.addEventListener(WP_MEDIA_CONFIG_UPDATED_EVENT, refresh);
+    window.addEventListener(EXT_PROXY_STATUS_UPDATED_EVENT, refreshServer);
     window.addEventListener('storage', onStorage);
+
+    if (supabaseConfig.isConfigured && getCachedExtProxyStatus() === null) {
+      void fetchExtProxyStatusAsync();
+    }
+
     return () => {
       window.removeEventListener(WP_MEDIA_CONFIG_UPDATED_EVENT, refresh);
+      window.removeEventListener(EXT_PROXY_STATUS_UPDATED_EVENT, refreshServer);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   return {
     config,
-    isConfigured: isWpMediaConfigured(config),
+    serverStatus,
+    isConfigured: isWpMediaConfigured(config, serverStatus),
     updateConfig: (patch) => {
       const saved = saveWpMediaConfig(patch);
       setConfig(saved);

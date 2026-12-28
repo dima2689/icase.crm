@@ -11,6 +11,7 @@ import { isLikelyNetworkOfflineError } from '../utils/offlineCache';
 
 export const OFFLINE_OUTBOX_STORAGE_KEY = 'crm_offline_outbox_v1';
 export const OFFLINE_OUTBOX_UPDATED_EVENT = 'crm-offline-outbox-updated';
+export const OFFLINE_OUTBOX_FLUSHED_EVENT = 'crm-offline-outbox-flushed';
 
 export type OutboxItemStatus =
   | 'pending'
@@ -18,6 +19,11 @@ export type OutboxItemStatus =
   | 'paused_auth'
   | 'conflict'
   | 'failed';
+
+export interface OutboxDeferredCustomer {
+  phone: string;
+  name: string;
+}
 
 export interface OutboxOperationRecord {
   id: string;
@@ -48,6 +54,18 @@ export interface OfflineOutboxSnapshot {
 export type OutboxOperationExecutor = (
   item: OutboxOperationRecord,
 ) => Promise<unknown>;
+
+export class OfflineQueuedOperationError extends Error {
+  readonly queuedRecord: OutboxOperationRecord;
+
+  constructor(record: OutboxOperationRecord) {
+    super(
+      `Нет связи с сервером — операция «${record.title}» сохранена в офлайн-очередь и отправится автоматически при восстановлении интернета`,
+    );
+    this.name = 'OfflineQueuedOperationError';
+    this.queuedRecord = record;
+  }
+}
 
 const executorsByKind = new Map<string, OutboxOperationExecutor>();
 
@@ -229,17 +247,79 @@ export function registerOutboxExecutor(
   executorsByKind.set(kind, executor);
 }
 
+async function resolveDeferredCustomerOnline(
+  deferred: OutboxDeferredCustomer,
+): Promise<string | null> {
+  const cleanPhone = String(deferred.phone ?? '').replace(/\D/g, '').slice(-10);
+  const cleanName = String(deferred.name ?? '').trim();
+  if (!cleanPhone && !cleanName) return null;
+
+  if (cleanPhone.length === 10) {
+    const existing = await supabase
+      .from('customers')
+      .select('id,name')
+      .is('merged_into', null)
+      .eq('phone', cleanPhone)
+      .limit(1)
+      .maybeSingle();
+    if (!existing.error && existing.data) {
+      const row = existing.data as { id?: string; name?: string };
+      if (row.id) {
+        if (cleanName && (!row.name || row.name === 'Без имени')) {
+          await supabase.from('customers').update({ name: cleanName }).eq('id', row.id);
+        }
+        return String(row.id);
+      }
+    }
+  }
+
+  const inserted = await supabase
+    .from('customers')
+    .insert({
+      name: cleanName || 'Без имени',
+      phone: cleanPhone.length === 10 ? cleanPhone : null,
+      source: 'Магазин',
+    })
+    .select('id')
+    .single();
+  if (!inserted.error && inserted.data) {
+    return String((inserted.data as { id?: string }).id ?? '') || null;
+  }
+  return null;
+}
+
 // Стандартный универсальный исполнитель RPC-вызовов Supabase
 registerOutboxExecutor('supabase_rpc', async (item) => {
   const fnName = String(item.payload.rpcName ?? '').trim();
-  const rpcArgs =
+  const baseArgs =
     item.payload.args && typeof item.payload.args === 'object'
-      ? (item.payload.args as Record<string, unknown>)
+      ? { ...(item.payload.args as Record<string, unknown>) }
       : {};
   if (!fnName) {
     throw { status: 400, message: 'Не указано имя RPC-функции в офлайн-записи' };
   }
-  const { data, error } = await supabase.rpc(fnName, rpcArgs);
+
+  const rawDeferred = item.payload.deferredCustomer;
+  if (
+    fnName === 'create_pos_sale_once' &&
+    rawDeferred &&
+    typeof rawDeferred === 'object' &&
+    baseArgs.p &&
+    typeof baseArgs.p === 'object'
+  ) {
+    const innerP = { ...(baseArgs.p as Record<string, unknown>) };
+    if (!innerP.p_customer) {
+      const resolvedId = await resolveDeferredCustomerOnline(
+        rawDeferred as OutboxDeferredCustomer,
+      );
+      if (resolvedId) {
+        innerP.p_customer = resolvedId;
+        baseArgs.p = innerP;
+      }
+    }
+  }
+
+  const { data, error } = await supabase.rpc(fnName, baseArgs);
   if (error) {
     throw error;
   }
@@ -374,6 +454,49 @@ export function enqueueOutboxOperation(input: {
   persistOutboxToStorage();
   emitOutboxChange();
   return record;
+}
+
+/**
+ * Вызывает идемпотентный серверный RPC (`p_request`) и при обрыве связи / таймауте сети
+ * автоматически сохраняет операцию в `offlineOutbox` для гарантированной досылки с тем же `p_request`.
+ * Бизнес-ошибки (`400`/`409`/`P0001`) и ошибки прав (`401`/`403`) НЕ ставятся в очередь и возвращаются вызывающему коду.
+ */
+export async function invokeIdempotentRpcWithOutbox<T = unknown>(params: {
+  requestId: string;
+  rpcName: string;
+  args: Record<string, unknown>;
+  title: string;
+  deferredCustomer?: OutboxDeferredCustomer | null;
+}): Promise<{ data: T | null; error: unknown }> {
+  const buildQueueRecord = (): OutboxOperationRecord =>
+    enqueueOutboxOperation({
+      idempotencyKey: params.requestId,
+      kind: 'supabase_rpc',
+      title: params.title,
+      payload: {
+        rpcName: params.rpcName,
+        args: params.args,
+        ...(params.deferredCustomer ? { deferredCustomer: params.deferredCustomer } : {}),
+      },
+    });
+
+  try {
+    const res = await supabase.rpc(params.rpcName, params.args);
+    if (res.error && classifyOutboxServerError(res.error).category === 'network') {
+      const record = buildQueueRecord();
+      throw new OfflineQueuedOperationError(record);
+    }
+    return { data: (res.data as T | null) ?? null, error: res.error };
+  } catch (err) {
+    if (err instanceof OfflineQueuedOperationError) {
+      throw err;
+    }
+    if (classifyOutboxServerError(err).category === 'network') {
+      const record = buildQueueRecord();
+      throw new OfflineQueuedOperationError(record);
+    }
+    throw err;
+  }
 }
 
 export interface FlushOutboxOptions {
@@ -566,6 +689,16 @@ export async function flushOutbox(
     isFlushing = false;
     lastFlushAt = new Date().toISOString();
     emitOutboxChange();
+  }
+
+  if (sentCount > 0 && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(OFFLINE_OUTBOX_FLUSHED_EVENT, { detail: { sentCount } }),
+      );
+    } catch {
+      // ignore
+    }
   }
 
   return {

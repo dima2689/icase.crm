@@ -13,6 +13,7 @@ import {
   EXT_WP_MEDIA_PROXY_BASE,
   encodeBasicAuthHeader,
   isExtProxyDefaultEnabled,
+  isExtProxyMissingServerSecrets,
   isExtProxyRouteUnavailable,
   loadWpMediaConfig,
   normalizeWpSiteUrl,
@@ -215,8 +216,10 @@ export async function uploadImageToWordPress(
       try {
         const proxyTry = await postMedia(EXT_WP_MEDIA_PROXY_BASE);
         if (!isExtProxyRouteUnavailable(proxyTry.res, proxyTry.rawText)) {
-          outcome = proxyTry;
-          usedProxy = true;
+          if (!(isExtProxyMissingServerSecrets(proxyTry.res, proxyTry.rawText) && hasDirect)) {
+            outcome = proxyTry;
+            usedProxy = true;
+          }
         }
       } catch {
         // Если локальный прокси ещё не поднят и есть прямые ключи — ниже выполним fallback
@@ -268,7 +271,10 @@ export async function uploadImageToWordPress(
     }
 
     if (!uploadRes.ok) {
-      const apiMsg = typeof parsed.message === 'string' ? parsed.message : '';
+      const apiMsg =
+        (typeof parsed.message === 'string' && parsed.message.trim()) ||
+        (typeof parsed.error === 'string' && parsed.error.trim()) ||
+        '';
       throw new Error(translateWpRestError(null, uploadRes.status, apiMsg));
     }
 
@@ -374,7 +380,10 @@ async function wooRestRequest<T>(params: {
         signal: controller.signal,
       });
       const rawText = await res.text();
-      if (isExtProxyRouteUnavailable(res, rawText)) {
+      if (
+        isExtProxyRouteUnavailable(res, rawText) ||
+        (isExtProxyMissingServerSecrets(res, rawText) && hasDirect)
+      ) {
         return { matched: false };
       }
 
@@ -386,10 +395,11 @@ async function wooRestRequest<T>(params: {
       }
 
       if (!res.ok) {
+        const rec = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
         const apiMsg =
-          parsed && typeof parsed === 'object' && 'message' in parsed
-            ? String((parsed as { message?: unknown }).message)
-            : '';
+          (rec && typeof rec.message === 'string' && rec.message.trim()) ||
+          (rec && typeof rec.error === 'string' && rec.error.trim()) ||
+          '';
         throw new Error(translateWpRestError(null, res.status, apiMsg));
       }
 

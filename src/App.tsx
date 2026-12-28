@@ -50,6 +50,7 @@ import {
 } from './core/boot';
 import { useLastRouteRestoration } from './hooks/useLastRouteRestoration';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
+import { useSupabaseRealtimeSync } from './hooks/useSupabaseRealtimeSync';
 import { resumeOutboxAfterAuth } from './services/offlineOutbox';
 import {
   enforceClientSecretHygieneForStaff,
@@ -620,6 +621,9 @@ export function App() {
       queryClient.clear();
     }
   };
+
+  // Межтерминальная синхронизация через WebSocket supabase_realtime (с дебаунсом 350 мс)
+  useSupabaseRealtimeSync(Boolean(staff && !bootstrapping));
 
   // Межвкладочная синхронизация через BroadcastChannel('crm_tab_sync_v1'): logout, смена точки и статус смены
   useEffect(() => {

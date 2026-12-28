@@ -1,5 +1,6 @@
 import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
 import { normalizeApiShift } from '../core/api';
+import { invokeIdempotentRpcWithOutbox } from '../services/offlineOutbox';
 import { getRecordedPosSaleSerialsMap } from '../services/posSerialPromptConfig';
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -421,14 +422,20 @@ export async function openShiftAction(input: {
   const amount = Math.max(0, toKopeks(input.openCash)) / 100;
   const note = (input.note ?? '').trim();
 
-  const { data, error } = await supabase.rpc('pos_shift_operation', {
-    p_request: input.requestId || generateUuid(),
-    p_point: input.pointId,
-    p_shift: null,
-    p_kind: 'open',
-    p_amount: amount,
-    p_note: note,
-    p_expected: null,
+  const reqId = input.requestId || generateUuid();
+  const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+    requestId: reqId,
+    rpcName: 'pos_shift_operation',
+    title: 'Открытие кассовой смены',
+    args: {
+      p_request: reqId,
+      p_point: input.pointId,
+      p_shift: null,
+      p_kind: 'open',
+      p_amount: amount,
+      p_note: note,
+      p_expected: null,
+    },
   });
 
   if (error) {
@@ -458,14 +465,20 @@ export async function performCashOperationAction(input: {
   const amountRub = Math.max(1, toKopeks(input.amount)) / 100;
   const cleanNote = input.note.trim();
 
-  const { data, error } = await supabase.rpc('pos_shift_operation', {
-    p_request: input.requestId || generateUuid(),
-    p_point: input.pointId,
-    p_shift: input.shiftId,
-    p_kind: input.kind,
-    p_amount: amountRub,
-    p_note: cleanNote,
-    p_expected: null,
+  const reqId = input.requestId || generateUuid();
+  const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+    requestId: reqId,
+    rpcName: 'pos_shift_operation',
+    title: `${input.kind === 'in' ? 'Внесение в кассу' : 'Изъятие из кассы'} (${Math.round(amountRub)} ₽)`,
+    args: {
+      p_request: reqId,
+      p_point: input.pointId,
+      p_shift: input.shiftId,
+      p_kind: input.kind,
+      p_amount: amountRub,
+      p_note: cleanNote,
+      p_expected: null,
+    },
   });
 
   if (error) {
@@ -509,14 +522,20 @@ export async function closeShiftAction(input: {
     // используем переданное значение expectedCash
   }
 
-  const { data, error } = await supabase.rpc('pos_shift_operation', {
-    p_request: input.requestId || generateUuid(),
-    p_point: input.pointId,
-    p_shift: input.shiftId,
-    p_kind: 'close',
-    p_amount: countedRub,
-    p_note: cleanNote,
-    p_expected: authoritativeExpected,
+  const reqId = input.requestId || generateUuid();
+  const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+    requestId: reqId,
+    rpcName: 'pos_shift_operation',
+    title: 'Закрытие кассовой смены',
+    args: {
+      p_request: reqId,
+      p_point: input.pointId,
+      p_shift: input.shiftId,
+      p_kind: 'close',
+      p_amount: countedRub,
+      p_note: cleanNote,
+      p_expected: authoritativeExpected,
+    },
   });
 
   if (error) {
@@ -912,17 +931,23 @@ export async function refundReceiptAction(input: {
     // оставляем переданный shiftId
   }
 
-  const { data, error } = await supabase.rpc('pos_return_once', {
-    p_request: input.requestId || generateUuid(),
-    p_shift: activeShiftId,
-    p_sale: input.saleId,
-    p_items: input.items,
-    p_amount: amountRub,
-    p_method: input.method,
-    p_reason: cleanReason,
-    p_wh: input.warehouseId || null,
-    p_defect: input.isDefect,
-    p_note: cleanNote,
+  const reqId = input.requestId || generateUuid();
+  const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+    requestId: reqId,
+    rpcName: 'pos_return_once',
+    title: `Возврат по чеку (${Math.round(amountRub)} ₽)`,
+    args: {
+      p_request: reqId,
+      p_shift: activeShiftId,
+      p_sale: input.saleId,
+      p_items: input.items,
+      p_amount: amountRub,
+      p_method: input.method,
+      p_reason: cleanReason,
+      p_wh: input.warehouseId || null,
+      p_defect: input.isDefect,
+      p_note: cleanNote,
+    },
   });
 
   if (error) {
