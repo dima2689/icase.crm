@@ -920,6 +920,11 @@ export function App() {
         selectedStoreId={selectedStoreId}
         onSelectStore={handleSelectStore}
         activeSection={effectiveSection}
+        currentRoutePath={
+          effectiveSection === 'stock' && effectiveStockSubView === 'inventory'
+            ? '/stock/inventory'
+            : `/${effectiveSection}`
+        }
         onSelectSection={handleSelectSection}
         onSignOut={handleSignOut}
         onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}

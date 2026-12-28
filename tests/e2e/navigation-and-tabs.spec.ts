@@ -223,4 +223,128 @@ test.describe('Навигация по всем экранам и переклю
     await expect.poll(() => page.url()).not.toContain('item=deleted-ghost-99999');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
+
+  test('Боковое меню AppShell.Navbar: реальный скролл на 1280×650 и 375×667, прижатый футер, Rail-режим crm_sidebar_collapsed_v1, закрытие по клику/Esc и сохранение ?item=ID', async ({
+    page,
+  }) => {
+    await setupMockCrm(page, { role: 'owner' });
+
+    // 1. Невысокий экран ноутбука 1280×650: секция разделов реально скроллится колесом мыши до «Настройки», футер прижат к низу
+    await page.setViewportSize({ width: 1280, height: 650 });
+    await gotoCrmRoute(page, '/pos');
+    await expect(page.getByTestId('sidebar-nav-link-pos')).toHaveAttribute('aria-current', 'page');
+
+    const scrollMetrics = await page.evaluate(() => {
+      const scrollRoot = document.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]');
+      const viewport = scrollRoot?.querySelector<HTMLElement>('.mantine-ScrollArea-viewport');
+      const bottomSec = document.querySelector<HTMLElement>('[data-testid="sidebar-bottom-section"]');
+      if (!scrollRoot || !viewport || !bottomSec) return null;
+      const bottomRect = bottomSec.getBoundingClientRect();
+      return {
+        minHeight: window.getComputedStyle(scrollRoot).minHeight,
+        clientHeight: viewport.clientHeight,
+        scrollHeight: viewport.scrollHeight,
+        footerBottom: Math.round(bottomRect.bottom),
+        footerVisible: bottomRect.bottom <= window.innerHeight + 1 && bottomRect.height > 30,
+      };
+    });
+
+    expect(scrollMetrics).not.toBeNull();
+    expect(scrollMetrics!.minHeight).toBe('0px');
+    expect(scrollMetrics!.scrollHeight).toBeGreaterThan(scrollMetrics!.clientHeight);
+    expect(scrollMetrics!.footerVisible).toBe(true);
+
+    // Скроллим сайдбар колесом мыши вниз и кликаем самый нижний пункт «Настройки»
+    const navBox = await page.getByTestId('sidebar-nav-scroll').boundingBox();
+    expect(navBox).not.toBeNull();
+    await page.mouse.move(navBox!.x + navBox!.width / 2, navBox!.y + navBox!.height / 2);
+    await page.mouse.wheel(0, 420);
+    await expect
+      .poll(async () =>
+        page.evaluate(
+          () =>
+            document.querySelector<HTMLElement>(
+              '[data-testid="sidebar-nav-scroll"] .mantine-ScrollArea-viewport',
+            )?.scrollTop ?? 0,
+        ),
+      )
+      .toBeGreaterThan(40);
+
+    await page.getByTestId('sidebar-nav-link-settings').click();
+    await expect(page).toHaveURL(/#settings/);
+    await expect(page.getByTestId('sidebar-nav-link-settings')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+
+    // Вложенный подроут /stock/inventory подсвечивает «Склад»
+    await gotoCrmRoute(page, '/stock/inventory');
+    await expect(page.getByTestId('sidebar-nav-link-stock')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(page.getByTestId('sidebar-nav-link-pos')).not.toHaveAttribute('aria-current');
+
+    // Сворачивание сайдбара на ПК (Rail mode -> crm_sidebar_collapsed_v1) без горизонтального скролла
+    await page.getByTestId('sidebar-collapse-toggle').click();
+    const storedFlag = await page.evaluate(() =>
+      window.localStorage.getItem('crm_sidebar_collapsed_v1'),
+    );
+    expect(storedFlag).toContain('"data":true');
+    const hasHorizOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    expect(hasHorizOverflow).toBe(false);
+    await page.getByTestId('sidebar-collapse-toggle').click();
+
+    // 2. Мобильный вьюпорт 375×667: Burger >= 40×40, сохранение ?item=ID, автозакрытие при переходе, по фону и по Esc
+    await page.setViewportSize({ width: 375, height: 667 });
+    await gotoCrmRoute(page, '/stock');
+    await page.locator('main').getByText('Apple iPhone 16 Pro 256GB').first().click();
+    await expect(page).toHaveURL(/item=/);
+    await page.keyboard.press('Escape');
+
+    // Открываем карточку снова или передаём ?item= в URL и проверяем, что клик по уже активному «Склад» в мобильном меню не стирает ?item=
+    const origin = new URL(page.url()).origin;
+    await page.goto(`${origin}/?item=u-16pro-1#stock`, { waitUntil: 'domcontentloaded' });
+
+    const burger = page.getByTestId('crm-mobile-burger');
+    const burgerBox = await burger.boundingBox();
+    expect(burgerBox!.width).toBeGreaterThanOrEqual(40);
+    expect(burgerBox!.height).toBeGreaterThanOrEqual(40);
+
+    // Если открыта карточка товара поверх экрана — её z-index строго выше сайдбара; закроем шторку или проверим клик по Burger при чистом экране
+    if ((await page.getByRole('dialog').count()) > 0) {
+      const zOrderOk = await page.evaluate(() => {
+        const nav = document.querySelector<HTMLElement>('[data-testid="crm-app-navbar"]');
+        const drawer = document.querySelector<HTMLElement>('.mantine-Drawer-root, .mantine-Drawer-inner');
+        const navZ = Number.parseInt(window.getComputedStyle(nav!).zIndex || '0', 10);
+        const drawerZ = Number.parseInt(window.getComputedStyle(drawer!).zIndex || '200', 10);
+        return drawerZ > navZ;
+      });
+      expect(zOrderOk).toBe(true);
+      await page.keyboard.press('Escape');
+    }
+
+    // Ставим произвольный query-параметр на активном роуте и проверяем, что повторный тап по «Склад» просто закрывает меню без потери query
+    await page.evaluate(() => window.history.replaceState({}, '', '/?keep_filter=1#stock'));
+    await burger.click();
+    await expect(page.getByTestId('crm-mobile-navbar-backdrop')).toBeVisible();
+    await page.getByTestId('sidebar-nav-link-stock').click();
+    await expect(page.getByTestId('crm-mobile-navbar-backdrop')).toHaveCount(0);
+    expect(page.url()).toContain('keep_filter=1');
+
+    // Закрытие по Esc
+    await burger.click();
+    await expect(page.getByTestId('crm-mobile-navbar-backdrop')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('crm-mobile-navbar-backdrop')).toHaveCount(0);
+
+    // Скролл мобильного сайдбара на 375×667 до нижнего пункта «Настройки», клик -> переход + автозакрытие Navbar
+    await burger.click();
+    await page.getByTestId('sidebar-nav-link-settings').scrollIntoViewIfNeeded();
+    await page.getByTestId('sidebar-nav-link-settings').click();
+    await expect(page).toHaveURL(/#settings/);
+    await expect(page.getByTestId('crm-mobile-navbar-backdrop')).toHaveCount(0);
+  });
 });

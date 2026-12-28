@@ -445,3 +445,40 @@ body,
   border: 1px solid #E2E8F0;
   border-radius: var(--mantine-radius-md, 8px);
 }
+
+/* ── Боковое меню AppShell.Navbar: строгая 3-секционная flex-колонка и плавный скролл разделов ── */
+.crm-app-navbar {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
+  max-height: calc(100dvh - var(--app-shell-header-offset, var(--app-shell-header-height, 64px)));
+  min-height: 0;
+  overflow: hidden;
+}
+
+.crm-app-navbar-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.crm-app-navbar-scroll > .mantine-ScrollArea-viewport {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 61.99em) {
+  .crm-app-navbar {
+    width: min(308px, calc(100vw - 44px)) !important;
+    max-width: calc(100vw - 44px);
+    box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+  }
+}
