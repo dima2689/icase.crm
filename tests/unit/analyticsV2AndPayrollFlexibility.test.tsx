@@ -559,4 +559,77 @@ describe('Analytics 2.0 & Flexible Payroll Suite', () => {
       rpcSpy.mockRestore();
     }
   });
+
+  it('excludes retail POS shift fix pay for days already covered by retail shifts in the Service slice', () => {
+    const rules = createDefaultPayrollRules();
+    const res = calculatePayroll({
+      receipts: [
+        {
+          id: 'rep-owner',
+          num: 'Р-1010',
+          sourceType: 'repair',
+          createdAt: '2026-12-28T12:00:00.000Z',
+          pointId: 'pt-1',
+          pointName: 'тц союз',
+          sellerId: 'staff-owner-1',
+          sellerName: 'Владелец',
+          isOwnerAccount: true,
+          grossTotal: 8_500,
+          returnedTotal: 0,
+          items: [
+            {
+              id: 'rl-1',
+              name: 'Ремонт: iPhone 15',
+              category: 'repairs',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 8_500,
+              returnedRevenue: 0,
+              unitCost: 0,
+            },
+          ],
+        },
+        {
+          id: 'rep-master',
+          num: 'Р-1011',
+          sourceType: 'repair',
+          createdAt: '2026-12-28T15:00:00.000Z',
+          pointId: 'pt-1',
+          pointName: 'тц союз',
+          sellerId: 'staff-master-1',
+          sellerName: 'Мастер сервиса',
+          isOwnerAccount: false,
+          grossTotal: 7_000,
+          returnedTotal: 0,
+          items: [
+            {
+              id: 'rl-2',
+              name: 'Ремонт: iPhone 13',
+              category: 'repairs',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 7_000,
+              returnedRevenue: 0,
+              unitCost: 0,
+            },
+          ],
+        },
+      ],
+      shifts: [],
+      rules,
+      adjustments: {},
+      periodKey: 'rolling:30d',
+      daysCount: 30,
+      storeNetRevenueOverride: 15_500,
+      coveredRetailShiftDaysBySeller: {
+        'staff-owner-1': ['2026-12-28'],
+      },
+    });
+
+    // Владелец уже получил смену в рознице за 2026-12-28 -> в Сервисе только комиссия 850 ₽ (0 смен).
+    // Мастер сервиса не открывал розничную кассу -> 1 выход (2 000 ₽) + комиссия 700 ₽ = 2 700 ₽.
+    // Итого сервисный ФОТ = 3 550 ₽ (вместо 29 550 ₽ с 13 розничными сменами!)
+    expect(res.totals.totalShiftsCount).toBe(1);
+    expect(res.totals.totalPayout).toBe(3_550);
+  });
 });

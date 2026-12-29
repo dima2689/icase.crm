@@ -14,7 +14,6 @@ import {
   NumberInput,
   Paper,
   Progress,
-  ScrollArea,
   SegmentedControl,
   Select,
   SimpleGrid,
@@ -180,6 +179,7 @@ function DeltaBadge({ deltaPct }: { deltaPct: number | null | undefined }) {
       variant="light"
       color={positive ? 'teal' : 'red'}
       className="tabular-nums"
+      style={{ flexShrink: 0 }}
       leftSection={
         positive ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />
       }
@@ -197,7 +197,7 @@ export function AnalyticsPage({
 }: AnalyticsPageProps) {
   const { locations: stores, archivedIdsSet } = useVisibleLocations(storesProp);
   const archivedIdsList = useMemo(() => Array.from(archivedIdsSet), [archivedIdsSet]);
-  const { isMobile, drawerSize } = useResponsive();
+  const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
 
@@ -316,6 +316,7 @@ export function AnalyticsPage({
       periodKey: data.payrollSource.periodKey,
       daysCount: data.payrollSource.daysCount,
       storeNetRevenueOverride: kpis.revenue,
+      coveredRetailShiftDaysBySeller: data.payrollSource.coveredRetailShiftDaysBySeller,
     });
   }, [data.payrollSource, payrollState, kpis.revenue]);
 
@@ -1253,12 +1254,13 @@ export function AnalyticsPage({
                         border: `1px solid ${pnlSummary.netProfitRub >= 0 ? '#BBF7D0' : '#FECACA'}`,
                       }}
                     >
-                      <Group justify="space-between" align="center" wrap="nowrap">
+                      <Group justify="space-between" align="center" wrap="wrap" gap={4}>
                         <Text
                           size="10px"
                           c={pnlSummary.netProfitRub >= 0 ? 'teal.9' : 'red.9'}
                           tt="uppercase"
                           fw={800}
+                          style={{ minWidth: 0 }}
                         >
                           5. Чистая прибыль
                         </Text>
@@ -1267,6 +1269,7 @@ export function AnalyticsPage({
                           variant="filled"
                           color={pnlSummary.netProfitRub >= 0 ? 'teal' : 'red'}
                           className="tabular-nums"
+                          style={{ flexShrink: 0 }}
                         >
                           {pnlSummary.netProfitPct.toFixed(1)}%
                         </Badge>
@@ -1993,8 +1996,8 @@ export function AnalyticsPage({
           opened={settingsDrawerOpen}
           onClose={() => setSettingsDrawerOpen(false)}
           position="right"
-          size={drawerSize}
-          scrollAreaComponent={ScrollArea.Autosize}
+          size={isMobile ? '100%' : 500}
+          padding="md"
           title={
             <Group gap="xs">
               <ThemeIcon size={28} radius="md" variant="light" color="blue">

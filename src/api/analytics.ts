@@ -225,6 +225,7 @@ export interface AnalyticsPayrollSourceData {
   daysCount: number;
   receipts: PayrollReceiptInput[];
   shifts: PayrollShiftInput[];
+  coveredRetailShiftDaysBySeller?: Record<string, string[]>;
 }
 
 export interface AnalyticsAggregatedData {
@@ -1311,6 +1312,7 @@ interface WindowAggregationResult {
   sbpAcquiringFeeRub: number;
   payrollReceipts: PayrollReceiptInput[];
   payrollShifts: PayrollShiftInput[];
+  coveredRetailShiftDaysBySeller: Record<string, string[]>;
 }
 
 export interface UseAnalyticsDataParams {
@@ -2390,37 +2392,51 @@ export function useAnalyticsData({
         }
       }
 
-      const payrollShifts: PayrollShiftInput[] = collectPayroll
-        ? pointShifts
-            .filter((sh) => {
-              const ownerId = sh.openedBy || sh.closedBy || null;
-              return slices.sellerId === 'all' || ownerId === slices.sellerId;
-            })
-            .map((sh) => {
-              const ownerId = sh.openedBy || sh.closedBy || null;
-              const stName = (ownerId && raw.staffNames[ownerId]) || 'Сотрудник';
-              const isOw =
-                Boolean(ownerId && raw.staffOwnerFlags[ownerId]) ||
-                stName.trim().toLowerCase() === 'владелец';
-              return {
-                id: sh.id,
-                num: sh.num,
-                pointId: sh.pointId,
-                pointName: (sh.pointId && pointNameMap.get(sh.pointId)) || 'Точка',
-                openedAt: sh.openedAt,
-                closedAt: sh.closedAt,
-                status: sh.status,
-                staffId: ownerId,
-                staffName: stName,
-                isOwnerAccount: isOw,
-              };
-            })
-        : [];
+      const coveredRetailShiftDaysBySeller: Record<string, string[]> = {};
+      if (collectPayroll && slices.stream === 'service') {
+        for (const sh of pointShifts) {
+          const ownerId = sh.openedBy || sh.closedBy || null;
+          const dKey = toLocalDayKey(sh.openedAt);
+          if (ownerId && dKey) {
+            const list = coveredRetailShiftDaysBySeller[ownerId] ?? [];
+            if (!list.includes(dKey)) list.push(dKey);
+            coveredRetailShiftDaysBySeller[ownerId] = list;
+          }
+        }
+      }
 
-      // Кассовые расходы (cashout) за окно по сменам выбранной точки
+      const payrollShifts: PayrollShiftInput[] =
+        collectPayroll && slices.stream !== 'service'
+          ? pointShifts
+              .filter((sh) => {
+                const ownerId = sh.openedBy || sh.closedBy || null;
+                return slices.sellerId === 'all' || ownerId === slices.sellerId;
+              })
+              .map((sh) => {
+                const ownerId = sh.openedBy || sh.closedBy || null;
+                const stName = (ownerId && raw.staffNames[ownerId]) || 'Сотрудник';
+                const isOw =
+                  Boolean(ownerId && raw.staffOwnerFlags[ownerId]) ||
+                  stName.trim().toLowerCase() === 'владелец';
+                return {
+                  id: sh.id,
+                  num: sh.num,
+                  pointId: sh.pointId,
+                  pointName: (sh.pointId && pointNameMap.get(sh.pointId)) || 'Точка',
+                  openedAt: sh.openedAt,
+                  closedAt: sh.closedAt,
+                  status: sh.status,
+                  staffId: ownerId,
+                  staffName: stName,
+                  isOwnerAccount: isOw,
+                };
+              })
+          : [];
+
+      // Кассовые расходы розничной кассы (cashout) за окно по сменам выбранной точки (не относятся к срезу «Сервис»)
       let cashoutK = 0;
       const cashoutItems: AnalyticsCashoutExpenseRow[] = [];
-      for (const op of raw.cashOps) {
+      for (const op of slices.stream === 'service' ? [] : raw.cashOps) {
         if (op.type !== 'cashout') continue;
         if (!inTimeWindow(op.createdAt)) continue;
         const opPointId = op.shiftId ? (shiftPointById.get(op.shiftId) ?? null) : null;
@@ -2627,6 +2643,7 @@ export function useAnalyticsData({
         sbpAcquiringFeeRub: fromKopeks(sbpAcqK),
         payrollReceipts,
         payrollShifts,
+        coveredRetailShiftDaysBySeller,
       };
     };
 
@@ -2720,6 +2737,7 @@ export function useAnalyticsData({
         daysCount,
         receipts: currentAgg.payrollReceipts,
         shifts: currentAgg.payrollShifts,
+        coveredRetailShiftDaysBySeller: currentAgg.coveredRetailShiftDaysBySeller,
       },
     };
   }, [

@@ -182,6 +182,8 @@ export interface CalculatePayrollParams {
   daysCount?: number;
   /** Общая чистая выручка точки/магазина за период для точного расчёта % ФОТ от выручки */
   storeNetRevenueOverride?: number;
+  /** Дни (YYYY-MM-DD) по сотрудникам, уже оплаченные розничной кассовой сменой (не дублируются в срезе «Сервис») */
+  coveredRetailShiftDaysBySeller?: Record<string, string[]>;
 }
 
 export interface PayrollCalculationResult {
@@ -323,6 +325,7 @@ export function calculatePayroll({
   periodKey,
   daysCount,
   storeNetRevenueOverride,
+  coveredRetailShiftDaysBySeller,
 }: CalculatePayrollParams): PayrollCalculationResult {
   const sellersMap = new Map<string, InternalSellerAcc>();
   const includeOwner = rules.includeOwnerInPayroll !== false;
@@ -428,7 +431,11 @@ export function calculatePayroll({
     }
 
     const recDayKey = toLocalDayKey(rec.createdAt);
-    if (recDayKey && !sellerAcc.workedDaysMap.has(recDayKey)) {
+    const coveredSet = coveredRetailShiftDaysBySeller?.[sellerAcc.sellerId];
+    const isCoveredByRetailShift = Boolean(
+      recDayKey && coveredSet && coveredSet.includes(recDayKey),
+    );
+    if (recDayKey && !isCoveredByRetailShift && !sellerAcc.workedDaysMap.has(recDayKey)) {
       sellerAcc.workedDaysMap.set(recDayKey, {
         firstIso: rec.createdAt,
         pointName: rec.pointName || 'Точка',

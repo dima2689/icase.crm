@@ -12,7 +12,6 @@ import {
   NumberInput,
   Paper,
   Progress,
-  ScrollArea,
   Select,
   SimpleGrid,
   Skeleton,
@@ -238,12 +237,14 @@ export function PayrollTab({
         periodKey: payrollSource.periodKey,
         daysCount: payrollSource.daysCount,
         storeNetRevenueOverride: storeNetRevenue,
+        coveredRetailShiftDaysBySeller: payrollSource.coveredRetailShiftDaysBySeller,
       }),
     [
       payrollSource.receipts,
       payrollSource.shifts,
       payrollSource.periodKey,
       payrollSource.daysCount,
+      payrollSource.coveredRetailShiftDaysBySeller,
       storedState.rules,
       periodAdjustments,
       storeNetRevenue,
@@ -1714,7 +1715,7 @@ export function PayrollTab({
           onClose={() => setSelectedSellerId(null)}
           position="right"
           size={drawerSize}
-          scrollAreaComponent={ScrollArea.Autosize}
+          padding="md"
           title={
             <Group gap="xs" wrap="nowrap">
               <ThemeIcon size={30} radius="md" variant="light" color="blue">
