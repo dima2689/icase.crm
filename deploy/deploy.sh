@@ -164,7 +164,7 @@ if [ $CI_MODE = 0 ]; then
     warn "откат к базовому Caddyfile"
     cp "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile"
   fi
-  docker exec icase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || dc restart caddy
+  dc up -d --force-recreate caddy >/dev/null 2>&1 || docker exec icase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || dc restart caddy
   echo "$VER" > /opt/icase/CURRENT
   # первая выкладка: до неё база была пустой и бэкапа нет — делаем сразу, не дожидаясь ночи
   ls "${BACKUP_DIR:-/var/backups/icase}"/*.gpg >/dev/null 2>&1 || "$HERE/backup.sh" --local --tag "first-$VER"

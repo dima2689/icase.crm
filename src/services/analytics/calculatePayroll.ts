@@ -34,6 +34,7 @@ export interface PayrollReceiptInput {
   shiftId?: string | null;
   sellerId: string;
   sellerName: string;
+  isOwnerAccount?: boolean;
   grossTotal: number;
   returnedTotal: number;
   items: PayrollReceiptLineInput[];
@@ -49,6 +50,7 @@ export interface PayrollShiftInput {
   status: 'open' | 'closed';
   staffId: string | null;
   staffName: string;
+  isOwnerAccount?: boolean;
 }
 
 export interface SellerWorkedShiftDetail {
@@ -127,6 +129,9 @@ export interface SellerCategoryBreakdown {
 export interface SellerPayrollSummary {
   sellerId: string;
   sellerName: string;
+  isOwnerAccount: boolean;
+  effectiveShiftFixRate: number;
+  commissionMultiplierPct: number;
   receiptsCount: number;
   repairsCount: number;
   shiftsCount: number;
@@ -142,7 +147,12 @@ export interface SellerPayrollSummary {
   refundDeduction: number;
   /** Чистая комиссия за продажи (totalCommission - refundDeduction) */
   netCommission: number;
+  /** Автопремия за выполнение плана точки за период */
+  planBonus: number;
+  /** Суммарная премия (ручная премия + автопремия за план) */
   bonus: number;
+  /** Ручная премия без учёта автопремии за план */
+  manualBonus: number;
   penalty: number;
   adjustmentComment: string;
   /** Итого к выплате: shiftPay + totalCommission - refundDeduction + bonus - penalty */
@@ -153,6 +163,14 @@ export interface SellerPayrollSummary {
   items: PayrollEvaluatedItem[];
 }
 
+export interface PayrollKnownStaffMember {
+  sellerId: string;
+  sellerName: string;
+  isOwnerAccount: boolean;
+  isExcluded: boolean;
+  exclusionReason: 'owner_rule' | 'staff_override' | null;
+}
+
 export interface CalculatePayrollParams {
   receipts: PayrollReceiptInput[];
   shifts: PayrollShiftInput[];
@@ -160,6 +178,8 @@ export interface CalculatePayrollParams {
   /** Карта корректировок за текущий период (по sellerId либо по `${periodKey}::${sellerId}`) */
   adjustments: Record<string, SellerPeriodAdjustment>;
   periodKey?: string;
+  /** Количество дней в выбранном периоде (для пропорционального расчёта плана выручки) */
+  daysCount?: number;
   /** Общая чистая выручка точки/магазина за период для точного расчёта % ФОТ от выручки */
   storeNetRevenueOverride?: number;
 }
@@ -167,8 +187,18 @@ export interface CalculatePayrollParams {
 export interface PayrollCalculationResult {
   sellers: SellerPayrollSummary[];
   flatItems: PayrollEvaluatedItem[];
+  knownStaff: PayrollKnownStaffMember[];
+  planStatus: {
+    enabled: boolean;
+    periodTargetRub: number;
+    actualRevenueRub: number;
+    completionPct: number;
+    achieved: boolean;
+    bonusPerSellerRub: number;
+  };
   totals: {
     sellersCount: number;
+    excludedSellersCount: number;
     totalShiftsCount: number;
     totalShiftPay: number;
     totalGrossRevenue: number;
@@ -177,6 +207,7 @@ export interface PayrollCalculationResult {
     totalCommission: number;
     totalRefundDeduction: number;
     totalNetCommission: number;
+    totalPlanBonus: number;
     totalBonus: number;
     totalPenalty: number;
     totalPayout: number;
@@ -200,6 +231,11 @@ function formatDayRu(dayKey: string): string {
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 
+function inferIsOwnerByName(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  return low === 'владелец' || low.startsWith('владелец ');
+}
+
 interface InternalCategoryAcc {
   soldQty: number;
   returnedQty: number;
@@ -217,6 +253,7 @@ interface InternalCategoryAcc {
 interface InternalSellerAcc {
   sellerId: string;
   sellerName: string;
+  isOwnerAccount: boolean;
   receiptsCount: number;
   repairsCount: number;
   grossRevenueK: number;
@@ -284,11 +321,34 @@ export function calculatePayroll({
   rules,
   adjustments,
   periodKey,
+  daysCount,
   storeNetRevenueOverride,
 }: CalculatePayrollParams): PayrollCalculationResult {
   const sellersMap = new Map<string, InternalSellerAcc>();
+  const includeOwner = rules.includeOwnerInPayroll !== false;
+  const staffOverrides = rules.staffOverrides ?? {};
 
-  const ensureSeller = (sellerId: string, sellerName: string): InternalSellerAcc => {
+  const getCommissionMult = (sellerId: string): number => {
+    const ov = staffOverrides[sellerId];
+    if (!ov) return 100;
+    return Number.isFinite(ov.commissionMultiplierPct) && ov.commissionMultiplierPct >= 0
+      ? ov.commissionMultiplierPct
+      : 100;
+  };
+
+  const getShiftFixRateRub = (sellerId: string): number => {
+    const ov = staffOverrides[sellerId];
+    if (ov && ov.customShiftFixRate != null && Number.isFinite(ov.customShiftFixRate)) {
+      return Math.max(0, ov.customShiftFixRate);
+    }
+    return Math.max(0, rules.shiftFixRate);
+  };
+
+  const ensureSeller = (
+    sellerId: string,
+    sellerName: string,
+    isOwnerFlag?: boolean,
+  ): InternalSellerAcc => {
     const cleanId = sellerId.trim() || 'unknown-seller';
     const existing = sellersMap.get(cleanId);
     if (existing) {
@@ -301,11 +361,16 @@ export function calculatePayroll({
       ) {
         existing.sellerName = sellerName;
       }
+      if (isOwnerFlag || inferIsOwnerByName(existing.sellerName)) {
+        existing.isOwnerAccount = true;
+      }
       return existing;
     }
+    const cleanName = sellerName.trim() || 'Сотрудник';
     const created: InternalSellerAcc = {
       sellerId: cleanId,
-      sellerName: sellerName.trim() || 'Сотрудник',
+      sellerName: cleanName,
+      isOwnerAccount: Boolean(isOwnerFlag) || inferIsOwnerByName(cleanName),
       receiptsCount: 0,
       repairsCount: 0,
       grossRevenueK: 0,
@@ -332,17 +397,22 @@ export function calculatePayroll({
     shiftsById.set(sh.id, sh);
     const ownerStaffId = sh.staffId?.trim();
     if (ownerStaffId) {
-      const sellerAcc = ensureSeller(ownerStaffId, sh.staffName || 'Сотрудник');
+      const sellerAcc = ensureSeller(
+        ownerStaffId,
+        sh.staffName || 'Сотрудник',
+        sh.isOwnerAccount,
+      );
       sellerAcc.explicitShiftsById.set(sh.id, sh);
     }
   }
 
-  const allEvaluatedItems: PayrollEvaluatedItem[] = [];
+  let allReceiptsNetRevenueK = 0;
 
   // 2. Обрабатываем чеки и закрытые ремонты
   for (const rec of receipts) {
     const sourceType = rec.sourceType === 'repair' ? 'repair' : 'sale';
-    const sellerAcc = ensureSeller(rec.sellerId, rec.sellerName);
+    const sellerAcc = ensureSeller(rec.sellerId, rec.sellerName, rec.isOwnerAccount);
+    const multPct = getCommissionMult(sellerAcc.sellerId);
 
     if (sourceType === 'repair') {
       sellerAcc.repairsCount += 1;
@@ -350,7 +420,6 @@ export function calculatePayroll({
       sellerAcc.receiptsCount += 1;
     }
 
-    // Если в чеке есть shiftId и у этой смены в API не был заполнен opened_by — привязываем смену к кассиру чека
     if (rec.shiftId) {
       const linkedShift = shiftsById.get(rec.shiftId);
       if (linkedShift && !linkedShift.staffId) {
@@ -358,7 +427,6 @@ export function calculatePayroll({
       }
     }
 
-    // Фиксируем рабочий день по дате чека (для fallback, если смены без разбивки по сотрудникам или без смен)
     const recDayKey = toLocalDayKey(rec.createdAt);
     if (recDayKey && !sellerAcc.workedDaysMap.has(recDayKey)) {
       sellerAcc.workedDaysMap.set(recDayKey, {
@@ -369,11 +437,15 @@ export function calculatePayroll({
 
     const recGrossTotalK = Math.max(0, toKopeks(rec.grossTotal));
     const recReturnedTotalK = Math.min(recGrossTotalK, Math.max(0, toKopeks(rec.returnedTotal)));
+    const recNetK = Math.max(0, recGrossTotalK - recReturnedTotalK);
+    allReceiptsNetRevenueK += recNetK;
 
-    // Считаем построчные возвраты и нераспределённый денежный возврат чека (если return_items пусты)
     const linePrelims = rec.items.map((line) => {
       const soldQty = Math.max(1, Math.round(Number(line.qty) || 1));
-      const itemizedRetQty = Math.min(soldQty, Math.max(0, Math.round(Number(line.returnedQty) || 0)));
+      const itemizedRetQty = Math.min(
+        soldQty,
+        Math.max(0, Math.round(Number(line.returnedQty) || 0)),
+      );
       const lineGrossK = Math.max(0, toKopeks(line.grossRevenue));
       const explicitRetK = Math.min(lineGrossK, Math.max(0, toKopeks(line.returnedRevenue)));
       const itemizedRetK =
@@ -420,7 +492,8 @@ export function calculatePayroll({
       const afterReturnRevK = Math.max(0, lineGrossK - totalLineRetK);
 
       const rule = rules.categories[line.category];
-      const ruleBadge = formatCategoryRuleBadge(rule);
+      const baseBadge = formatCategoryRuleBadge(rule);
+      const ruleBadge = multPct !== 100 ? `${baseBadge} (×${multPct}%)` : baseBadge;
 
       const unitCostK = line.unitCost != null ? Math.max(0, toKopeks(line.unitCost)) : null;
       const grossCostK = unitCostK != null ? unitCostK * soldQty : null;
@@ -430,7 +503,9 @@ export function calculatePayroll({
         if (afterReturnQty <= 0 || fullMoneyRefunded) {
           afterReturnCostK = 0;
         } else if (extraRetK > 0 && itemizedRetQty === 0 && lineGrossK > 0) {
-          afterReturnCostK = Math.round((unitCostK * afterReturnQty * afterReturnRevK) / lineGrossK);
+          afterReturnCostK = Math.round(
+            (unitCostK * afterReturnQty * afterReturnRevK) / lineGrossK,
+          );
         } else {
           afterReturnCostK = unitCostK * afterReturnQty;
         }
@@ -441,6 +516,7 @@ export function calculatePayroll({
         qty: soldQty,
         revenueKopeks: lineGrossK,
         costKopeks: grossCostK,
+        multiplierPct: multPct,
       });
 
       const commissionAfterReturnK =
@@ -451,6 +527,7 @@ export function calculatePayroll({
               qty: afterReturnQty,
               revenueKopeks: afterReturnRevK,
               costKopeks: afterReturnCostK,
+              multiplierPct: multPct,
             });
 
       const rawRefundCommK = Math.max(0, grossCommissionK - commissionAfterReturnK);
@@ -508,7 +585,6 @@ export function calculatePayroll({
 
       evaluatedReceiptItems.push(evaluatedItem);
       sellerAcc.items.push(evaluatedItem);
-      allEvaluatedItems.push(evaluatedItem);
 
       recGrossCommK += grossCommissionK;
       recRefundDeductionK += appliedRefundDeductionK;
@@ -531,13 +607,11 @@ export function calculatePayroll({
       catAcc.netCommissionK += netCommissionK;
     }
 
-    const recEffectiveTotalK = rules.deductRefunds
-      ? Math.max(0, recGrossTotalK - recReturnedTotalK)
-      : recGrossTotalK;
+    const recEffectiveTotalK = rules.deductRefunds ? recNetK : recGrossTotalK;
 
     sellerAcc.grossRevenueK += recGrossTotalK;
     sellerAcc.returnedRevenueK += recReturnedTotalK;
-    sellerAcc.netRevenueK += Math.max(0, recGrossTotalK - recReturnedTotalK);
+    sellerAcc.netRevenueK += recNetK;
     sellerAcc.totalCommissionK += recGrossCommK;
     sellerAcc.refundDeductionK += recRefundDeductionK;
 
@@ -557,7 +631,7 @@ export function calculatePayroll({
     });
   }
 
-  // 3. Также учитываем сотрудников, которым назначена премия/штраф за этот период, даже если у них 0 продаж/смен
+  // 3. Также учитываем сотрудников, которым назначена премия/штраф за этот период
   for (const adj of Object.values(adjustments)) {
     if (periodKey && adj.periodKey !== periodKey) continue;
     if ((adj.bonus > 0 || adj.penalty > 0) && !sellersMap.has(adj.sellerId)) {
@@ -565,10 +639,35 @@ export function calculatePayroll({
     }
   }
 
-  // 4. Формируем итоговые карточки сотрудников
-  const shiftFixRateK = Math.max(0, toKopeks(rules.shiftFixRate));
-  const shiftFixRateRub = fromKopeks(shiftFixRateK);
+  // Считаем статус выполнения плана выручки точки
+  const denomRevenueK =
+    storeNetRevenueOverride != null && Number.isFinite(storeNetRevenueOverride)
+      ? Math.max(0, toKopeks(storeNetRevenueOverride))
+      : allReceiptsNetRevenueK;
 
+  const monthlyPlanRub = Math.max(0, Number(rules.monthlyPlanTargetRub ?? 0));
+  const planBonusPerSellerRub = Math.max(0, Number(rules.planCompletionBonusRub ?? 0));
+  const isMonthKey = Boolean(periodKey && periodKey.startsWith('month:'));
+  const effDays = Math.max(1, Number(daysCount ?? 30));
+  const periodPlanTargetRub =
+    monthlyPlanRub > 0
+      ? isMonthKey
+        ? monthlyPlanRub
+        : Math.round((monthlyPlanRub * effDays) / 30)
+      : 0;
+  const periodPlanTargetK = toKopeks(periodPlanTargetRub);
+  const planEnabled = periodPlanTargetK > 0 && planBonusPerSellerRub > 0;
+  const planAchieved = planEnabled && denomRevenueK >= periodPlanTargetK;
+  const planCompletionPct =
+    periodPlanTargetK > 0
+      ? Number(((denomRevenueK / periodPlanTargetK) * 100).toFixed(1))
+      : 0;
+
+  // 4. Формируем список всех известных сотрудников + итоговые карточки ведомости
+  const knownStaff: PayrollKnownStaffMember[] = [];
+  const allEvaluatedItems: PayrollEvaluatedItem[] = [];
+
+  let excludedSellersCount = 0;
   let totalShiftsCount = 0;
   let totalShiftPayK = 0;
   let totalGrossRevenueK = 0;
@@ -576,6 +675,7 @@ export function calculatePayroll({
   let totalNetRevenueK = 0;
   let totalCommissionK = 0;
   let totalRefundDeductionK = 0;
+  let totalPlanBonusK = 0;
   let totalBonusK = 0;
   let totalPenaltyK = 0;
   let totalPayoutK = 0;
@@ -583,7 +683,36 @@ export function calculatePayroll({
   const sellers: SellerPayrollSummary[] = [];
 
   for (const acc of sellersMap.values()) {
-    // Считаем выходы: приоритетно реальные смены из shifts; если для сотрудника смен нет — уникальные дни с чеками
+    const ov = staffOverrides[acc.sellerId];
+    const excludedByOverride = Boolean(ov?.excludedFromPayroll);
+    const excludedByOwnerRule = !includeOwner && acc.isOwnerAccount;
+    const isExcluded = excludedByOverride || excludedByOwnerRule;
+
+    knownStaff.push({
+      sellerId: acc.sellerId,
+      sellerName: acc.sellerName,
+      isOwnerAccount: acc.isOwnerAccount,
+      isExcluded,
+      exclusionReason: excludedByOverride
+        ? 'staff_override'
+        : excludedByOwnerRule
+          ? 'owner_rule'
+          : null,
+    });
+
+    if (isExcluded) {
+      excludedSellersCount += 1;
+      continue;
+    }
+
+    for (const item of acc.items) {
+      allEvaluatedItems.push(item);
+    }
+
+    const sellerShiftRateRub = getShiftFixRateRub(acc.sellerId);
+    const sellerShiftRateK = toKopeks(sellerShiftRateRub);
+    const sellerMultPct = getCommissionMult(acc.sellerId);
+
     const workedShifts: SellerWorkedShiftDetail[] = [];
     let shiftsSource: SellerPayrollSummary['shiftsSource'] = 'none';
 
@@ -602,7 +731,7 @@ export function calculatePayroll({
           closedAt: sh.closedAt,
           pointName: sh.pointName || 'Точка',
           source: 'shift_record',
-          fixPay: shiftFixRateRub,
+          fixPay: sellerShiftRateRub,
         });
       }
     } else if (acc.workedDaysMap.size > 0) {
@@ -619,32 +748,43 @@ export function calculatePayroll({
           closedAt: null,
           pointName: meta.pointName,
           source: 'receipt_day',
-          fixPay: shiftFixRateRub,
+          fixPay: sellerShiftRateRub,
         });
       }
     }
 
     const shiftsCount = workedShifts.length;
-    const shiftPayK = shiftsCount * shiftFixRateK;
+    const shiftPayK = shiftsCount * sellerShiftRateK;
 
     const adj = resolveAdjustmentForSeller(adjustments, acc.sellerId, periodKey);
-    const bonusK = adj ? Math.max(0, toKopeks(adj.bonus)) : 0;
+    const manualBonusK = adj ? Math.max(0, toKopeks(adj.bonus)) : 0;
     const penaltyK = adj ? Math.max(0, toKopeks(adj.penalty)) : 0;
-    const adjustmentComment = adj?.comment ?? '';
+    const hasActivity = shiftsCount > 0 || acc.netRevenueK > 0;
+    const planBonusK = planAchieved && hasActivity ? toKopeks(planBonusPerSellerRub) : 0;
+    const combinedBonusK = manualBonusK + planBonusK;
+
+    const rawComment = adj?.comment ?? '';
+    const adjustmentComment =
+      planBonusK > 0 && rawComment
+        ? `${rawComment} · +План точки`
+        : planBonusK > 0
+          ? 'Автопремия за план точки'
+          : rawComment;
 
     const netCommissionK = Math.max(0, acc.totalCommissionK - acc.refundDeductionK);
     const sellerPayoutK =
-      shiftPayK + acc.totalCommissionK - acc.refundDeductionK + bonusK - penaltyK;
+      shiftPayK + acc.totalCommissionK - acc.refundDeductionK + combinedBonusK - penaltyK;
 
     const categoriesSummary = {} as Record<PayrollCategoryKey, SellerCategoryBreakdown>;
     for (const catKey of PAYROLL_CATEGORY_ORDER) {
       const rule = rules.categories[catKey];
+      const baseBadge = formatCategoryRuleBadge(rule);
       const cAcc = acc.categories[catKey];
       categoriesSummary[catKey] = {
         category: catKey,
         label: rule.label,
         shortLabel: rule.shortLabel,
-        ruleBadge: formatCategoryRuleBadge(rule),
+        ruleBadge: sellerMultPct !== 100 ? `${baseBadge} (×${sellerMultPct}%)` : baseBadge,
         soldQty: cAcc.soldQty,
         returnedQty: cAcc.returnedQty,
         effectiveQty: cAcc.effectiveQty,
@@ -668,6 +808,9 @@ export function calculatePayroll({
     sellers.push({
       sellerId: acc.sellerId,
       sellerName: acc.sellerName,
+      isOwnerAccount: acc.isOwnerAccount,
+      effectiveShiftFixRate: sellerShiftRateRub,
+      commissionMultiplierPct: sellerMultPct,
       receiptsCount: acc.receiptsCount,
       repairsCount: acc.repairsCount,
       shiftsCount,
@@ -680,7 +823,9 @@ export function calculatePayroll({
       totalCommission: fromKopeks(acc.totalCommissionK),
       refundDeduction: fromKopeks(acc.refundDeductionK),
       netCommission: fromKopeks(netCommissionK),
-      bonus: fromKopeks(bonusK),
+      planBonus: fromKopeks(planBonusK),
+      manualBonus: fromKopeks(manualBonusK),
+      bonus: fromKopeks(combinedBonusK),
       penalty: fromKopeks(penaltyK),
       adjustmentComment,
       totalPayout: fromKopeks(sellerPayoutK),
@@ -697,10 +842,13 @@ export function calculatePayroll({
     totalNetRevenueK += acc.netRevenueK;
     totalCommissionK += acc.totalCommissionK;
     totalRefundDeductionK += acc.refundDeductionK;
-    totalBonusK += bonusK;
+    totalPlanBonusK += planBonusK;
+    totalBonusK += combinedBonusK;
     totalPenaltyK += penaltyK;
     totalPayoutK += sellerPayoutK;
   }
+
+  knownStaff.sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'ru-RU'));
 
   sellers.sort((a, b) => {
     if (b.totalPayout !== a.totalPayout) return b.totalPayout - a.totalPayout;
@@ -710,11 +858,6 @@ export function calculatePayroll({
 
   allEvaluatedItems.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
-  const denomRevenueK =
-    storeNetRevenueOverride != null && Number.isFinite(storeNetRevenueOverride)
-      ? Math.max(0, toKopeks(storeNetRevenueOverride))
-      : totalNetRevenueK;
-
   const payrollSharePct =
     denomRevenueK > 0 && totalPayoutK > 0
       ? Number(((totalPayoutK / denomRevenueK) * 100).toFixed(1))
@@ -723,8 +866,18 @@ export function calculatePayroll({
   return {
     sellers,
     flatItems: allEvaluatedItems,
+    knownStaff,
+    planStatus: {
+      enabled: planEnabled,
+      periodTargetRub: periodPlanTargetRub,
+      actualRevenueRub: fromKopeks(denomRevenueK),
+      completionPct: planCompletionPct,
+      achieved: planAchieved,
+      bonusPerSellerRub: planBonusPerSellerRub,
+    },
     totals: {
       sellersCount: sellers.length,
+      excludedSellersCount,
       totalShiftsCount,
       totalShiftPay: fromKopeks(totalShiftPayK),
       totalGrossRevenue: fromKopeks(totalGrossRevenueK),
@@ -733,6 +886,7 @@ export function calculatePayroll({
       totalCommission: fromKopeks(totalCommissionK),
       totalRefundDeduction: fromKopeks(totalRefundDeductionK),
       totalNetCommission: fromKopeks(Math.max(0, totalCommissionK - totalRefundDeductionK)),
+      totalPlanBonus: fromKopeks(totalPlanBonusK),
       totalBonus: fromKopeks(totalBonusK),
       totalPenalty: fromKopeks(totalPenaltyK),
       totalPayout: fromKopeks(totalPayoutK),

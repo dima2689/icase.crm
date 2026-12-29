@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """
 Автообнаружение и подключение сервиса Telegram-бота / Trade-in бота к Caddy iCase CRM.
-Используется из deploy/deploy.sh при выкладке релиза:
-  1. Нейтрализует внешние /telegram-price-bot/nav.js и /telegram-price-bot/nav.css (200 пустой ответ),
-     а старые HTML-адреса /telegram-price-bot/ и /telegram-price-bot/tradein перенаправляет в нативные разделы CRM.
-  2. Находит живой Python-сервис бота (по предыдущему Caddyfile, systemd-юнитам, локальным портам 127.0.0.1
-     или Docker-контейнерам), при необходимости поднимает локальный TCP-мост для контейнера icase-caddy
-     и проксирует /telegram-price-bot/api/* напрямую в сервис бота.
-  3. Активирует конкурентное ценообразование (competitive: true, undercut: 500) в JSON-конфиге бота, если оно выключено.
 """
 
 from __future__ import annotations
@@ -27,6 +20,7 @@ from pathlib import Path
 SKIP_PORTS = {22, 80, 443, 3000, 4090, 5432, 6543, 8000, 14091, 18090, 18091}
 BRIDGE_PORT = 14091
 BRIDGE_CONTAINER = "icase-tg-bot-bridge"
+SKIP_WALK_DIRS = {"docker", "containerd", "node_modules", ".git", "releases", "overlay2", "volumes"}
 
 
 def is_bot_json_payload(body: str) -> bool:
@@ -41,13 +35,6 @@ def is_bot_json_payload(body: str) -> bool:
 
 
 def probe_http(base_url: str) -> bool | None:
-    """
-    Проверяет, отвечает ли на base_url сервис telegram-price-bot.
-    Возвращает:
-      True  — сервис отвечает на корневых путях (/api/..., нужен strip_prefix /telegram-price-bot)
-      False — сервис отвечает с префиксом (/telegram-price-bot/api/..., strip_prefix не нужен)
-      None  — на этом порту не сервис бота
-    """
     checks = [
         ("/api/tradein/status", True),
         ("/api/status", True),
@@ -183,7 +170,6 @@ def caddy_can_reach(upstream: str, strip_prefix: bool) -> bool:
 
 
 def allow_docker_bridge_port_in_iptables(port: int) -> None:
-    """Разрешает трафик к локальному TCP-мосту только из внутренних сетей Docker (172.16.0.0/12), не открывая порт наружу."""
     check_cmd = [
         "iptables",
         "-C",
@@ -289,13 +275,12 @@ def discover_bot_upstream(prev_caddy_files: list[Path]) -> tuple[str | None, boo
         env_strip = os.environ.get("ICASE_TG_BOT_STRIP_PREFIX", "1").strip() not in ("0", "false", "no")
         return env_override, env_strip
 
-    # 1. Проверяем сохранённые копии Caddyfile
-    extra_Paths = [
+    extra_paths = [
         Path("/etc/caddy/Caddyfile"),
         Path("/etc/caddy/Caddyfile.before-icase"),
         Path("/etc/caddy/icase.caddy"),
     ]
-    for p in [*prev_caddy_files, *extra_Paths]:
+    for p in [*prev_caddy_files, *extra_paths]:
         if not p or not p.exists():
             continue
         try:
@@ -308,7 +293,6 @@ def discover_bot_upstream(prev_caddy_files: list[Path]) -> tuple[str | None, boo
         cand_up, cand_strip = extracted
         if cand_up.startswith("unix/"):
             return cand_up, cand_strip
-        # Если в старом файле был 127.0.0.1:PORT (например из host Caddy), проверяем этот порт на хосте
         m_local = re.match(r"^(?:127\.0\.0\.1|localhost):(\d+)$", cand_up)
         if m_local:
             port = int(m_local.group(1))
@@ -322,7 +306,6 @@ def discover_bot_upstream(prev_caddy_files: list[Path]) -> tuple[str | None, boo
         elif caddy_can_reach(cand_up, cand_strip):
             return cand_up, cand_strip
 
-    # 2. Сканируем активные локальные TCP-порты на хосте
     for port in list_local_listening_ports():
         strip_res = probe_http(f"http://127.0.0.1:{port}")
         if strip_res is None:
@@ -337,7 +320,6 @@ def discover_bot_upstream(prev_caddy_files: list[Path]) -> tuple[str | None, boo
         bridged_up = ensure_host_loopback_bridge(port, strip_res)
         return bridged_up, strip_res
 
-    # 3. Проверяем запущенные Docker-контейнеры
     try:
         ps_out = subprocess.check_output(
             ["docker", "ps", "--format", "{{.Names}}"],
@@ -379,24 +361,25 @@ def discover_bot_upstream(prev_caddy_files: list[Path]) -> tuple[str | None, boo
     return None, True
 
 
-def enable_competitive_pricing_in_bot_configs(search_roots: tuple[str, ...] = ("/opt", "/srv", "/var/lib", "/root")) -> int:
+def enable_competitive_pricing_in_bot_configs(
+    search_roots: tuple[str, ...] = ("/opt", "/srv", "/var/lib/icase", "/root"),
+) -> int:
     updated_count = 0
-    seen: set[str] = set()
     for root_dir in search_roots:
         if not os.path.isdir(root_dir):
             continue
-        patterns = [
-            f"{root_dir}/**/*bot*/**/*.json",
-            f"{root_dir}/**/*tradein*/**/*.json",
-            f"{root_dir}/**/*price*/**/*.json",
-        ]
-        for pat in patterns:
-            for jf in glob.glob(pat, recursive=True):
-                if jf in seen or "node_modules" in jf or "/releases/" in jf or "market-prices.json" in jf:
+        for cur_root, dirs, files in os.walk(root_dir):
+            dirs[:] = [d for d in dirs if d not in SKIP_WALK_DIRS and not d.startswith(".")]
+            low_root = cur_root.lower()
+            if not any(k in low_root for k in ("bot", "tradein", "price")):
+                continue
+            for fname in files:
+                if not fname.endswith(".json") or fname == "market-prices.json" or fname == "package.json":
                     continue
-                seen.add(jf)
-                jp = Path(jf)
+                jp = Path(cur_root) / fname
                 try:
+                    if jp.stat().st_size > 512_000:
+                        continue
                     payload = json.loads(jp.read_text(encoding="utf-8"))
                 except Exception:
                     continue

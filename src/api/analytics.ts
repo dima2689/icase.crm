@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { usePermissions } from '../auth/permissions';
+import {
+  createDefaultAnalyticsSettings,
+  type AnalyticsSettingsConfig,
+  type ZeroCostMode,
+} from '../services/analytics/analyticsSettings';
 import type {
   PayrollReceiptInput,
   PayrollReceiptLineInput,
@@ -8,8 +13,14 @@ import type {
 } from '../services/analytics/calculatePayroll';
 import type { PayrollCategoryKey } from '../services/analytics/payrollRules';
 import { fromKopeks, toKopeks } from '../utils/format';
-import { getDaysInStock, getStockAgeStatus, type StockAgeStatus } from '../utils/stockAge';
-import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
+import { getDaysInStock, type StockAgeStatus } from '../utils/stockAge';
+import {
+  fetchAllPostgrestRows,
+  mapBackendError,
+  resolveAllowedColumns,
+  safeFetchAllPostgrestRows,
+  supabase,
+} from './client';
 import { useStockList } from './stock';
 import type { CategoryRecord, StaffProfile, StockRow, StorePoint } from './types';
 
@@ -19,7 +30,8 @@ export type AnalyticsPeriod =
   | '30d'
   | '90d'
   | 'current_month'
-  | 'prev_month';
+  | 'prev_month'
+  | 'custom';
 
 export const ANALYTICS_PERIOD_LABELS: Record<AnalyticsPeriod, string> = {
   today: 'Сегодня',
@@ -28,6 +40,7 @@ export const ANALYTICS_PERIOD_LABELS: Record<AnalyticsPeriod, string> = {
   '90d': '90 дней',
   current_month: 'Текущий месяц',
   prev_month: 'Прошлый месяц',
+  custom: 'Произвольный период',
 };
 
 const RU_MONTH_NAMES = [
@@ -45,12 +58,38 @@ const RU_MONTH_NAMES = [
   'Декабрь',
 ];
 
+export interface AnalyticsCustomDateRange {
+  /** YYYY-MM-DD */
+  from: string;
+  /** YYYY-MM-DD */
+  to: string;
+}
+
+export type AnalyticsStreamFilter = 'all' | 'retail' | 'service';
+export type AnalyticsConditionFilter = 'all' | 'new' | 'used';
+export type AnalyticsPaymentFilter = 'all' | 'cash' | 'card' | 'sbp' | 'tradein';
+
+export interface AnalyticsSliceFilters {
+  stream: AnalyticsStreamFilter;
+  condition: AnalyticsConditionFilter;
+  sellerId: 'all' | string;
+  paymentMethod: AnalyticsPaymentFilter;
+}
+
+export const DEFAULT_ANALYTICS_SLICE_FILTERS: AnalyticsSliceFilters = {
+  stream: 'all',
+  condition: 'all',
+  sellerId: 'all',
+  paymentMethod: 'all',
+};
+
 export interface AnalyticsPeriodWindowInfo {
   start: Date;
   endExclusive: Date;
   daysCount: number;
   periodKey: string;
   rangeLabel: string;
+  isFullCalendarMonth: boolean;
 }
 
 export interface AnalyticsDailyPoint {
@@ -70,13 +109,22 @@ export type AnalyticsCategoryGroupName =
 export interface AnalyticsCategorySlice {
   name: AnalyticsCategoryGroupName;
   value: number;
+  margin: number | null;
+  qty: number;
   color: string;
   sharePct: number;
 }
 
 export interface AnalyticsPaymentBar {
   method: 'Наличные' | 'Карта' | 'СБП' | 'Trade-In';
+  /** Чистая сумма поступлений по способу за вычетом возвратов */
   amount: number;
+  /** Валовая сумма оплат до вычета возвратов */
+  grossAmount: number;
+  /** Сумма возвратов по данному способу */
+  refundedAmount: number;
+  /** Расчётная комиссия эквайринга (₽) */
+  acquiringFee: number;
   color: string;
   sharePct: number;
 }
@@ -84,10 +132,16 @@ export interface AnalyticsPaymentBar {
 export interface AnalyticsSellerRow {
   staffId: string;
   name: string;
+  isOwnerAccount: boolean;
+  /** Общее число оплаченных заказов (активные чеки POS + выданные ремонты) */
   receiptsCount: number;
+  posReceiptsCount: number;
+  repairsCount: number;
+  returnedReceiptsCount: number;
   revenue: number;
   averageCheck: number;
   margin: number | null;
+  marginPct: number | null;
   sharePct: number;
 }
 
@@ -103,9 +157,72 @@ export interface AnalyticsDeadStockItem {
   qty: number;
 }
 
+export interface AnalyticsTopProductAbcRow {
+  key: string;
+  name: string;
+  category: AnalyticsCategoryGroupName;
+  isUsed: boolean;
+  qty: number;
+  revenue: number;
+  cost: number | null;
+  margin: number | null;
+  marginPct: number | null;
+  sharePct: number;
+  cumulativeSharePct: number;
+  abcClass: 'A' | 'B' | 'C';
+}
+
+export interface AnalyticsZeroCostAuditItem {
+  id: string;
+  saleId: string;
+  saleNum: string;
+  createdAt: string;
+  sellerName: string;
+  itemName: string;
+  serial: string;
+  qty: number;
+  revenueRub: number;
+  recoveredUnitCostRub: number | null;
+  status: 'recovered_from_stock' | 'excluded_from_margin' | 'zero_cost_100_margin';
+}
+
+export interface AnalyticsCashoutExpenseRow {
+  id: string;
+  createdAt: string;
+  amount: number;
+  method: string;
+  note: string;
+}
+
+export interface AnalyticsPeriodComparison {
+  prevRangeLabel: string;
+  prevRevenue: number;
+  revenueDeltaPct: number | null;
+  prevMarginRub: number | null;
+  marginDeltaPct: number | null;
+  prevReceiptsCount: number;
+  receiptsDeltaPct: number | null;
+  prevAverageCheck: number;
+  averageCheckDeltaPct: number | null;
+}
+
+export interface AnalyticsOperatingExpensesSummary {
+  cogsRub: number | null;
+  acquiringFeeRub: number;
+  cardAcquiringFeeRub: number;
+  sbpAcquiringFeeRub: number;
+  cashoutExpensesRub: number;
+  cashoutItems: AnalyticsCashoutExpenseRow[];
+  fixedOpexProratedRub: number;
+  fixedOpexBreakdown: Array<{ id: string; name: string; periodAmountRub: number }>;
+  periodRevenueTargetRub: number;
+  revenueTargetCompletionPct: number | null;
+}
+
 export interface AnalyticsPayrollSourceData {
   periodKey: string;
   rangeLabel: string;
+  daysCount: number;
   receipts: PayrollReceiptInput[];
   shifts: PayrollShiftInput[];
 }
@@ -115,10 +232,16 @@ export interface AnalyticsAggregatedData {
     revenue: number;
     grossRevenueBeforeRefunds: number;
     refundsTotal: number;
+    /** Количество активных оплаченных заказов (чеки POS без полных возвратов + выданные ремонты) */
     receiptsCount: number;
+    posReceiptsCount: number;
+    repairsCount: number;
+    returnedReceiptsCount: number;
     averageCheck: number;
     marginRub: number | null;
     marginPct: number | null;
+    deadStockWarnDays: number;
+    deadStockCritDays: number;
     deadStock30Count: number;
     deadStock30Units: number;
     deadStock30RetailRub: number;
@@ -126,11 +249,16 @@ export interface AnalyticsAggregatedData {
     deadStock60Count: number;
     deadStock60RetailRub: number;
   };
+  comparison: AnalyticsPeriodComparison | null;
+  operatingExpenses: AnalyticsOperatingExpensesSummary;
   hasSalesData: boolean;
   dailySeries: AnalyticsDailyPoint[];
   categoriesBreakdown: AnalyticsCategorySlice[];
   paymentsBreakdown: AnalyticsPaymentBar[];
   sellersLeaderboard: AnalyticsSellerRow[];
+  availableSellers: Array<{ staffId: string; name: string }>;
+  topProductsAbc: AnalyticsTopProductAbcRow[];
+  zeroCostItems: AnalyticsZeroCostAuditItem[];
   topDeadStock: AnalyticsDeadStockItem[];
   payrollSource: AnalyticsPayrollSourceData;
 }
@@ -203,7 +331,19 @@ interface RawShiftRow {
   closedBy: string | null;
 }
 
+interface RawCashOpRow {
+  id: string;
+  shiftId: string | null;
+  type: 'repair' | 'cashout' | string;
+  method: string;
+  amount: number;
+  ref: string;
+  note: string;
+  createdAt: string;
+}
+
 interface AnalyticsRawPayload {
+  fetchStartIso: string;
   periodStartIso: string;
   periodEndExclusiveIso: string;
   daysCount: number;
@@ -213,7 +353,9 @@ interface AnalyticsRawPayload {
   returns: RawReturnRow[];
   doneRepairs: RawRepairDoneRow[];
   shifts: RawShiftRow[];
+  cashOps: RawCashOpRow[];
   staffNames: Record<string, string>;
+  staffOwnerFlags: Record<string, boolean>;
   saleItemCosts: Record<string, number>;
 }
 
@@ -231,6 +373,20 @@ function toLocalDayKey(isoOrDate: string | Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function parseIsoDayLocal(ymd: string | undefined | null): Date | null {
+  const raw = String(ymd ?? '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const da = Number(m[3]);
+  const dt = new Date(y, mo, da, 0, 0, 0, 0);
+  if (!Number.isFinite(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== da) {
+    return null;
+  }
+  return dt;
+}
+
 function formatDayShort(dayKey: string): string {
   const parts = dayKey.split('-');
   if (parts.length !== 3) return dayKey;
@@ -244,10 +400,46 @@ function formatFullDayRu(d: Date): string {
   return `${dd}.${mm}.${yyyy}`;
 }
 
-export function getPeriodWindow(period: AnalyticsPeriod): AnalyticsPeriodWindowInfo {
-  const now = new Date();
+export function getPeriodWindow(
+  period: AnalyticsPeriod,
+  customRange?: AnalyticsCustomDateRange,
+  nowOverride?: Date,
+): AnalyticsPeriodWindowInfo {
+  const now = nowOverride ?? new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+
+  if (period === 'custom') {
+    const parsedFrom = parseIsoDayLocal(customRange?.from);
+    const parsedTo = parseIsoDayLocal(customRange?.to);
+    let fromDate = parsedFrom ?? new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
+    let toDate = parsedTo ?? todayStart;
+    if (fromDate.getTime() > toDate.getTime()) {
+      const tmp = fromDate;
+      fromDate = toDate;
+      toDate = tmp;
+    }
+    const diffDays = Math.round((toDate.getTime() - fromDate.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+    const daysCount = Math.min(366, Math.max(1, diffDays));
+    if (diffDays > 366) {
+      fromDate = new Date(toDate);
+      fromDate.setDate(toDate.getDate() - 365);
+    }
+    const endExclusive = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate() + 1, 0, 0, 0, 0);
+    const fromKey = toLocalDayKey(fromDate);
+    const toKey = toLocalDayKey(toDate);
+    return {
+      start: fromDate,
+      endExclusive,
+      daysCount,
+      periodKey: `custom:${fromKey}..${toKey}`,
+      rangeLabel:
+        daysCount === 1
+          ? formatFullDayRu(fromDate)
+          : `${formatFullDayRu(fromDate)} — ${formatFullDayRu(toDate)}`,
+      isFullCalendarMonth: false,
+    };
+  }
 
   if (period === 'current_month') {
     const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
@@ -262,6 +454,7 @@ export function getPeriodWindow(period: AnalyticsPeriod): AnalyticsPeriodWindowI
       daysCount,
       periodKey: `month:${yyyy}-${mm}`,
       rangeLabel: `${formatFullDayRu(start)} — ${formatFullDayRu(todayStart)} (${monthTitle})`,
+      isFullCalendarMonth: true,
     };
   }
 
@@ -279,6 +472,7 @@ export function getPeriodWindow(period: AnalyticsPeriod): AnalyticsPeriodWindowI
       daysCount,
       periodKey: `month:${yyyy}-${mm}`,
       rangeLabel: `${formatFullDayRu(start)} — ${formatFullDayRu(lastDayPrevMonth)} (${monthTitle})`,
+      isFullCalendarMonth: true,
     };
   }
 
@@ -302,7 +496,39 @@ export function getPeriodWindow(period: AnalyticsPeriod): AnalyticsPeriodWindowI
     daysCount,
     periodKey,
     rangeLabel,
+    isFullCalendarMonth: false,
   };
+}
+
+export function getPreviousPeriodWindow(win: AnalyticsPeriodWindowInfo): {
+  start: Date;
+  endExclusive: Date;
+  daysCount: number;
+  rangeLabel: string;
+} {
+  const prevEndExclusive = new Date(win.start.getTime());
+  const prevStart = new Date(win.start);
+  prevStart.setDate(prevStart.getDate() - win.daysCount);
+  const prevLastDay = new Date(prevEndExclusive);
+  prevLastDay.setDate(prevLastDay.getDate() - 1);
+  const rangeLabel =
+    win.daysCount === 1
+      ? formatFullDayRu(prevStart)
+      : `${formatFullDayRu(prevStart)} — ${formatFullDayRu(prevLastDay)}`;
+  return {
+    start: prevStart,
+    endExclusive: prevEndExclusive,
+    daysCount: win.daysCount,
+    rangeLabel,
+  };
+}
+
+function calcDeltaPct(current: number, previous: number): number | null {
+  if (!Number.isFinite(current) || !Number.isFinite(previous)) return null;
+  if (Math.abs(previous) < 0.01) {
+    return current > 0 ? 100 : 0;
+  }
+  return Number((((current - previous) / Math.abs(previous)) * 100).toFixed(1));
 }
 
 async function fetchNumericRpcCostMap(
@@ -630,14 +856,43 @@ function classifyPayrollCategory(params: {
   return 'accessories';
 }
 
+function normalizeRepairRef(rawRef: string): string {
+  return rawRef
+    .trim()
+    .toUpperCase()
+    .replace(/^Р-/, '')
+    .replace(/^R-/, '');
+}
+
+function mapRawPayMethodToBucket(method: string): 'Наличные' | 'Карта' | 'СБП' {
+  const low = method.trim().toLowerCase();
+  if (low === 'card') return 'Карта';
+  if (low === 'sbp' || low === 'transfer') return 'СБП';
+  return 'Наличные';
+}
+
+function mapBucketToPaymentFilter(
+  bucket: 'Наличные' | 'Карта' | 'СБП' | 'Trade-In',
+): Exclude<AnalyticsPaymentFilter, 'all'> {
+  if (bucket === 'Карта') return 'card';
+  if (bucket === 'СБП') return 'sbp';
+  if (bucket === 'Trade-In') return 'tradein';
+  return 'cash';
+}
+
 async function fetchAnalyticsRaw(params: {
   period: AnalyticsPeriod;
+  customRange?: AnalyticsCustomDateRange;
   staff: StaffProfile;
   allowCost: boolean;
+  isCurrentStaffOwner: boolean;
 }): Promise<AnalyticsRawPayload> {
-  const { start, endExclusive, daysCount } = getPeriodWindow(params.period);
-  const periodStartIso = start.toISOString();
-  const periodEndExclusiveIso = endExclusive.toISOString();
+  const win = getPeriodWindow(params.period, params.customRange);
+  const prevWin = getPreviousPeriodWindow(win);
+  // Загружаем текущее + предыдущее окно одним запросом для мгновенного расчёта Δ% без лишних RTT
+  const fetchStartIso = prevWin.start.toISOString();
+  const periodStartIso = win.start.toISOString();
+  const periodEndExclusiveIso = win.endExclusive.toISOString();
 
   const cols = await resolveAllowedColumns();
   const saleItemCols = cols.sale_items || EXTENDED_ANALYTICS_SALE_ITEM_COLS;
@@ -651,12 +906,12 @@ async function fetchAnalyticsRaw(params: {
             .select(
               'id,num,point_id,warehouse_id,shift_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
             )
-            .gte('created_at', periodStartIso)
+            .gte('created_at', fetchStartIso)
             .lt('created_at', periodEndExclusiveIso)
             .order('created_at', { ascending: true })
             .order('id', { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-        { maxRows: 25_000, context: 'sales' },
+        { maxRows: 35_000, context: 'sales' },
       );
       return { data: rows, error: null };
     } catch {
@@ -667,19 +922,41 @@ async function fetchAnalyticsRaw(params: {
             .select(
               'id,num,point_id,warehouse_id,subtotal,discount,tradein_amount,total,status,staff_id,created_at',
             )
-            .gte('created_at', periodStartIso)
+            .gte('created_at', fetchStartIso)
             .lt('created_at', periodEndExclusiveIso)
             .order('created_at', { ascending: true })
             .order('id', { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-        { maxRows: 25_000, context: 'sales' },
+        { maxRows: 35_000, context: 'sales' },
       );
       return { data: rows, error: null };
     }
   };
 
+  const fetchStaffSafe = async (): Promise<
+    Array<{ id?: string; full_name?: string; role?: string }>
+  > => {
+    try {
+      const r = await supabase.from('staff').select('id,full_name,role');
+      if (!r.error && Array.isArray(r.data)) {
+        return r.data as Array<{ id?: string; full_name?: string; role?: string }>;
+      }
+    } catch {
+      // fallback
+    }
+    try {
+      const r2 = await supabase.from('staff').select('id,full_name');
+      if (!r2.error && Array.isArray(r2.data)) {
+        return r2.data as Array<{ id?: string; full_name?: string }>;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  };
+
   const fetchRepairsSafe = async (): Promise<Array<Record<string, unknown>>> => {
-    const lookbackIso = new Date(start.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString();
+    const lookbackIso = new Date(prevWin.start.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString();
     try {
       return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
         supabase
@@ -713,23 +990,18 @@ async function fetchAnalyticsRaw(params: {
     repairsRes,
     periodReturnsRes,
     shiftsRes,
+    cashOpsRes,
     saleItemCostMap,
     repairPartCostMap,
   ] = await Promise.all([
     fetchSalesSafe(),
-    supabase
-      .from('staff')
-      .select('id,full_name')
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<{ id?: string; full_name?: string }>) : []),
-        () => [] as Array<{ id?: string; full_name?: string }>,
-      ),
+    fetchStaffSafe(),
     fetchRepairsSafe().catch(() => [] as Array<Record<string, unknown>>),
     safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
       supabase
         .from('returns')
         .select('id,sale_id,amount,method,created_at,return_items(sale_item_id,qty)')
-        .gte('created_at', periodStartIso)
+        .gte('created_at', fetchStartIso)
         .lt('created_at', periodEndExclusiveIso)
         .order('id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
@@ -738,9 +1010,19 @@ async function fetchAnalyticsRaw(params: {
       supabase
         .from('shifts')
         .select('id,num,point_id,status,opened_at,opened_by,closed_at,closed_by')
-        .gte('opened_at', periodStartIso)
+        .gte('opened_at', fetchStartIso)
         .lt('opened_at', periodEndExclusiveIso)
         .order('opened_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    ),
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('cash_ops')
+        .select('id,shift_id,type,method,amount,ref,note,created_at')
+        .in('type', ['repair', 'cashout'])
+        .gte('created_at', fetchStartIso)
+        .lt('created_at', periodEndExclusiveIso)
         .order('id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
@@ -757,9 +1039,20 @@ async function fetchAnalyticsRaw(params: {
   const staffNames: Record<string, string> = {
     [params.staff.id]: params.staff.fullName,
   };
+  const staffOwnerFlags: Record<string, boolean> = {
+    [params.staff.id]: params.isCurrentStaffOwner,
+  };
+
   for (const s of staffRes) {
-    if (s.id && s.full_name) {
-      staffNames[String(s.id)] = String(s.full_name);
+    if (s.id) {
+      const sid = String(s.id);
+      if (s.full_name) {
+        staffNames[sid] = String(s.full_name);
+      }
+      const staffRoleVal = typeof s.role === 'string' ? s.role.trim().toLowerCase() : '';
+      if (staffRoleVal === 'owner') {
+        staffOwnerFlags[sid] = true;
+      }
     }
   }
 
@@ -791,9 +1084,19 @@ async function fetchAnalyticsRaw(params: {
     closedBy: sh.closed_by ? String(sh.closed_by) : null,
   }));
 
+  const rawCashOps: RawCashOpRow[] = cashOpsRes.map((op) => ({
+    id: String(op.id ?? ''),
+    shiftId: op.shift_id ? String(op.shift_id) : null,
+    type: String(op.type ?? ''),
+    method: String(op.method ?? 'cash'),
+    amount: Number(op.amount ?? 0),
+    ref: String(op.ref ?? '').trim(),
+    note: String(op.note ?? '').trim(),
+    createdAt: String(op.created_at ?? ''),
+  }));
+
   const saleIds = rawSales.map((s) => s.id);
 
-  // Батчинг по 250 ID для надёжной работы PostgREST .in() на больших периодах (90 дней / месяц)
   const chunkIds = <T,>(arr: T[], size: number): T[][] => {
     const res: T[][] = [];
     for (let i = 0; i < arr.length; i += size) {
@@ -884,7 +1187,6 @@ async function fetchAnalyticsRaw(params: {
     );
   }
 
-  // Дедупликация возвратов по id
   const returnsMap = new Map<string, RawReturnRow>();
   for (const rawRet of [...periodReturnsRes, ...saleReturnsList]) {
     const id = String(rawRet.id ?? '');
@@ -905,14 +1207,13 @@ async function fetchAnalyticsRaw(params: {
     });
   }
 
-  // Выданные ремонты, закрытые строго внутри окна [start, endExclusive)
-  const startMs = start.getTime();
-  const endMs = endExclusive.getTime();
+  const fetchStartMs = prevWin.start.getTime();
+  const endMs = win.endExclusive.getTime();
   const filteredRepairs = repairsRes.filter((r) => {
     const ts = String(r.closed_at || r.created_at || '');
     if (!ts) return false;
     const ms = new Date(ts).getTime();
-    return Number.isFinite(ms) && ms >= startMs && ms < endMs;
+    return Number.isFinite(ms) && ms >= fetchStartMs && ms < endMs;
   });
 
   const repairIds = filteredRepairs.map((r) => String(r.id ?? '')).filter(Boolean);
@@ -966,23 +1267,58 @@ async function fetchAnalyticsRaw(params: {
   }
 
   return {
+    fetchStartIso,
     periodStartIso,
     periodEndExclusiveIso,
-    daysCount,
+    daysCount: win.daysCount,
     sales: rawSales,
     saleItems: rawSaleItems,
     salePayments: rawSalePayments,
     returns: Array.from(returnsMap.values()),
     doneRepairs,
     shifts: rawShifts,
+    cashOps: rawCashOps,
     staffNames,
+    staffOwnerFlags,
     saleItemCosts,
   };
 }
 
+interface WindowAggregationResult {
+  grossSalesKopeks: number;
+  totalRefundsKopeks: number;
+  totalNetRevenueKopeks: number;
+  totalNetCogsKopeks: number;
+  totalNetMarginKopeks: number;
+  posActiveReceiptsCount: number;
+  returnedReceiptsCount: number;
+  repairsCount: number;
+  totalOrdersCount: number;
+  averageCheckRub: number;
+  marginRub: number | null;
+  marginPct: number | null;
+  dailySeries: AnalyticsDailyPoint[];
+  categoriesBreakdown: AnalyticsCategorySlice[];
+  paymentsBreakdown: AnalyticsPaymentBar[];
+  sellersLeaderboard: AnalyticsSellerRow[];
+  availableSellers: Array<{ staffId: string; name: string }>;
+  topProductsAbc: AnalyticsTopProductAbcRow[];
+  zeroCostItems: AnalyticsZeroCostAuditItem[];
+  cashoutExpensesRub: number;
+  cashoutItems: AnalyticsCashoutExpenseRow[];
+  acquiringFeeRub: number;
+  cardAcquiringFeeRub: number;
+  sbpAcquiringFeeRub: number;
+  payrollReceipts: PayrollReceiptInput[];
+  payrollShifts: PayrollShiftInput[];
+}
+
 export interface UseAnalyticsDataParams {
   period: AnalyticsPeriod;
+  customRange?: AnalyticsCustomDateRange;
   locationId: 'all' | string;
+  slices?: Partial<AnalyticsSliceFilters>;
+  settings?: AnalyticsSettingsConfig;
   staff: StaffProfile;
   stores?: StorePoint[];
   archivedIds?: string[];
@@ -990,30 +1326,64 @@ export interface UseAnalyticsDataParams {
 
 export function useAnalyticsData({
   period = '30d',
+  customRange,
   locationId = 'all',
+  slices: slicesProp,
+  settings: settingsProp,
   staff,
   stores,
   archivedIds,
 }: UseAnalyticsDataParams) {
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
+  const isCurrentStaffOwner = perms.role === 'owner';
+
+  const effectiveSettings = useMemo(
+    () => settingsProp ?? createDefaultAnalyticsSettings(),
+    [settingsProp],
+  );
+
+  const slices: AnalyticsSliceFilters = useMemo(
+    () => ({
+      stream: slicesProp?.stream ?? 'all',
+      condition: slicesProp?.condition ?? 'all',
+      sellerId: slicesProp?.sellerId ?? 'all',
+      paymentMethod: slicesProp?.paymentMethod ?? 'all',
+    }),
+    [slicesProp?.stream, slicesProp?.condition, slicesProp?.sellerId, slicesProp?.paymentMethod],
+  );
 
   const stockQuery = useStockList(staff);
 
+  const customRangeKey =
+    period === 'custom' ? `${customRange?.from ?? ''}..${customRange?.to ?? ''}` : '';
+
   const rawQuery = useQuery({
-    queryKey: ['analytics-dashboard-raw', period, staff.id, perms.role ?? 'seller', showCost],
+    queryKey: [
+      'analytics-dashboard-raw',
+      period,
+      customRangeKey,
+      staff.id,
+      perms.role ?? 'seller',
+      showCost,
+    ],
     queryFn: () =>
       fetchAnalyticsRaw({
         period,
+        customRange,
         staff,
         allowCost: showCost,
+        isCurrentStaffOwner,
       }),
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   });
 
   const data = useMemo<AnalyticsAggregatedData>(() => {
-    const { start, daysCount, periodKey, rangeLabel } = getPeriodWindow(period);
+    const win = getPeriodWindow(period, customRange);
+    const prevWin = getPreviousPeriodWindow(win);
+    const { start, endExclusive, daysCount, periodKey, rangeLabel, isFullCalendarMonth } = win;
+
     const stockData = stockQuery.data;
     const raw = rawQuery.data;
 
@@ -1021,6 +1391,9 @@ export function useAnalyticsData({
     const categories = stockData?.categories ?? [];
     const products = stockData?.products ?? [];
     const stockRows = stockData?.rows ?? [];
+
+    const warnDays = Math.max(3, effectiveSettings.deadStockWarnDays || 30);
+    const critDays = Math.max(warnDays + 1, effectiveSettings.deadStockCritDays || 60);
 
     const archivedSet = new Set<string>(archivedIds ?? []);
     const visiblePointIdSet = new Set<string>();
@@ -1060,6 +1433,7 @@ export function useAnalyticsData({
     const categoryMap = new Map<string, CategoryRecord>(categories.map((c) => [c.id, c]));
     const productCategoryMap = new Map<string, string>();
     const productCostFallbackMap = new Map<string, number>();
+    const productCostByNameMap = new Map<string, number>();
     const productUsedMap = new Map<string, boolean>();
     const productTrackSerialMap = new Map<string, boolean>();
 
@@ -1067,29 +1441,40 @@ export function useAnalyticsData({
       productCategoryMap.set(p.id, p.categoryId);
       productUsedMap.set(p.id, isUsedConditionValue(p.condition));
       productTrackSerialMap.set(p.id, Boolean(p.trackSerial));
-      if (showCost && p.cost != null) {
+      if (showCost && p.cost != null && p.cost > 0) {
         productCostFallbackMap.set(p.id, p.cost);
-      }
-    }
-
-    const unitCostFallbackMap = new Map<string, number>();
-    const unitUsedMap = new Map<string, boolean>();
-    for (const r of stockRows) {
-      if (r.unitId) {
-        unitUsedMap.set(r.unitId, r.conditionKind === 'used');
-        if (showCost && r.cost != null) {
-          unitCostFallbackMap.set(r.unitId, r.cost);
+        const lowName = p.name.trim().toLowerCase();
+        if (lowName && !productCostByNameMap.has(lowName)) {
+          productCostByNameMap.set(lowName, p.cost);
         }
       }
     }
 
-    // 1. Dead Stock агрегация по текущим остаткам склада (с фильтром по точке)
-    let dead30Count = 0;
-    let dead30Units = 0;
-    let dead30RetailKopeks = 0;
-    let dead30CostKopeks = 0;
-    let dead60Count = 0;
-    let dead60RetailKopeks = 0;
+    const unitCostFallbackMap = new Map<string, number>();
+    const unitCostBySerialMap = new Map<string, number>();
+    const unitUsedMap = new Map<string, boolean>();
+    for (const r of stockRows) {
+      if (r.unitId) {
+        unitUsedMap.set(r.unitId, r.conditionKind === 'used');
+        if (showCost && r.cost != null && r.cost > 0) {
+          unitCostFallbackMap.set(r.unitId, r.cost);
+        }
+      }
+      if (showCost && r.cost != null && r.cost > 0) {
+        const ser = (r.imei || r.serialNo || '').trim().toLowerCase();
+        if (ser && !unitCostBySerialMap.has(ser)) {
+          unitCostBySerialMap.set(ser, r.cost);
+        }
+      }
+    }
+
+    // 1. Dead Stock агрегация с учётом настраиваемых порогов warnDays / critDays
+    let deadWarnCount = 0;
+    let deadWarnUnits = 0;
+    let deadWarnRetailKopeks = 0;
+    let deadWarnCostKopeks = 0;
+    let deadCritCount = 0;
+    let deadCritRetailKopeks = 0;
 
     const activeAgingCandidates: Array<{ row: StockRow; days: number }> = [];
 
@@ -1097,21 +1482,23 @@ export function useAnalyticsData({
       if (row.status === 'sold' || row.qty <= 0) continue;
       const rowPointId = row.pointId ?? warehousePointMap.get(row.warehouseId) ?? null;
       if (!isPointAllowedInScope(rowPointId, row.warehouseId)) continue;
+      if (slices.condition === 'new' && row.conditionKind === 'used') continue;
+      if (slices.condition === 'used' && row.conditionKind !== 'used') continue;
 
       const days = getDaysInStock(row.createdAt);
       if (days == null) continue;
 
-      if (days >= 30) {
+      if (days >= warnDays) {
         const qty = row.isSerialized ? 1 : Math.max(1, row.qty);
-        dead30Count += 1;
-        dead30Units += qty;
-        dead30RetailKopeks += toKopeks(row.price) * qty;
+        deadWarnCount += 1;
+        deadWarnUnits += qty;
+        deadWarnRetailKopeks += toKopeks(row.price) * qty;
         if (showCost && row.cost != null) {
-          dead30CostKopeks += toKopeks(row.cost) * qty;
+          deadWarnCostKopeks += toKopeks(row.cost) * qty;
         }
-        if (days >= 60) {
-          dead60Count += 1;
-          dead60RetailKopeks += toKopeks(row.price) * qty;
+        if (days >= critDays) {
+          deadCritCount += 1;
+          deadCritRetailKopeks += toKopeks(row.price) * qty;
         }
         activeAgingCandidates.push({ row, days });
       }
@@ -1130,361 +1517,118 @@ export function useAnalyticsData({
         codeDisplay: row.imei || row.serialNo || row.barcode || 'Без IMEI',
         pointName: row.pointName,
         days,
-        ageStatus: getStockAgeStatus(days),
+        ageStatus: days >= critDays ? 'dead' : 'aging',
         price: row.price,
         cost: showCost ? row.cost : null,
         qty: row.qty,
       }));
 
-    // 2. Инициализация сетки дней периода
-    const dayBuckets = new Map<
-      string,
-      { date: string; isoDate: string; revenueKopeks: number; marginKopeks: number }
-    >();
-    const orderedDayKeys: string[] = [];
-    for (let i = 0; i < daysCount; i += 1) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const key = toLocalDayKey(d);
-      orderedDayKeys.push(key);
-      dayBuckets.set(key, {
-        date: formatDayShort(key),
-        isoDate: key,
-        revenueKopeks: 0,
-        marginKopeks: 0,
+    // Постоянные расходы периода и план выручки из настроек Аналитики
+    const fixedOpexBreakdown: Array<{ id: string; name: string; periodAmountRub: number }> = [];
+    let fixedOpexProratedK = 0;
+    for (const exp of effectiveSettings.fixedMonthlyExpenses) {
+      if (!exp.enabled || exp.monthlyAmountRub <= 0) continue;
+      const periodRub = isFullCalendarMonth
+        ? exp.monthlyAmountRub
+        : fromKopeks(Math.round((toKopeks(exp.monthlyAmountRub) * daysCount) / 30));
+      fixedOpexBreakdown.push({
+        id: exp.id,
+        name: exp.name,
+        periodAmountRub: periodRub,
       });
+      fixedOpexProratedK += toKopeks(periodRub);
     }
 
+    const monthlyTargetRub = Math.max(0, effectiveSettings.monthlyRevenueTargetRub || 0);
+    const periodRevenueTargetRub =
+      monthlyTargetRub > 0
+        ? isFullCalendarMonth
+          ? monthlyTargetRub
+          : Math.round((monthlyTargetRub * daysCount) / 30)
+        : 0;
+
     if (!raw) {
+      const emptyDays: AnalyticsDailyPoint[] = [];
+      for (let i = 0; i < daysCount; i += 1) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + i);
+        const key = toLocalDayKey(d);
+        emptyDays.push({
+          date: formatDayShort(key),
+          isoDate: key,
+          revenue: 0,
+          margin: 0,
+        });
+      }
       return {
         kpis: {
           revenue: 0,
           grossRevenueBeforeRefunds: 0,
           refundsTotal: 0,
           receiptsCount: 0,
+          posReceiptsCount: 0,
+          repairsCount: 0,
+          returnedReceiptsCount: 0,
           averageCheck: 0,
           marginRub: showCost ? 0 : null,
           marginPct: showCost ? 0 : null,
-          deadStock30Count: dead30Count,
-          deadStock30Units: dead30Units,
-          deadStock30RetailRub: fromKopeks(dead30RetailKopeks),
-          deadStock30CostRub: showCost ? fromKopeks(dead30CostKopeks) : null,
-          deadStock60Count: dead60Count,
-          deadStock60RetailRub: fromKopeks(dead60RetailKopeks),
+          deadStockWarnDays: warnDays,
+          deadStockCritDays: critDays,
+          deadStock30Count: deadWarnCount,
+          deadStock30Units: deadWarnUnits,
+          deadStock30RetailRub: fromKopeks(deadWarnRetailKopeks),
+          deadStock30CostRub: showCost ? fromKopeks(deadWarnCostKopeks) : null,
+          deadStock60Count: deadCritCount,
+          deadStock60RetailRub: fromKopeks(deadCritRetailKopeks),
+        },
+        comparison: null,
+        operatingExpenses: {
+          cogsRub: showCost ? 0 : null,
+          acquiringFeeRub: 0,
+          cardAcquiringFeeRub: 0,
+          sbpAcquiringFeeRub: 0,
+          cashoutExpensesRub: 0,
+          cashoutItems: [],
+          fixedOpexProratedRub: fromKopeks(fixedOpexProratedK),
+          fixedOpexBreakdown,
+          periodRevenueTargetRub,
+          revenueTargetCompletionPct: periodRevenueTargetRub > 0 ? 0 : null,
         },
         hasSalesData: false,
-        dailySeries: orderedDayKeys.map((k) => {
-          const b = dayBuckets.get(k)!;
-          return { date: b.date, isoDate: b.isoDate, revenue: 0, margin: 0 };
-        }),
+        dailySeries: emptyDays,
         categoriesBreakdown: [],
         paymentsBreakdown: [],
         sellersLeaderboard: [],
+        availableSellers: [],
+        topProductsAbc: [],
+        zeroCostItems: [],
         topDeadStock,
         payrollSource: {
           periodKey,
           rangeLabel,
+          daysCount,
           receipts: [],
           shifts: [],
         },
       };
     }
 
-    // 3. Фильтрация продаж, смен и ремонтов по выбранной точке
     const resolveSalePointId = (s: RawSaleRow): string | null =>
       s.pointId ?? warehousePointMap.get(s.warehouseId) ?? null;
 
-    const scopedSales = raw.sales.filter((s) =>
-      isPointAllowedInScope(resolveSalePointId(s), s.warehouseId),
-    );
-    const scopedSaleMap = new Map<string, RawSaleRow>(scopedSales.map((s) => [s.id, s]));
+    const shiftPointById = new Map<string, string | null>();
+    for (const sh of raw.shifts) {
+      shiftPointById.set(sh.id, sh.pointId);
+    }
 
-    const scopedRepairs = raw.doneRepairs.filter((r) =>
-      isPointAllowedInScope(r.pointId, null),
-    );
-
-    const scopedShifts = raw.shifts.filter((sh) =>
-      isPointAllowedInScope(sh.pointId, null),
-    );
-
-    // Индексируем возвраты по позициям и чекам
-    const returnedQtyByItemId = new Map<number, number>();
-    const returnsForScopedSales: RawReturnRow[] = [];
-
-    for (const ret of raw.returns) {
-      if (!scopedSaleMap.has(ret.saleId)) continue;
-      returnsForScopedSales.push(ret);
-      for (const ri of ret.items) {
-        if (ri.saleItemId > 0 && ri.qty > 0) {
-          returnedQtyByItemId.set(
-            ri.saleItemId,
-            (returnedQtyByItemId.get(ri.saleItemId) ?? 0) + ri.qty,
-          );
-        }
+    // Индекс способов оплаты выданных ремонтов из cash_ops (type = 'repair')
+    const repairPayMethodByNormRef = new Map<string, 'Наличные' | 'Карта' | 'СБП'>();
+    for (const op of raw.cashOps) {
+      if (op.type === 'repair' && op.ref) {
+        repairPayMethodByNormRef.set(normalizeRepairRef(op.ref), mapRawPayMethodToBucket(op.method));
       }
     }
 
-    const itemsBySaleId = new Map<string, RawSaleItemRow[]>();
-    for (const it of raw.saleItems) {
-      if (!scopedSaleMap.has(it.saleId)) continue;
-      const arr = itemsBySaleId.get(it.saleId) ?? [];
-      arr.push(it);
-      itemsBySaleId.set(it.saleId, arr);
-    }
-
-    const paymentsBySaleId = new Map<string, RawSalePaymentRow[]>();
-    for (const p of raw.salePayments) {
-      if (!scopedSaleMap.has(p.saleId)) continue;
-      const arr = paymentsBySaleId.get(p.saleId) ?? [];
-      arr.push(p);
-      paymentsBySaleId.set(p.saleId, arr);
-    }
-
-    const returnsBySaleId = new Map<string, RawReturnRow[]>();
-    for (const ret of returnsForScopedSales) {
-      const arr = returnsBySaleId.get(ret.saleId) ?? [];
-      arr.push(ret);
-      returnsBySaleId.set(ret.saleId, arr);
-    }
-
-    let grossSalesKopeks = 0;
-    let totalRefundsKopeks = 0;
-    let totalNetRevenueKopeks = 0;
-    let totalNetMarginKopeks = 0;
-
-    const categoryKopeks: Record<AnalyticsCategoryGroupName, number> = {
-      Смартфоны: 0,
-      'Техника / Dyson': 0,
-      Аксессуары: 0,
-      Ремонты: 0,
-      'Услуги / Прочее': 0,
-    };
-
-    const paymentKopeks: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
-      Наличные: 0,
-      Карта: 0,
-      СБП: 0,
-      'Trade-In': 0,
-    };
-
-    const sellerStats = new Map<
-      string,
-      {
-        staffId: string;
-        name: string;
-        receiptsCount: number;
-        revenueKopeks: number;
-        marginKopeks: number;
-      }
-    >();
-
-    const payrollReceipts: PayrollReceiptInput[] = [];
-
-    for (const sale of scopedSales) {
-      const saleItems = itemsBySaleId.get(sale.id) ?? [];
-      const salePayments = paymentsBySaleId.get(sale.id) ?? [];
-      const saleReturns = returnsBySaleId.get(sale.id) ?? [];
-
-      // Полная сумма чека = оплата деньгами (total) + зачёт устройства по Trade-In (tradeInAmount)
-      const saleFullGrossK = toKopeks(sale.total) + toKopeks(sale.tradeInAmount);
-      const saleReturnedK = saleReturns.reduce((acc, r) => acc + toKopeks(r.amount), 0);
-      const saleNetRevenueK = Math.max(0, saleFullGrossK - saleReturnedK);
-
-      grossSalesKopeks += saleFullGrossK;
-      totalRefundsKopeks += saleReturnedK;
-      totalNetRevenueKopeks += saleNetRevenueK;
-
-      // Способы оплаты (с вычетом возвратов по соответствующему способу)
-      if (salePayments.length > 0) {
-        for (const p of salePayments) {
-          const pk = toKopeks(p.amount);
-          if (p.method === 'card') paymentKopeks.Карта += pk;
-          else if (p.method === 'sbp' || p.method === 'transfer') paymentKopeks.СБП += pk;
-          else paymentKopeks.Наличные += pk;
-        }
-      } else if (sale.total > 0) {
-        paymentKopeks.Наличные += toKopeks(sale.total);
-      }
-
-      if (sale.tradeInAmount > 0) {
-        paymentKopeks['Trade-In'] += toKopeks(sale.tradeInAmount);
-      }
-
-      for (const ret of saleReturns) {
-        const rk = toKopeks(ret.amount);
-        if (ret.method === 'card') {
-          paymentKopeks.Карта = Math.max(0, paymentKopeks.Карта - rk);
-        } else if (ret.method === 'sbp' || ret.method === 'transfer') {
-          paymentKopeks.СБП = Math.max(0, paymentKopeks.СБП - rk);
-        } else {
-          paymentKopeks.Наличные = Math.max(0, paymentKopeks.Наличные - rk);
-        }
-      }
-
-      // Расчёт себестоимости и разбивки по категориям для невозвращённых позиций чека
-      let saleRemainingItemsGrossK = 0;
-      let saleRemainingCostK = 0;
-      const itemNetBuckets: Array<{ group: AnalyticsCategoryGroupName; lineNetK: number }> = [];
-
-      // Подготовка строк для модуля расчёта зарплаты (с учётом пропорциональной скидки чека)
-      const rawLinesGrossK = saleItems.map((it) =>
-        Math.max(0, toKopeks(it.price) * it.qty - toKopeks(it.lineDiscount)),
-      );
-      const sumRawLinesGrossK = rawLinesGrossK.reduce((a, b) => a + b, 0);
-      const payrollLines: PayrollReceiptLineInput[] = [];
-      let allocatedPayrollGrossK = 0;
-
-      for (let idx = 0; idx < saleItems.length; idx += 1) {
-        const it = saleItems[idx];
-        const fullLineNetK = rawLinesGrossK[idx];
-
-        let scaledFullGrossK = fullLineNetK;
-        if (sumRawLinesGrossK > 0 && sumRawLinesGrossK !== saleFullGrossK) {
-          if (idx === saleItems.length - 1) {
-            scaledFullGrossK = Math.max(0, saleFullGrossK - allocatedPayrollGrossK);
-          } else {
-            scaledFullGrossK = Math.round((saleFullGrossK * fullLineNetK) / sumRawLinesGrossK);
-            allocatedPayrollGrossK += scaledFullGrossK;
-          }
-        }
-
-        const retQty = Math.min(it.qty, returnedQtyByItemId.get(it.id) ?? 0);
-        const effQty = Math.max(0, it.qty - retQty);
-
-        let resolvedUnitCost: number | null = null;
-        if (showCost) {
-          const rpcItemCost = raw.saleItemCosts[String(it.id)];
-          resolvedUnitCost =
-            rpcItemCost != null
-              ? rpcItemCost
-              : it.inlineCost != null
-                ? it.inlineCost
-                : (it.unitId ? unitCostFallbackMap.get(it.unitId) : undefined) ??
-                  (it.productId ? productCostFallbackMap.get(it.productId) : undefined) ??
-                  (it.kind === 'service' ? 0 : null);
-        }
-
-        const payrollCat = classifyPayrollCategory({
-          item: it,
-          productCategoryMap,
-          categoryMap,
-          unitUsedMap,
-          productUsedMap,
-          productTrackSerialMap,
-        });
-
-        const lineRetRevK =
-          retQty > 0 && it.qty > 0 ? Math.round((scaledFullGrossK * retQty) / it.qty) : 0;
-
-        payrollLines.push({
-          id: `sale-item-${it.id || `${sale.id}-${idx}`}`,
-          name: it.name,
-          serial: it.serial,
-          category: payrollCat,
-          qty: it.qty,
-          returnedQty: retQty,
-          grossRevenue: fromKopeks(scaledFullGrossK),
-          returnedRevenue: fromKopeks(lineRetRevK),
-          unitCost: resolvedUnitCost,
-        });
-
-        if (effQty > 0) {
-          const effLineNetK =
-            it.qty > 0 ? Math.round((fullLineNetK * effQty) / it.qty) : 0;
-          saleRemainingItemsGrossK += effLineNetK;
-
-          const group = classifyItemCategory({
-            itemName: it.name,
-            itemKind: it.kind,
-            productId: it.productId,
-            productCategoryMap,
-            categoryMap,
-          });
-          itemNetBuckets.push({ group, lineNetK: effLineNetK });
-
-          if (showCost) {
-            saleRemainingCostK += toKopeks(resolvedUnitCost ?? 0) * effQty;
-          }
-        }
-      }
-
-      if (payrollLines.length === 0 && saleFullGrossK > 0) {
-        payrollLines.push({
-          id: `sale-summary-${sale.id}`,
-          name: `Чек №${sale.num || sale.id.slice(0, 8)}`,
-          serial: '',
-          category: 'services',
-          qty: 1,
-          returnedQty: saleReturnedK >= saleFullGrossK ? 1 : 0,
-          grossRevenue: fromKopeks(saleFullGrossK),
-          returnedRevenue: fromKopeks(Math.min(saleFullGrossK, saleReturnedK)),
-          unitCost: showCost ? 0 : null,
-        });
-      }
-
-      // Пропорционально распределяем чековую скидку по оставшимся позициям для точной суммы категорий
-      if (itemNetBuckets.length > 0 && saleRemainingItemsGrossK > 0) {
-        for (const b of itemNetBuckets) {
-          const scaledK = Math.round((saleNetRevenueK * b.lineNetK) / saleRemainingItemsGrossK);
-          categoryKopeks[b.group] += scaledK;
-        }
-      } else if (saleNetRevenueK > 0) {
-        categoryKopeks['Услуги / Прочее'] += saleNetRevenueK;
-      }
-
-      const saleMarginK = showCost ? saleNetRevenueK - saleRemainingCostK : 0;
-      if (showCost) {
-        totalNetMarginKopeks += saleMarginK;
-      }
-
-      const dayKey = toLocalDayKey(sale.createdAt);
-      const dayBucket = dayBuckets.get(dayKey);
-      if (dayBucket) {
-        dayBucket.revenueKopeks += saleNetRevenueK;
-        if (showCost) {
-          dayBucket.marginKopeks += saleMarginK;
-        }
-      }
-
-      const sellerKey = sale.staffId || 'unknown-cashier';
-      const sellerName =
-        (sale.staffId && raw.staffNames[sale.staffId]) || 'Кассир точки';
-
-      const existingSeller = sellerStats.get(sellerKey) ?? {
-        staffId: sellerKey,
-        name: sellerName,
-        receiptsCount: 0,
-        revenueKopeks: 0,
-        marginKopeks: 0,
-      };
-      existingSeller.receiptsCount += 1;
-      existingSeller.revenueKopeks += saleNetRevenueK;
-      if (showCost) {
-        existingSeller.marginKopeks += saleMarginK;
-      }
-      sellerStats.set(sellerKey, existingSeller);
-
-      const resolvedPtId = resolveSalePointId(sale);
-      const resolvedPtName =
-        (resolvedPtId && pointNameMap.get(resolvedPtId)) || 'Точка';
-
-      payrollReceipts.push({
-        id: sale.id,
-        num: sale.num || sale.id.slice(0, 8).toUpperCase(),
-        sourceType: 'sale',
-        createdAt: sale.createdAt,
-        pointId: resolvedPtId,
-        pointName: resolvedPtName,
-        shiftId: sale.shiftId,
-        sellerId: sellerKey,
-        sellerName,
-        grossTotal: fromKopeks(saleFullGrossK),
-        returnedTotal: fromKopeks(Math.min(saleFullGrossK, saleReturnedK)),
-        items: payrollLines,
-      });
-    }
-
-    // Индекс имён сотрудников для сопоставления ремонтов без master_id
     const staffIdByLowerName = new Map<string, { id: string; name: string }>();
     for (const [sid, sname] of Object.entries(raw.staffNames)) {
       if (sname.trim()) {
@@ -1492,214 +1636,1104 @@ export function useAnalyticsData({
       }
     }
 
-    // Выданные ремонты добавляем в категорию «Ремонты», динамику по дням и ведомость зарплаты
-    for (const rep of scopedRepairs) {
-      const repRevK = toKopeks(rep.revenue);
-      if (repRevK <= 0) continue;
-      const repCostK = showCost ? toKopeks(rep.partsCost) : 0;
-      const repMarginK = showCost ? repRevK - repCostK : 0;
+    const aggregateWindow = (
+      winStart: Date,
+      winEndExclusive: Date,
+      winDaysCount: number,
+      collectPayroll: boolean,
+    ): WindowAggregationResult => {
+      const winStartMs = winStart.getTime();
+      const winEndMs = winEndExclusive.getTime();
+      const inTimeWindow = (iso: string): boolean => {
+        if (!iso) return false;
+        const ms = new Date(iso).getTime();
+        return Number.isFinite(ms) && ms >= winStartMs && ms < winEndMs;
+      };
 
-      grossSalesKopeks += repRevK;
-      totalNetRevenueKopeks += repRevK;
-      if (showCost) {
-        totalNetMarginKopeks += repMarginK;
+      const dayBuckets = new Map<
+        string,
+        { date: string; isoDate: string; revenueKopeks: number; marginKopeks: number }
+      >();
+      const orderedDayKeys: string[] = [];
+      for (let i = 0; i < winDaysCount; i += 1) {
+        const d = new Date(winStart);
+        d.setDate(winStart.getDate() + i);
+        const key = toLocalDayKey(d);
+        orderedDayKeys.push(key);
+        dayBuckets.set(key, {
+          date: formatDayShort(key),
+          isoDate: key,
+          revenueKopeks: 0,
+          marginKopeks: 0,
+        });
       }
 
-      categoryKopeks.Ремонты += repRevK;
+      const pointSales = raw.sales.filter(
+        (s) =>
+          inTimeWindow(s.createdAt) &&
+          isPointAllowedInScope(resolveSalePointId(s), s.warehouseId),
+      );
+      const pointSaleMap = new Map<string, RawSaleRow>(pointSales.map((s) => [s.id, s]));
 
-      const dayKey = toLocalDayKey(rep.closedAt);
-      const dayBucket = dayBuckets.get(dayKey);
-      if (dayBucket) {
-        dayBucket.revenueKopeks += repRevK;
-        if (showCost) {
-          dayBucket.marginKopeks += repMarginK;
+      const pointRepairs = raw.doneRepairs.filter(
+        (r) => inTimeWindow(r.closedAt) && isPointAllowedInScope(r.pointId, null),
+      );
+
+      const pointShifts = raw.shifts.filter(
+        (sh) => inTimeWindow(sh.openedAt) && isPointAllowedInScope(sh.pointId, null),
+      );
+
+      // Список доступных сотрудников в данном окне (до фильтра по конкретному сотруднику)
+      const availableSellersMap = new Map<string, string>();
+      for (const s of pointSales) {
+        const sk = s.staffId || 'unknown-cashier';
+        const sn = (s.staffId && raw.staffNames[s.staffId]) || 'Кассир точки';
+        availableSellersMap.set(sk, sn);
+      }
+      for (const r of pointRepairs) {
+        if (r.revenue <= 0) continue;
+        let rId = 'unassigned-master';
+        let rName = 'Мастер сервиса';
+        if (r.masterId) {
+          rId = r.masterId;
+          rName = raw.staffNames[r.masterId] || r.masterName || 'Мастер сервиса';
+        } else if (r.masterName && r.masterName !== 'Не назначен') {
+          const matched = staffIdByLowerName.get(r.masterName.toLowerCase());
+          if (matched) {
+            rId = matched.id;
+            rName = matched.name;
+          } else {
+            rId = `master:${r.masterName.toLowerCase()}`;
+            rName = r.masterName;
+          }
+        }
+        availableSellersMap.set(rId, rName);
+      }
+
+      const returnedQtyByItemId = new Map<number, number>();
+      const returnsBySaleId = new Map<string, RawReturnRow[]>();
+
+      for (const ret of raw.returns) {
+        if (!pointSaleMap.has(ret.saleId)) continue;
+        const arr = returnsBySaleId.get(ret.saleId) ?? [];
+        arr.push(ret);
+        returnsBySaleId.set(ret.saleId, arr);
+        for (const ri of ret.items) {
+          if (ri.saleItemId > 0 && ri.qty > 0) {
+            returnedQtyByItemId.set(
+              ri.saleItemId,
+              (returnedQtyByItemId.get(ri.saleItemId) ?? 0) + ri.qty,
+            );
+          }
         }
       }
 
-      let repairSellerId = 'unassigned-master';
-      let repairSellerName = 'Мастер сервиса';
-      if (rep.masterId) {
-        repairSellerId = rep.masterId;
-        repairSellerName = raw.staffNames[rep.masterId] || rep.masterName || 'Мастер сервиса';
-      } else if (rep.masterName && rep.masterName !== 'Не назначен') {
-        const matched = staffIdByLowerName.get(rep.masterName.toLowerCase());
-        if (matched) {
-          repairSellerId = matched.id;
-          repairSellerName = matched.name;
-        } else {
-          repairSellerId = `master:${rep.masterName.toLowerCase()}`;
-          repairSellerName = rep.masterName;
+      const itemsBySaleId = new Map<string, RawSaleItemRow[]>();
+      for (const it of raw.saleItems) {
+        if (!pointSaleMap.has(it.saleId)) continue;
+        const arr = itemsBySaleId.get(it.saleId) ?? [];
+        arr.push(it);
+        itemsBySaleId.set(it.saleId, arr);
+      }
+
+      const paymentsBySaleId = new Map<string, RawSalePaymentRow[]>();
+      for (const p of raw.salePayments) {
+        if (!pointSaleMap.has(p.saleId)) continue;
+        const arr = paymentsBySaleId.get(p.saleId) ?? [];
+        arr.push(p);
+        paymentsBySaleId.set(p.saleId, arr);
+      }
+
+      let grossSalesKopeks = 0;
+      let totalRefundsKopeks = 0;
+      let totalNetRevenueKopeks = 0;
+      let totalNetCogsKopeks = 0;
+      let totalNetMarginKopeks = 0;
+      let posActiveReceiptsCount = 0;
+      let returnedReceiptsCount = 0;
+      let repairsCount = 0;
+
+      const categoryStats: Record<
+        AnalyticsCategoryGroupName,
+        { revK: number; marginK: number; qty: number }
+      > = {
+        Смартфоны: { revK: 0, marginK: 0, qty: 0 },
+        'Техника / Dyson': { revK: 0, marginK: 0, qty: 0 },
+        Аксессуары: { revK: 0, marginK: 0, qty: 0 },
+        Ремонты: { revK: 0, marginK: 0, qty: 0 },
+        'Услуги / Прочее': { revK: 0, marginK: 0, qty: 0 },
+      };
+
+      const paymentNetK: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
+        Наличные: 0,
+        Карта: 0,
+        СБП: 0,
+        'Trade-In': 0,
+      };
+      const paymentGrossK: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
+        Наличные: 0,
+        Карта: 0,
+        СБП: 0,
+        'Trade-In': 0,
+      };
+      const paymentRefundK: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
+        Наличные: 0,
+        Карта: 0,
+        СБП: 0,
+        'Trade-In': 0,
+      };
+
+      const sellerStats = new Map<
+        string,
+        {
+          staffId: string;
+          name: string;
+          isOwnerAccount: boolean;
+          posReceiptsCount: number;
+          repairsCount: number;
+          returnedReceiptsCount: number;
+          revenueKopeks: number;
+          marginKopeks: number;
+        }
+      >();
+
+      const productAbcMap = new Map<
+        string,
+        {
+          key: string;
+          name: string;
+          category: AnalyticsCategoryGroupName;
+          isUsed: boolean;
+          qty: number;
+          revK: number;
+          costK: number;
+        }
+      >();
+
+      const zeroCostItems: AnalyticsZeroCostAuditItem[] = [];
+      const payrollReceipts: PayrollReceiptInput[] = [];
+      const zeroCostMode: ZeroCostMode = effectiveSettings.zeroCostMode;
+
+      // Обработка розничных продаж POS (если срез потока не ограничен только Сервисом)
+      if (slices.stream !== 'service') {
+        for (const sale of pointSales) {
+          const sellerKey = sale.staffId || 'unknown-cashier';
+          const sellerName = (sale.staffId && raw.staffNames[sale.staffId]) || 'Кассир точки';
+          const isSellerOwner =
+            Boolean(sale.staffId && raw.staffOwnerFlags[sale.staffId]) ||
+            sellerName.trim().toLowerCase() === 'владелец';
+
+          if (slices.sellerId !== 'all' && sellerKey !== slices.sellerId) {
+            continue;
+          }
+
+          const saleItems = itemsBySaleId.get(sale.id) ?? [];
+          const salePayments = paymentsBySaleId.get(sale.id) ?? [];
+          const saleReturns = returnsBySaleId.get(sale.id) ?? [];
+
+          // Локальная разбивка оплат данного чека
+          const salePayGross: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
+            Наличные: 0,
+            Карта: 0,
+            СБП: 0,
+            'Trade-In': 0,
+          };
+          const salePayRet: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', number> = {
+            Наличные: 0,
+            Карта: 0,
+            СБП: 0,
+            'Trade-In': 0,
+          };
+
+          if (salePayments.length > 0) {
+            for (const p of salePayments) {
+              const pk = Math.max(0, toKopeks(p.amount));
+              const bucket = mapRawPayMethodToBucket(p.method);
+              salePayGross[bucket] += pk;
+            }
+          } else if (sale.total > 0) {
+            salePayGross.Наличные += toKopeks(sale.total);
+          }
+
+          if (sale.tradeInAmount > 0) {
+            salePayGross['Trade-In'] += toKopeks(sale.tradeInAmount);
+          }
+
+          for (const ret of saleReturns) {
+            const rk = Math.max(0, toKopeks(ret.amount));
+            const bucket = mapRawPayMethodToBucket(ret.method);
+            salePayRet[bucket] += rk;
+          }
+
+          // Если включён срез по способу оплаты — проверяем наличие оплаты данным способом
+          if (slices.paymentMethod !== 'all') {
+            const targetBucket =
+              slices.paymentMethod === 'card'
+                ? 'Карта'
+                : slices.paymentMethod === 'sbp'
+                  ? 'СБП'
+                  : slices.paymentMethod === 'tradein'
+                    ? 'Trade-In'
+                    : 'Наличные';
+            if (salePayGross[targetBucket] <= 0) {
+              continue;
+            }
+          }
+
+          const saleFullGrossK = toKopeks(sale.total) + toKopeks(sale.tradeInAmount);
+          const saleReturnedK = saleReturns.reduce((acc, r) => acc + toKopeks(r.amount), 0);
+          const saleFullNetK = Math.max(0, saleFullGrossK - saleReturnedK);
+
+          const rawLinesGrossK = saleItems.map((it) =>
+            Math.max(0, toKopeks(it.price) * it.qty - toKopeks(it.lineDiscount)),
+          );
+          const sumRawLinesGrossK = rawLinesGrossK.reduce((a, b) => a + b, 0);
+          const payrollLines: PayrollReceiptLineInput[] = [];
+          let allocatedPayrollGrossK = 0;
+
+          let allRemainingItemsGrossK = 0;
+          let matchedRemainingItemsGrossK = 0;
+          let matchedGrossLinesK = 0;
+          let matchedRetLinesK = 0;
+          let matchedCostK = 0;
+          let hasAnyConditionMatchedItem = saleItems.length === 0 && slices.condition === 'all';
+
+          const matchedItemBuckets: Array<{
+            it: RawSaleItemRow;
+            group: AnalyticsCategoryGroupName;
+            isUsed: boolean;
+            effQty: number;
+            lineNetK: number;
+            lineCostK: number;
+            rawRecordedCost: number | null;
+            warehouseFallbackCost: number | null;
+            isServiceItem: boolean;
+            excludedFromMargin: boolean;
+          }> = [];
+
+          for (let idx = 0; idx < saleItems.length; idx += 1) {
+            const it = saleItems[idx];
+            const fullLineNetK = rawLinesGrossK[idx];
+
+            let scaledFullGrossK = fullLineNetK;
+            if (sumRawLinesGrossK > 0 && sumRawLinesGrossK !== saleFullGrossK) {
+              if (idx === saleItems.length - 1) {
+                scaledFullGrossK = Math.max(0, saleFullGrossK - allocatedPayrollGrossK);
+              } else {
+                scaledFullGrossK = Math.round((saleFullGrossK * fullLineNetK) / sumRawLinesGrossK);
+                allocatedPayrollGrossK += scaledFullGrossK;
+              }
+            }
+
+            const retQty = Math.min(it.qty, returnedQtyByItemId.get(it.id) ?? 0);
+            const effQty = Math.max(0, it.qty - retQty);
+
+            const payrollCat = classifyPayrollCategory({
+              item: it,
+              productCategoryMap,
+              categoryMap,
+              unitUsedMap,
+              productUsedMap,
+              productTrackSerialMap,
+            });
+
+            const isUsedItem = payrollCat === 'used_devices';
+            const isServiceItem =
+              it.kind === 'service' || payrollCat === 'services' || payrollCat === 'repairs';
+
+            // Определяем закупочную себестоимость с умным автоподхватом при sale_items.cost <= 0
+            let resolvedUnitCost: number | null = null;
+            let rawRecordedCost: number | null = null;
+            let warehouseFallbackCost: number | null = null;
+            let excludedFromMargin = false;
+
+            if (showCost) {
+              const rpcVal = raw.saleItemCosts[String(it.id)];
+              rawRecordedCost =
+                rpcVal != null ? rpcVal : it.inlineCost != null ? it.inlineCost : null;
+
+              warehouseFallbackCost =
+                (it.unitId ? unitCostFallbackMap.get(it.unitId) : undefined) ??
+                (it.serial ? unitCostBySerialMap.get(it.serial.toLowerCase()) : undefined) ??
+                (it.productId ? productCostFallbackMap.get(it.productId) : undefined) ??
+                productCostByNameMap.get(it.name.trim().toLowerCase()) ??
+                null;
+
+              if (isServiceItem) {
+                resolvedUnitCost =
+                  rawRecordedCost != null && rawRecordedCost > 0 ? rawRecordedCost : 0;
+              } else if (rawRecordedCost != null && rawRecordedCost > 0) {
+                resolvedUnitCost = rawRecordedCost;
+              } else if (zeroCostMode === 'as_is_zero') {
+                resolvedUnitCost = 0;
+              } else if (warehouseFallbackCost != null && warehouseFallbackCost > 0) {
+                resolvedUnitCost = warehouseFallbackCost;
+              } else if (zeroCostMode === 'strict_exclude') {
+                resolvedUnitCost = null;
+                excludedFromMargin = true;
+              } else {
+                resolvedUnitCost = 0;
+              }
+            }
+
+            const lineRetRevK =
+              retQty > 0 && it.qty > 0 ? Math.round((scaledFullGrossK * retQty) / it.qty) : 0;
+
+            const matchesCondition =
+              slices.condition === 'all' ||
+              (slices.condition === 'used' && isUsedItem) ||
+              (slices.condition === 'new' && !isUsedItem);
+
+            if (matchesCondition) {
+              hasAnyConditionMatchedItem = true;
+              matchedGrossLinesK += scaledFullGrossK;
+              matchedRetLinesK += lineRetRevK;
+
+              if (collectPayroll) {
+                payrollLines.push({
+                  id: `sale-item-${it.id || `${sale.id}-${idx}`}`,
+                  name: it.name,
+                  serial: it.serial,
+                  category: payrollCat,
+                  qty: it.qty,
+                  returnedQty: retQty,
+                  grossRevenue: fromKopeks(scaledFullGrossK),
+                  returnedRevenue: fromKopeks(lineRetRevK),
+                  unitCost: resolvedUnitCost,
+                });
+              }
+            }
+
+            if (effQty > 0) {
+              const effLineNetK =
+                it.qty > 0 ? Math.round((fullLineNetK * effQty) / it.qty) : 0;
+              allRemainingItemsGrossK += effLineNetK;
+
+              if (matchesCondition) {
+                matchedRemainingItemsGrossK += effLineNetK;
+                const group = classifyItemCategory({
+                  itemName: it.name,
+                  itemKind: it.kind,
+                  productId: it.productId,
+                  productCategoryMap,
+                  categoryMap,
+                });
+
+                const lineCostK = showCost
+                  ? excludedFromMargin
+                    ? effLineNetK
+                    : toKopeks(resolvedUnitCost ?? 0) * effQty
+                  : 0;
+
+                matchedItemBuckets.push({
+                  it,
+                  group,
+                  isUsed: isUsedItem,
+                  effQty,
+                  lineNetK: effLineNetK,
+                  lineCostK,
+                  rawRecordedCost,
+                  warehouseFallbackCost,
+                  isServiceItem,
+                  excludedFromMargin,
+                });
+              }
+            }
+          }
+
+          if (!hasAnyConditionMatchedItem) {
+            continue;
+          }
+
+          // Масштабируем выручку чека под выбранный срез состояния (если в чеке были и новые, и Б/У товары)
+          const conditionShareRatio =
+            slices.condition === 'all'
+              ? 1
+              : allRemainingItemsGrossK > 0
+                ? matchedRemainingItemsGrossK / allRemainingItemsGrossK
+                : saleFullGrossK > 0
+                  ? matchedGrossLinesK / saleFullGrossK
+                  : 0;
+
+          const effectiveSaleGrossK =
+            slices.condition === 'all' ? saleFullGrossK : matchedGrossLinesK;
+          const effectiveSaleReturnedK =
+            slices.condition === 'all'
+              ? saleReturnedK
+              : Math.max(matchedRetLinesK, Math.round(saleReturnedK * conditionShareRatio));
+          const effectiveSaleNetK =
+            slices.condition === 'all'
+              ? saleFullNetK
+              : Math.max(0, Math.round(saleFullNetK * conditionShareRatio));
+
+          const isFullyReturnedSale =
+            sale.status === 'returned' ||
+            (effectiveSaleGrossK > 0 &&
+              effectiveSaleNetK === 0 &&
+              effectiveSaleReturnedK >= effectiveSaleGrossK);
+
+          grossSalesKopeks += effectiveSaleGrossK;
+          totalRefundsKopeks += effectiveSaleReturnedK;
+          totalNetRevenueKopeks += effectiveSaleNetK;
+
+          if (isFullyReturnedSale) {
+            returnedReceiptsCount += 1;
+          } else {
+            posActiveReceiptsCount += 1;
+          }
+
+          // Распределяем оплаты пропорционально доле среза
+          for (const methodKey of ['Наличные', 'Карта', 'СБП', 'Trade-In'] as const) {
+            if (
+              slices.paymentMethod !== 'all' &&
+              mapBucketToPaymentFilter(methodKey) !== slices.paymentMethod
+            ) {
+              continue;
+            }
+            const gK = Math.round(salePayGross[methodKey] * conditionShareRatio);
+            const rK = Math.round(salePayRet[methodKey] * conditionShareRatio);
+            paymentGrossK[methodKey] += gK;
+            paymentRefundK[methodKey] += rK;
+            paymentNetK[methodKey] = Math.max(0, paymentNetK[methodKey] + gK - rK);
+          }
+
+          // Распределяем чистую выручку и себестоимость по категориям, ABC-товарам и аудиту 0 ₽ закупки
+          if (matchedItemBuckets.length > 0 && matchedRemainingItemsGrossK > 0) {
+            for (const b of matchedItemBuckets) {
+              const scaledRevK = Math.round(
+                (effectiveSaleNetK * b.lineNetK) / matchedRemainingItemsGrossK,
+              );
+              const scaledCostK = showCost
+                ? b.excludedFromMargin
+                  ? scaledRevK
+                  : b.lineCostK
+                : 0;
+              const scaledMarginK = showCost ? scaledRevK - scaledCostK : 0;
+
+              matchedCostK += scaledCostK;
+
+              categoryStats[b.group].revK += scaledRevK;
+              categoryStats[b.group].marginK += scaledMarginK;
+              categoryStats[b.group].qty += b.effQty;
+
+              // ABC-агрегация по модели
+              const cleanModel = b.it.name.trim() || 'Товар';
+              const abcKey = `${cleanModel.toLowerCase()}::${b.isUsed ? 'used' : 'new'}`;
+              const prevAbc = productAbcMap.get(abcKey) ?? {
+                key: abcKey,
+                name: cleanModel,
+                category: b.group,
+                isUsed: b.isUsed,
+                qty: 0,
+                revK: 0,
+                costK: 0,
+              };
+              prevAbc.qty += b.effQty;
+              prevAbc.revK += scaledRevK;
+              prevAbc.costK += scaledCostK;
+              productAbcMap.set(abcKey, prevAbc);
+
+              // Аудит позиций, у которых в чеке была записана нулевая себестоимость
+              if (
+                collectPayroll &&
+                showCost &&
+                !b.isServiceItem &&
+                scaledRevK > 0 &&
+                (b.rawRecordedCost == null || b.rawRecordedCost <= 0)
+              ) {
+                const status: AnalyticsZeroCostAuditItem['status'] =
+                  b.warehouseFallbackCost != null &&
+                  b.warehouseFallbackCost > 0 &&
+                  zeroCostMode !== 'as_is_zero'
+                    ? 'recovered_from_stock'
+                    : b.excludedFromMargin
+                      ? 'excluded_from_margin'
+                      : 'zero_cost_100_margin';
+
+                zeroCostItems.push({
+                  id: `zc-${sale.id}-${b.it.id}`,
+                  saleId: sale.id,
+                  saleNum: sale.num || sale.id.slice(0, 8).toUpperCase(),
+                  createdAt: sale.createdAt,
+                  sellerName,
+                  itemName: cleanModel,
+                  serial: b.it.serial,
+                  qty: b.effQty,
+                  revenueRub: fromKopeks(scaledRevK),
+                  recoveredUnitCostRub:
+                    b.warehouseFallbackCost != null && b.warehouseFallbackCost > 0
+                      ? b.warehouseFallbackCost
+                      : null,
+                  status,
+                });
+              }
+            }
+          } else if (effectiveSaleNetK > 0) {
+            categoryStats['Услуги / Прочее'].revK += effectiveSaleNetK;
+            categoryStats['Услуги / Прочее'].marginK += showCost ? effectiveSaleNetK : 0;
+            categoryStats['Услуги / Прочее'].qty += 1;
+          }
+
+          const saleMarginK = showCost ? effectiveSaleNetK - matchedCostK : 0;
+          if (showCost) {
+            totalNetCogsKopeks += matchedCostK;
+            totalNetMarginKopeks += saleMarginK;
+          }
+
+          const dayKey = toLocalDayKey(sale.createdAt);
+          const dayBucket = dayBuckets.get(dayKey);
+          if (dayBucket) {
+            dayBucket.revenueKopeks += effectiveSaleNetK;
+            if (showCost) {
+              dayBucket.marginKopeks += saleMarginK;
+            }
+          }
+
+          const existingSeller = sellerStats.get(sellerKey) ?? {
+            staffId: sellerKey,
+            name: sellerName,
+            isOwnerAccount: isSellerOwner,
+            posReceiptsCount: 0,
+            repairsCount: 0,
+            returnedReceiptsCount: 0,
+            revenueKopeks: 0,
+            marginKopeks: 0,
+          };
+          if (isFullyReturnedSale) {
+            existingSeller.returnedReceiptsCount += 1;
+          } else {
+            existingSeller.posReceiptsCount += 1;
+          }
+          existingSeller.revenueKopeks += effectiveSaleNetK;
+          if (showCost) {
+            existingSeller.marginKopeks += saleMarginK;
+          }
+          sellerStats.set(sellerKey, existingSeller);
+
+          if (collectPayroll) {
+            if (payrollLines.length === 0 && effectiveSaleGrossK > 0) {
+              payrollLines.push({
+                id: `sale-summary-${sale.id}`,
+                name: `Чек №${sale.num || sale.id.slice(0, 8)}`,
+                serial: '',
+                category: 'services',
+                qty: 1,
+                returnedQty: effectiveSaleReturnedK >= effectiveSaleGrossK ? 1 : 0,
+                grossRevenue: fromKopeks(effectiveSaleGrossK),
+                returnedRevenue: fromKopeks(
+                  Math.min(effectiveSaleGrossK, effectiveSaleReturnedK),
+                ),
+                unitCost: showCost ? 0 : null,
+              });
+            }
+
+            const resolvedPtId = resolveSalePointId(sale);
+            const resolvedPtName =
+              (resolvedPtId && pointNameMap.get(resolvedPtId)) || 'Точка';
+
+            payrollReceipts.push({
+              id: sale.id,
+              num: sale.num || sale.id.slice(0, 8).toUpperCase(),
+              sourceType: 'sale',
+              createdAt: sale.createdAt,
+              pointId: resolvedPtId,
+              pointName: resolvedPtName,
+              shiftId: sale.shiftId,
+              sellerId: sellerKey,
+              sellerName,
+              isOwnerAccount: isSellerOwner,
+              grossTotal: fromKopeks(effectiveSaleGrossK),
+              returnedTotal: fromKopeks(Math.min(effectiveSaleGrossK, effectiveSaleReturnedK)),
+              items: payrollLines,
+            });
+          }
         }
       }
 
-      const repPointName =
-        (rep.pointId && pointNameMap.get(rep.pointId)) || 'Сервис';
+      // Обработка выданных ремонтов (сквозное включение в способы оплаты, продавцов, категории, ABC и ФОТ)
+      if (slices.stream !== 'retail' && slices.condition === 'all') {
+        for (const rep of pointRepairs) {
+          const repRevK = toKopeks(rep.revenue);
+          if (repRevK <= 0) continue;
 
-      payrollReceipts.push({
-        id: `repair-${rep.id}`,
-        num: rep.num ? `Р-${rep.num}` : rep.id.slice(0, 8).toUpperCase(),
-        sourceType: 'repair',
-        createdAt: rep.closedAt,
-        pointId: rep.pointId,
-        pointName: repPointName,
-        shiftId: null,
-        sellerId: repairSellerId,
-        sellerName: repairSellerName,
-        grossTotal: rep.revenue,
-        returnedTotal: 0,
-        items: [
-          {
-            id: `repair-line-${rep.id}`,
-            name: rep.device ? `Ремонт: ${rep.device}` : `Ремонт №${rep.num}`,
-            serial: '',
-            category: 'repairs',
-            qty: 1,
-            returnedQty: 0,
-            grossRevenue: rep.revenue,
-            returnedRevenue: 0,
-            unitCost: showCost ? rep.partsCost : null,
-          },
-        ],
+          let repairSellerId = 'unassigned-master';
+          let repairSellerName = 'Мастер сервиса';
+          if (rep.masterId) {
+            repairSellerId = rep.masterId;
+            repairSellerName = raw.staffNames[rep.masterId] || rep.masterName || 'Мастер сервиса';
+          } else if (rep.masterName && rep.masterName !== 'Не назначен') {
+            const matched = staffIdByLowerName.get(rep.masterName.toLowerCase());
+            if (matched) {
+              repairSellerId = matched.id;
+              repairSellerName = matched.name;
+            } else {
+              repairSellerId = `master:${rep.masterName.toLowerCase()}`;
+              repairSellerName = rep.masterName;
+            }
+          }
+
+          if (slices.sellerId !== 'all' && repairSellerId !== slices.sellerId) {
+            continue;
+          }
+
+          const repPayBucket =
+            (rep.num && repairPayMethodByNormRef.get(normalizeRepairRef(rep.num))) ||
+            'Наличные';
+
+          if (
+            slices.paymentMethod !== 'all' &&
+            mapBucketToPaymentFilter(repPayBucket) !== slices.paymentMethod
+          ) {
+            continue;
+          }
+
+          const isMasterOwner =
+            Boolean(raw.staffOwnerFlags[repairSellerId]) ||
+            repairSellerName.trim().toLowerCase() === 'владелец';
+
+          const repCostK = showCost ? toKopeks(rep.partsCost) : 0;
+          const repMarginK = showCost ? repRevK - repCostK : 0;
+
+          repairsCount += 1;
+          grossSalesKopeks += repRevK;
+          totalNetRevenueKopeks += repRevK;
+          if (showCost) {
+            totalNetCogsKopeks += repCostK;
+            totalNetMarginKopeks += repMarginK;
+          }
+
+          // Сквозная стыковка 1: добавляем оплату ремонта в Способы оплаты
+          paymentGrossK[repPayBucket] += repRevK;
+          paymentNetK[repPayBucket] += repRevK;
+
+          // Категория «Ремонты»
+          categoryStats.Ремонты.revK += repRevK;
+          categoryStats.Ремонты.marginK += repMarginK;
+          categoryStats.Ремонты.qty += 1;
+
+          // Сквозная стыковка 2: добавляем выданный ремонт в Рейтинг сотрудников
+          const existingMaster = sellerStats.get(repairSellerId) ?? {
+            staffId: repairSellerId,
+            name: repairSellerName,
+            isOwnerAccount: isMasterOwner,
+            posReceiptsCount: 0,
+            repairsCount: 0,
+            returnedReceiptsCount: 0,
+            revenueKopeks: 0,
+            marginKopeks: 0,
+          };
+          existingMaster.repairsCount += 1;
+          existingMaster.revenueKopeks += repRevK;
+          if (showCost) {
+            existingMaster.marginKopeks += repMarginK;
+          }
+          sellerStats.set(repairSellerId, existingMaster);
+
+          // ABC-позиция ремонта
+          const repTitle = rep.device ? `Ремонт: ${rep.device}` : 'Сервисный ремонт';
+          const repAbcKey = `repair::${repTitle.toLowerCase()}`;
+          const prevRepAbc = productAbcMap.get(repAbcKey) ?? {
+            key: repAbcKey,
+            name: repTitle,
+            category: 'Ремонты' as const,
+            isUsed: false,
+            qty: 0,
+            revK: 0,
+            costK: 0,
+          };
+          prevRepAbc.qty += 1;
+          prevRepAbc.revK += repRevK;
+          prevRepAbc.costK += repCostK;
+          productAbcMap.set(repAbcKey, prevRepAbc);
+
+          const dayKey = toLocalDayKey(rep.closedAt);
+          const dayBucket = dayBuckets.get(dayKey);
+          if (dayBucket) {
+            dayBucket.revenueKopeks += repRevK;
+            if (showCost) {
+              dayBucket.marginKopeks += repMarginK;
+            }
+          }
+
+          if (collectPayroll) {
+            const repPointName =
+              (rep.pointId && pointNameMap.get(rep.pointId)) || 'Сервис';
+
+            payrollReceipts.push({
+              id: `repair-${rep.id}`,
+              num: rep.num ? `Р-${rep.num}` : rep.id.slice(0, 8).toUpperCase(),
+              sourceType: 'repair',
+              createdAt: rep.closedAt,
+              pointId: rep.pointId,
+              pointName: repPointName,
+              shiftId: null,
+              sellerId: repairSellerId,
+              sellerName: repairSellerName,
+              isOwnerAccount: isMasterOwner,
+              grossTotal: rep.revenue,
+              returnedTotal: 0,
+              items: [
+                {
+                  id: `repair-line-${rep.id}`,
+                  name: rep.device ? `Ремонт: ${rep.device}` : `Ремонт №${rep.num}`,
+                  serial: '',
+                  category: 'repairs',
+                  qty: 1,
+                  returnedQty: 0,
+                  grossRevenue: rep.revenue,
+                  returnedRevenue: 0,
+                  unitCost: showCost ? rep.partsCost : null,
+                },
+              ],
+            });
+          }
+        }
+      }
+
+      const payrollShifts: PayrollShiftInput[] = collectPayroll
+        ? pointShifts
+            .filter((sh) => {
+              const ownerId = sh.openedBy || sh.closedBy || null;
+              return slices.sellerId === 'all' || ownerId === slices.sellerId;
+            })
+            .map((sh) => {
+              const ownerId = sh.openedBy || sh.closedBy || null;
+              const stName = (ownerId && raw.staffNames[ownerId]) || 'Сотрудник';
+              const isOw =
+                Boolean(ownerId && raw.staffOwnerFlags[ownerId]) ||
+                stName.trim().toLowerCase() === 'владелец';
+              return {
+                id: sh.id,
+                num: sh.num,
+                pointId: sh.pointId,
+                pointName: (sh.pointId && pointNameMap.get(sh.pointId)) || 'Точка',
+                openedAt: sh.openedAt,
+                closedAt: sh.closedAt,
+                status: sh.status,
+                staffId: ownerId,
+                staffName: stName,
+                isOwnerAccount: isOw,
+              };
+            })
+        : [];
+
+      // Кассовые расходы (cashout) за окно по сменам выбранной точки
+      let cashoutK = 0;
+      const cashoutItems: AnalyticsCashoutExpenseRow[] = [];
+      for (const op of raw.cashOps) {
+        if (op.type !== 'cashout') continue;
+        if (!inTimeWindow(op.createdAt)) continue;
+        const opPointId = op.shiftId ? (shiftPointById.get(op.shiftId) ?? null) : null;
+        if (op.shiftId && !isPointAllowedInScope(opPointId, null)) continue;
+        if (!op.shiftId && locationId !== 'all') continue;
+        const absRub = Math.abs(op.amount);
+        if (absRub <= 0) continue;
+        cashoutK += toKopeks(absRub);
+        cashoutItems.push({
+          id: op.id || `co-${cashoutItems.length + 1}`,
+          createdAt: op.createdAt,
+          amount: absRub,
+          method: op.method,
+          note: op.note || op.ref || 'Кассовый расход',
+        });
+      }
+
+      const totalOrdersCount = posActiveReceiptsCount + repairsCount;
+      const averageCheckRub =
+        totalOrdersCount > 0
+          ? fromKopeks(Math.round(totalNetRevenueKopeks / totalOrdersCount))
+          : 0;
+
+      const marginRub = showCost ? fromKopeks(totalNetMarginKopeks) : null;
+      const marginPct =
+        showCost && totalNetRevenueKopeks > 0
+          ? Number(((totalNetMarginKopeks / totalNetRevenueKopeks) * 100).toFixed(1))
+          : showCost
+            ? 0
+            : null;
+
+      const dailySeries: AnalyticsDailyPoint[] = orderedDayKeys.map((k) => {
+        const b = dayBuckets.get(k)!;
+        return {
+          date: b.date,
+          isoDate: b.isoDate,
+          revenue: fromKopeks(b.revenueKopeks),
+          margin: showCost ? fromKopeks(b.marginKopeks) : 0,
+        };
       });
-    }
 
-    const payrollShifts: PayrollShiftInput[] = scopedShifts.map((sh) => {
-      const ownerId = sh.openedBy || sh.closedBy || null;
-      return {
-        id: sh.id,
-        num: sh.num,
-        pointId: sh.pointId,
-        pointName: (sh.pointId && pointNameMap.get(sh.pointId)) || 'Точка',
-        openedAt: sh.openedAt,
-        closedAt: sh.closedAt,
-        status: sh.status,
-        staffId: ownerId,
-        staffName: (ownerId && raw.staffNames[ownerId]) || 'Сотрудник',
+      const CATEGORY_COLORS: Record<AnalyticsCategoryGroupName, string> = {
+        Смартфоны: 'blue.6',
+        'Техника / Dyson': 'indigo.5',
+        Аксессуары: 'teal.6',
+        Ремонты: 'orange.5',
+        'Услуги / Прочее': 'grape.5',
       };
-    });
 
-    const totalOrdersCount = scopedSales.length;
-    const netRevenueRub = fromKopeks(totalNetRevenueKopeks);
-    const averageCheckRub =
-      totalOrdersCount > 0
-        ? fromKopeks(Math.round(totalNetRevenueKopeks / totalOrdersCount))
-        : 0;
+      const totalCatK = Object.values(categoryStats).reduce(
+        (a, c) => a + Math.max(0, c.revK),
+        0,
+      );
+      const categoriesBreakdown: AnalyticsCategorySlice[] = (
+        Object.entries(categoryStats) as Array<
+          [AnalyticsCategoryGroupName, { revK: number; marginK: number; qty: number }]
+        >
+      )
+        .filter(([, c]) => c.revK > 0)
+        .sort((a, b) => b[1].revK - a[1].revK)
+        .map(([name, c]) => ({
+          name,
+          value: fromKopeks(c.revK),
+          margin: showCost ? fromKopeks(c.marginK) : null,
+          qty: c.qty,
+          color: CATEGORY_COLORS[name],
+          sharePct: totalCatK > 0 ? Number(((c.revK / totalCatK) * 100).toFixed(1)) : 0,
+        }));
 
-    const marginRub = showCost ? fromKopeks(totalNetMarginKopeks) : null;
-    const marginPct =
-      showCost && totalNetRevenueKopeks > 0
-        ? Number(((totalNetMarginKopeks / totalNetRevenueKopeks) * 100).toFixed(1))
-        : showCost
-          ? 0
-          : null;
-
-    const dailySeries: AnalyticsDailyPoint[] = orderedDayKeys.map((k) => {
-      const b = dayBuckets.get(k)!;
-      return {
-        date: b.date,
-        isoDate: b.isoDate,
-        revenue: fromKopeks(b.revenueKopeks),
-        margin: showCost ? fromKopeks(b.marginKopeks) : 0,
+      const PAYMENT_COLORS: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', string> = {
+        Наличные: 'teal.6',
+        Карта: 'blue.6',
+        СБП: 'indigo.6',
+        'Trade-In': 'cyan.6',
       };
-    });
 
-    const CATEGORY_COLORS: Record<AnalyticsCategoryGroupName, string> = {
-      Смартфоны: 'blue.6',
-      'Техника / Dyson': 'indigo.5',
-      Аксессуары: 'teal.6',
-      Ремонты: 'orange.5',
-      'Услуги / Прочее': 'grape.5',
+      const cardAcqK = Math.round(
+        (Math.max(0, paymentNetK.Карта) * effectiveSettings.cardAcquiringPct) / 100,
+      );
+      const sbpAcqK = Math.round(
+        (Math.max(0, paymentNetK.СБП) * effectiveSettings.sbpAcquiringPct) / 100,
+      );
+      const acquiringFeeK = cardAcqK + sbpAcqK;
+
+      const totalPayK = Object.values(paymentNetK).reduce((a, b) => a + Math.max(0, b), 0);
+      const paymentsBreakdown: AnalyticsPaymentBar[] = (
+        ['Наличные', 'Карта', 'СБП', 'Trade-In'] as const
+      ).map((method) => {
+        const netK = Math.max(0, paymentNetK[method]);
+        const acqK = method === 'Карта' ? cardAcqK : method === 'СБП' ? sbpAcqK : 0;
+        return {
+          method,
+          amount: fromKopeks(netK),
+          grossAmount: fromKopeks(Math.max(0, paymentGrossK[method])),
+          refundedAmount: fromKopeks(Math.max(0, paymentRefundK[method])),
+          acquiringFee: fromKopeks(acqK),
+          color: PAYMENT_COLORS[method],
+          sharePct: totalPayK > 0 ? Number(((netK / totalPayK) * 100).toFixed(1)) : 0,
+        };
+      });
+
+      const totalSellerRevK = Array.from(sellerStats.values()).reduce(
+        (acc, s) => acc + Math.max(0, s.revenueKopeks),
+        0,
+      );
+
+      const sellersLeaderboard: AnalyticsSellerRow[] = Array.from(sellerStats.values())
+        .sort((a, b) => b.revenueKopeks - a.revenueKopeks)
+        .map((s) => {
+          const activeOrders = s.posReceiptsCount + s.repairsCount;
+          return {
+            staffId: s.staffId,
+            name: s.name,
+            isOwnerAccount: s.isOwnerAccount,
+            receiptsCount: activeOrders,
+            posReceiptsCount: s.posReceiptsCount,
+            repairsCount: s.repairsCount,
+            returnedReceiptsCount: s.returnedReceiptsCount,
+            revenue: fromKopeks(s.revenueKopeks),
+            averageCheck:
+              activeOrders > 0 ? fromKopeks(Math.round(s.revenueKopeks / activeOrders)) : 0,
+            margin: showCost ? fromKopeks(s.marginKopeks) : null,
+            marginPct:
+              showCost && s.revenueKopeks > 0
+                ? Number(((s.marginKopeks / s.revenueKopeks) * 100).toFixed(1))
+                : showCost
+                  ? 0
+                  : null,
+            sharePct:
+              totalSellerRevK > 0
+                ? Number(((Math.max(0, s.revenueKopeks) / totalSellerRevK) * 100).toFixed(1))
+                : 0,
+          };
+        });
+
+      // ABC-рейтинг моделей и товаров
+      const sortedAbc = Array.from(productAbcMap.values())
+        .filter((p) => p.revK > 0)
+        .sort((a, b) => b.revK - a.revK);
+      const totalAbcRevK = sortedAbc.reduce((acc, p) => acc + p.revK, 0);
+      let runningAbcK = 0;
+      const topProductsAbc: AnalyticsTopProductAbcRow[] = sortedAbc
+        .slice(0, 30)
+        .map((p, idx) => {
+          const prevSharePct = totalAbcRevK > 0 ? (runningAbcK / totalAbcRevK) * 100 : 0;
+          runningAbcK += p.revK;
+          const sharePct = totalAbcRevK > 0 ? Number(((p.revK / totalAbcRevK) * 100).toFixed(1)) : 0;
+          const cumulativeSharePct =
+            totalAbcRevK > 0 ? Number(((runningAbcK / totalAbcRevK) * 100).toFixed(1)) : 0;
+          const abcClass: 'A' | 'B' | 'C' =
+            idx === 0 || prevSharePct < 80 ? 'A' : prevSharePct < 95 ? 'B' : 'C';
+          const marginK = p.revK - p.costK;
+          return {
+            key: p.key,
+            name: p.name,
+            category: p.category,
+            isUsed: p.isUsed,
+            qty: p.qty,
+            revenue: fromKopeks(p.revK),
+            cost: showCost ? fromKopeks(p.costK) : null,
+            margin: showCost ? fromKopeks(marginK) : null,
+            marginPct:
+              showCost && p.revK > 0
+                ? Number(((marginK / p.revK) * 100).toFixed(1))
+                : showCost
+                  ? 0
+                  : null,
+            sharePct,
+            cumulativeSharePct,
+            abcClass,
+          };
+        });
+
+      const availableSellers = Array.from(availableSellersMap.entries())
+        .map(([staffId, name]) => ({ staffId, name }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ru-RU'));
+
+      zeroCostItems.sort((a, b) => b.revenueRub - a.revenueRub);
+
+      return {
+        grossSalesKopeks,
+        totalRefundsKopeks,
+        totalNetRevenueKopeks,
+        totalNetCogsKopeks,
+        totalNetMarginKopeks,
+        posActiveReceiptsCount,
+        returnedReceiptsCount,
+        repairsCount,
+        totalOrdersCount,
+        averageCheckRub,
+        marginRub,
+        marginPct,
+        dailySeries,
+        categoriesBreakdown,
+        paymentsBreakdown,
+        sellersLeaderboard,
+        availableSellers,
+        topProductsAbc,
+        zeroCostItems,
+        cashoutExpensesRub: fromKopeks(cashoutK),
+        cashoutItems,
+        acquiringFeeRub: fromKopeks(acquiringFeeK),
+        cardAcquiringFeeRub: fromKopeks(cardAcqK),
+        sbpAcquiringFeeRub: fromKopeks(sbpAcqK),
+        payrollReceipts,
+        payrollShifts,
+      };
     };
 
-    const totalCatK = Object.values(categoryKopeks).reduce((a, b) => a + Math.max(0, b), 0);
-    const categoriesBreakdown: AnalyticsCategorySlice[] = (
-      Object.entries(categoryKopeks) as Array<[AnalyticsCategoryGroupName, number]>
-    )
-      .filter(([, k]) => k > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, k]) => ({
-        name,
-        value: fromKopeks(k),
-        color: CATEGORY_COLORS[name],
-        sharePct: totalCatK > 0 ? Number(((k / totalCatK) * 100).toFixed(1)) : 0,
-      }));
+    const currentAgg = aggregateWindow(start, endExclusive, daysCount, true);
+    const prevAgg = effectiveSettings.compareWithPrevPeriod
+      ? aggregateWindow(prevWin.start, prevWin.endExclusive, prevWin.daysCount, false)
+      : null;
 
-    const PAYMENT_COLORS: Record<'Наличные' | 'Карта' | 'СБП' | 'Trade-In', string> = {
-      Наличные: 'teal.6',
-      Карта: 'blue.6',
-      СБП: 'indigo.6',
-      'Trade-In': 'cyan.6',
-    };
+    const netRevenueRub = fromKopeks(currentAgg.totalNetRevenueKopeks);
+    const prevNetRevenueRub = prevAgg ? fromKopeks(prevAgg.totalNetRevenueKopeks) : 0;
 
-    const totalPayK = Object.values(paymentKopeks).reduce((a, b) => a + Math.max(0, b), 0);
-    const paymentsBreakdown: AnalyticsPaymentBar[] = (
-      ['Наличные', 'Карта', 'СБП', 'Trade-In'] as const
-    ).map((method) => {
-      const k = Math.max(0, paymentKopeks[method]);
-      return {
-        method,
-        amount: fromKopeks(k),
-        color: PAYMENT_COLORS[method],
-        sharePct: totalPayK > 0 ? Number(((k / totalPayK) * 100).toFixed(1)) : 0,
-      };
-    });
+    const comparison: AnalyticsPeriodComparison | null = prevAgg
+      ? {
+          prevRangeLabel: prevWin.rangeLabel,
+          prevRevenue: prevNetRevenueRub,
+          revenueDeltaPct: calcDeltaPct(netRevenueRub, prevNetRevenueRub),
+          prevMarginRub: prevAgg.marginRub,
+          marginDeltaPct:
+            showCost && currentAgg.marginRub != null && prevAgg.marginRub != null
+              ? calcDeltaPct(currentAgg.marginRub, prevAgg.marginRub)
+              : null,
+          prevReceiptsCount: prevAgg.totalOrdersCount,
+          receiptsDeltaPct: calcDeltaPct(
+            currentAgg.totalOrdersCount,
+            prevAgg.totalOrdersCount,
+          ),
+          prevAverageCheck: prevAgg.averageCheckRub,
+          averageCheckDeltaPct: calcDeltaPct(
+            currentAgg.averageCheckRub,
+            prevAgg.averageCheckRub,
+          ),
+        }
+      : null;
 
-    const totalSellerRevK = Array.from(sellerStats.values()).reduce(
-      (acc, s) => acc + Math.max(0, s.revenueKopeks),
-      0,
-    );
-
-    const sellersLeaderboard: AnalyticsSellerRow[] = Array.from(sellerStats.values())
-      .sort((a, b) => b.revenueKopeks - a.revenueKopeks)
-      .map((s) => ({
-        staffId: s.staffId,
-        name: s.name,
-        receiptsCount: s.receiptsCount,
-        revenue: fromKopeks(s.revenueKopeks),
-        averageCheck:
-          s.receiptsCount > 0
-            ? fromKopeks(Math.round(s.revenueKopeks / s.receiptsCount))
-            : 0,
-        margin: showCost ? fromKopeks(s.marginKopeks) : null,
-        sharePct:
-          totalSellerRevK > 0
-            ? Number(((Math.max(0, s.revenueKopeks) / totalSellerRevK) * 100).toFixed(1))
-            : 0,
-      }));
+    const revenueTargetCompletionPct =
+      periodRevenueTargetRub > 0
+        ? Number(((netRevenueRub / periodRevenueTargetRub) * 100).toFixed(1))
+        : null;
 
     const hasSalesData =
-      scopedSales.length > 0 || scopedRepairs.length > 0 || totalNetRevenueKopeks > 0;
+      currentAgg.totalOrdersCount > 0 ||
+      currentAgg.returnedReceiptsCount > 0 ||
+      currentAgg.totalNetRevenueKopeks > 0;
 
     return {
       kpis: {
         revenue: netRevenueRub,
-        grossRevenueBeforeRefunds: fromKopeks(grossSalesKopeks),
-        refundsTotal: fromKopeks(totalRefundsKopeks),
-        receiptsCount: totalOrdersCount,
-        averageCheck: averageCheckRub,
-        marginRub,
-        marginPct,
-        deadStock30Count: dead30Count,
-        deadStock30Units: dead30Units,
-        deadStock30RetailRub: fromKopeks(dead30RetailKopeks),
-        deadStock30CostRub: showCost ? fromKopeks(dead30CostKopeks) : null,
-        deadStock60Count: dead60Count,
-        deadStock60RetailRub: fromKopeks(dead60RetailKopeks),
+        grossRevenueBeforeRefunds: fromKopeks(currentAgg.grossSalesKopeks),
+        refundsTotal: fromKopeks(currentAgg.totalRefundsKopeks),
+        receiptsCount: currentAgg.totalOrdersCount,
+        posReceiptsCount: currentAgg.posActiveReceiptsCount,
+        repairsCount: currentAgg.repairsCount,
+        returnedReceiptsCount: currentAgg.returnedReceiptsCount,
+        averageCheck: currentAgg.averageCheckRub,
+        marginRub: currentAgg.marginRub,
+        marginPct: currentAgg.marginPct,
+        deadStockWarnDays: warnDays,
+        deadStockCritDays: critDays,
+        deadStock30Count: deadWarnCount,
+        deadStock30Units: deadWarnUnits,
+        deadStock30RetailRub: fromKopeks(deadWarnRetailKopeks),
+        deadStock30CostRub: showCost ? fromKopeks(deadWarnCostKopeks) : null,
+        deadStock60Count: deadCritCount,
+        deadStock60RetailRub: fromKopeks(deadCritRetailKopeks),
+      },
+      comparison,
+      operatingExpenses: {
+        cogsRub: showCost ? fromKopeks(currentAgg.totalNetCogsKopeks) : null,
+        acquiringFeeRub: currentAgg.acquiringFeeRub,
+        cardAcquiringFeeRub: currentAgg.cardAcquiringFeeRub,
+        sbpAcquiringFeeRub: currentAgg.sbpAcquiringFeeRub,
+        cashoutExpensesRub: currentAgg.cashoutExpensesRub,
+        cashoutItems: currentAgg.cashoutItems,
+        fixedOpexProratedRub: fromKopeks(fixedOpexProratedK),
+        fixedOpexBreakdown,
+        periodRevenueTargetRub,
+        revenueTargetCompletionPct,
       },
       hasSalesData,
-      dailySeries,
-      categoriesBreakdown,
-      paymentsBreakdown,
-      sellersLeaderboard,
+      dailySeries: currentAgg.dailySeries,
+      categoriesBreakdown: currentAgg.categoriesBreakdown,
+      paymentsBreakdown: currentAgg.paymentsBreakdown,
+      sellersLeaderboard: currentAgg.sellersLeaderboard,
+      availableSellers: currentAgg.availableSellers,
+      topProductsAbc: currentAgg.topProductsAbc,
+      zeroCostItems: currentAgg.zeroCostItems,
       topDeadStock,
       payrollSource: {
         periodKey,
         rangeLabel,
-        receipts: payrollReceipts,
-        shifts: payrollShifts,
+        daysCount,
+        receipts: currentAgg.payrollReceipts,
+        shifts: currentAgg.payrollShifts,
       },
     };
-  }, [period, locationId, showCost, stores, archivedIds, stockQuery.data, rawQuery.data]);
+  }, [
+    period,
+    customRange,
+    locationId,
+    slices,
+    effectiveSettings,
+    showCost,
+    stores,
+    archivedIds,
+    stockQuery.data,
+    rawQuery.data,
+  ]);
 
   return {
     data,

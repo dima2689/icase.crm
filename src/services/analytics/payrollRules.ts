@@ -2,6 +2,7 @@ import { pushCloudUiSetting } from '../cloudConfigSync';
 import { fromKopeks, toKopeks } from '../../utils/format';
 
 export const PAYROLL_STORAGE_KEY = 'crm_payroll_rules_v1';
+export const PAYROLL_UPDATED_EVENT = 'crm-payroll-rules-updated';
 
 export type PayrollCategoryKey =
   | 'new_devices'
@@ -26,7 +27,6 @@ export const COMMISSION_MODE_LABELS: Record<CommissionMode, string> = {
   fixed_per_unit: 'Фикс ₽ за шт.',
 };
 
-
 export interface CategoryRule {
   category: PayrollCategoryKey;
   label: string;
@@ -37,11 +37,28 @@ export interface CategoryRule {
   value: number;
 }
 
+export interface StaffPayrollOverride {
+  /** Индивидуальная ставка за выход/смену (₽). Если null — используется общая ставка shiftFixRate */
+  customShiftFixRate: number | null;
+  /** Индивидуальный коэффициент комиссий (%, 100 = стандартные ставки, 120 = +20% старшему продавцу, 80 = стажёр, 0 = без %) */
+  commissionMultiplierPct: number;
+  /** Исключить конкретного сотрудника из ведомости ФОТ */
+  excludedFromPayroll: boolean;
+}
+
 export interface PayrollRulesConfig {
   /** Фиксированная ставка за выход / открытую смену (₽) */
   shiftFixRate: number;
   /** Вычитать ли возвраты из продаж и комиссий продавца */
   deductRefunds: boolean;
+  /** Учитывать ли сотрудников с ролью Владелец (owner) в общем фонде оплаты труда (ФОТ) */
+  includeOwnerInPayroll: boolean;
+  /** Месячный план выручки точки для автопремии (₽, 0 = отключено; масштабируется по дням периода) */
+  monthlyPlanTargetRub: number;
+  /** Премия каждому активному сотруднику ведомости при выполнении плана точки за период (₽) */
+  planCompletionBonusRub: number;
+  /** Индивидуальные условия по сотрудникам (ключ — staffId) */
+  staffOverrides: Record<string, StaffPayrollOverride>;
   /** Правила расчёта комиссии по 5 категориям */
   categories: Record<PayrollCategoryKey, CategoryRule>;
 }
@@ -66,6 +83,10 @@ export function createDefaultPayrollRules(): PayrollRulesConfig {
   return {
     shiftFixRate: 2000,
     deductRefunds: true,
+    includeOwnerInPayroll: true,
+    monthlyPlanTargetRub: 0,
+    planCompletionBonusRub: 0,
+    staffOverrides: {},
     categories: {
       new_devices: {
         category: 'new_devices',
@@ -128,6 +149,42 @@ function clampRuleValue(mode: CommissionMode, raw: unknown, fallback: number): n
   return Math.min(100, Math.round(num * 100) / 100);
 }
 
+function sanitizeStaffOverrides(raw: unknown): Record<string, StaffPayrollOverride> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, StaffPayrollOverride> = {};
+  for (const [staffId, val] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanId = staffId.trim();
+    if (!cleanId || !val || typeof val !== 'object') continue;
+    const v = val as Record<string, unknown>;
+    let customShiftFixRate: number | null = null;
+    if (v.customShiftFixRate !== null && v.customShiftFixRate !== undefined && v.customShiftFixRate !== '') {
+      const n = Number(v.customShiftFixRate);
+      if (Number.isFinite(n) && n >= 0) {
+        customShiftFixRate = Math.min(500_000, fromKopeks(toKopeks(n)));
+      }
+    }
+    const rawMult = Number(v.commissionMultiplierPct);
+    const commissionMultiplierPct =
+      Number.isFinite(rawMult) && rawMult >= 0
+        ? Math.min(500, Math.round(rawMult * 10) / 10)
+        : 100;
+    const excludedFromPayroll = Boolean(v.excludedFromPayroll);
+
+    if (
+      customShiftFixRate !== null ||
+      commissionMultiplierPct !== 100 ||
+      excludedFromPayroll
+    ) {
+      out[cleanId] = {
+        customShiftFixRate,
+        commissionMultiplierPct,
+        excludedFromPayroll,
+      };
+    }
+  }
+  return out;
+}
+
 export function sanitizePayrollRules(raw: unknown): PayrollRulesConfig {
   const defaults = createDefaultPayrollRules();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -141,6 +198,25 @@ export function sanitizePayrollRules(raw: unknown): PayrollRulesConfig {
 
   const deductRefunds =
     typeof obj.deductRefunds === 'boolean' ? obj.deductRefunds : defaults.deductRefunds;
+
+  const includeOwnerInPayroll =
+    typeof obj.includeOwnerInPayroll === 'boolean'
+      ? obj.includeOwnerInPayroll
+      : defaults.includeOwnerInPayroll;
+
+  const rawPlanTarget = Number(obj.monthlyPlanTargetRub);
+  const monthlyPlanTargetRub =
+    Number.isFinite(rawPlanTarget) && rawPlanTarget >= 0
+      ? Math.min(500_000_000, fromKopeks(toKopeks(rawPlanTarget)))
+      : defaults.monthlyPlanTargetRub;
+
+  const rawPlanBonus = Number(obj.planCompletionBonusRub);
+  const planCompletionBonusRub =
+    Number.isFinite(rawPlanBonus) && rawPlanBonus >= 0
+      ? Math.min(5_000_000, fromKopeks(toKopeks(rawPlanBonus)))
+      : defaults.planCompletionBonusRub;
+
+  const staffOverrides = sanitizeStaffOverrides(obj.staffOverrides);
 
   const rawCategories =
     obj.categories && typeof obj.categories === 'object'
@@ -167,6 +243,10 @@ export function sanitizePayrollRules(raw: unknown): PayrollRulesConfig {
   return {
     shiftFixRate,
     deductRefunds,
+    includeOwnerInPayroll,
+    monthlyPlanTargetRub,
+    planCompletionBonusRub,
+    staffOverrides,
     categories,
   };
 }
@@ -228,7 +308,6 @@ export function loadStoredPayrollState(): StoredPayrollStateV1 {
     const parsed = JSON.parse(rawText) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return fallback;
 
-    // Поддержка как обёртки { version, rules, adjustments }, так и прямого объекта правил
     const rulesSource = 'rules' in parsed ? parsed.rules : parsed;
     return {
       version: 1,
@@ -249,6 +328,7 @@ export function saveStoredPayrollState(state: StoredPayrollStateV1): void {
       adjustments: sanitizeAdjustmentsMap(state.adjustments),
     };
     window.localStorage.setItem(PAYROLL_STORAGE_KEY, JSON.stringify(clean));
+    window.dispatchEvent(new CustomEvent(PAYROLL_UPDATED_EVENT));
     pushCloudUiSetting('payroll_rules', clean);
   } catch {
     // Игнорируем ошибки переполнения или приватного режима браузера
@@ -321,19 +401,22 @@ export function computeRuleCommissionKopeks(params: {
   qty: number;
   revenueKopeks: number;
   costKopeks: number | null;
+  multiplierPct?: number;
 }): number {
-  const { rule, qty, revenueKopeks, costKopeks } = params;
+  const { rule, qty, revenueKopeks, costKopeks, multiplierPct = 100 } = params;
   if (qty <= 0 && revenueKopeks <= 0) return 0;
 
+  let baseK = 0;
   if (rule.mode === 'fixed_per_unit') {
-    return Math.max(0, Math.round(toKopeks(rule.value) * Math.max(0, qty)));
-  }
-
-  if (rule.mode === 'percent_margin') {
+    baseK = Math.max(0, Math.round(toKopeks(rule.value) * Math.max(0, qty)));
+  } else if (rule.mode === 'percent_margin') {
     const resolvedCostK = costKopeks != null ? Math.max(0, costKopeks) : 0;
     const marginK = Math.max(0, revenueKopeks - resolvedCostK);
-    return Math.max(0, Math.round((marginK * rule.value) / 100));
+    baseK = Math.max(0, Math.round((marginK * rule.value) / 100));
+  } else {
+    baseK = Math.max(0, Math.round((Math.max(0, revenueKopeks) * rule.value) / 100));
   }
 
-  return Math.max(0, Math.round((Math.max(0, revenueKopeks) * rule.value) / 100));
+  if (multiplierPct === 100) return baseK;
+  return Math.max(0, Math.round((baseK * Math.max(0, multiplierPct)) / 100));
 }

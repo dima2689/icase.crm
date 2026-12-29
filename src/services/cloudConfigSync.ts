@@ -14,7 +14,8 @@ export type CloudUiConfigSlot =
   | 'marketing_config'
   | 'telegram_alerts'
   | 'warranty_defaults'
-  | 'payroll_rules';
+  | 'payroll_rules'
+  | 'analytics_settings';
 
 export interface CloudServiceMetaEntry {
   category?: string;
@@ -56,6 +57,10 @@ const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
   payroll_rules: {
     storageKey: 'crm_payroll_rules_v1',
     eventName: 'crm-payroll-rules-updated',
+  },
+  analytics_settings: {
+    storageKey: 'crm_analytics_settings_v1',
+    eventName: 'crm-analytics-settings-updated',
   },
 };
 

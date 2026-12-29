@@ -57,7 +57,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL}
       ICASE_SITE_SCHEME: ${ICASE_SITE_SCHEME:-https}
     volumes:
-      - ./icase/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./icase:/etc/caddy:ro
       # папку выше, а не саму crm: при выкладке crm подменяется целиком, и монтирование самой папки осталось бы на старой версии
       - /srv/icase:/srv/icase:ro
       - caddy_data:/data

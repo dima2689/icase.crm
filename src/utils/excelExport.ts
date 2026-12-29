@@ -1065,7 +1065,27 @@ export async function exportInventoryToExcel(
 export interface ExportAnalyticsSummaryInput {
   periodLabel: string;
   locationLabel: string;
+  slicesLabel?: string;
   canViewCostPrice: boolean;
+  pnlSummary?: {
+    acquiringFeeRub: number;
+    payrollRub: number;
+    cashoutRub: number;
+    fixedOpexRub: number;
+    netProfitRub: number;
+    netProfitPct: number;
+  } | null;
+  topProductsAbc?: Array<{
+    name: string;
+    category: string;
+    isUsed: boolean;
+    qty: number;
+    revenue: number;
+    margin: number | null;
+    marginPct: number | null;
+    sharePct: number;
+    abcClass: 'A' | 'B' | 'C';
+  }>;
   kpis: {
     revenue: number;
     refundsTotal: number;
@@ -1126,6 +1146,7 @@ export async function exportAnalyticsToExcel(
     `Сформировано: ${formatDateTime(new Date().toISOString())}`,
     `Период: ${input.periodLabel}`,
     `Точка: ${input.locationLabel}`,
+    ...(input.slicesLabel ? [`Срез: ${input.slicesLabel}`] : []),
   ].join(' · ');
 
   // ── Лист 1: «Сводка и динамика» ────────────────────────────────────────────
@@ -1157,8 +1178,36 @@ export async function exportAnalyticsToExcel(
           ],
         ] as Array<[string, number | string, string, 'currency' | 'int' | 'text']>)
       : []),
-    ['Количество чеков', input.kpis.receiptsCount, 'Проведённые продажи POS', 'int'],
-    ['Средний чек', input.kpis.averageCheck, 'Чистая выручка / кол-во чеков', 'currency'],
+    ...(showCost && input.pnlSummary
+      ? ([
+          [
+            'Комиссия эквайринга (Карта + СБП)',
+            input.pnlSummary.acquiringFeeRub,
+            'Вычет банковской комиссии',
+            'currency',
+          ],
+          [
+            'Начисленный ФОТ',
+            input.pnlSummary.payrollRub,
+            'Зарплата и мотивация сотрудников',
+            'currency',
+          ],
+          [
+            'Операционные расходы (Касса + OPEX)',
+            input.pnlSummary.cashoutRub + input.pnlSummary.fixedOpexRub,
+            `Кассовые: ${Math.round(input.pnlSummary.cashoutRub).toLocaleString('ru-RU')} ₽ · Постоянные: ${Math.round(input.pnlSummary.fixedOpexRub).toLocaleString('ru-RU')} ₽`,
+            'currency',
+          ],
+          [
+            'Чистая прибыль (P&L)',
+            input.pnlSummary.netProfitRub,
+            `Чистая рентабельность: ${input.pnlSummary.netProfitPct.toFixed(1)}%`,
+            'currency',
+          ],
+        ] as Array<[string, number | string, string, 'currency' | 'int' | 'text']>)
+      : []),
+    ['Оплаченных заказов (чеки + ремонты)', input.kpis.receiptsCount, 'Активные заказы без полных возвратов', 'int'],
+    ['Средний чек', input.kpis.averageCheck, 'Чистая выручка / активные заказы', 'currency'],
     [
       'Залежавшийся товар (30+ дн.)',
       input.kpis.deadStock30RetailRub,
@@ -1465,6 +1514,61 @@ export async function exportAnalyticsToExcel(
     1: { min: 24, max: 44 },
     2: { min: 19, max: 26 },
   });
+
+  // ── Лист 4: «Топ товаров (ABC)» ────────────────────────────────────────────
+  if (input.topProductsAbc && input.topProductsAbc.length > 0) {
+    const sheetAbc = workbook.addWorksheet('Топ товаров (ABC)', {
+      views: [{ state: 'frozen', ySplit: 4 }],
+    });
+    const abcHeaders = [
+      'ABC-класс',
+      'Модель / Услуга',
+      'Категория',
+      'Состояние',
+      'Продано (шт.)',
+      'Чистая выручка',
+      'Доля выручки (%)',
+      ...(showCost ? ['Валовая маржа', 'Маржинальность (%)'] : []),
+    ];
+    const abcCols = abcHeaders.length;
+    styleTitleBanner(
+      sheetAbc,
+      'iCase CRM — ABC-анализ проданных товаров и услуг',
+      subtitle,
+      abcCols,
+    );
+    const abcHeaderRow = sheetAbc.addRow(abcHeaders);
+    styleHeaderRow(abcHeaderRow, abcCols);
+    for (const item of input.topProductsAbc) {
+      const r = sheetAbc.addRow([
+        item.abcClass,
+        item.name,
+        item.category,
+        item.isUsed ? 'Б/У · Trade-In' : 'Новое / Сервис',
+        item.qty,
+        item.revenue,
+        `${item.sharePct.toFixed(1)}%`,
+        ...(showCost
+          ? [item.margin ?? 0, `${(item.marginPct ?? 0).toFixed(1)}%`]
+          : []),
+      ]);
+      styleDataRow(r, abcCols);
+      r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(5).numFmt = INTEGER_FMT;
+      r.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+      r.getCell(6).numFmt = CURRENCY_FMT;
+      r.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+      r.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' };
+      if (showCost) {
+        r.getCell(8).numFmt = CURRENCY_FMT;
+        r.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' };
+        r.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' };
+      }
+    }
+    autoFitColumns(sheetAbc, abcHeaderRow.number, abcCols, {
+      2: { min: 26, max: 48 },
+    });
+  }
 
   await downloadWorkbook(workbook, `icase-analytics-${buildDateStamp()}.xlsx`);
 }
