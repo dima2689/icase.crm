@@ -1,5 +1,5 @@
 import Fuse from 'fuse.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mapBackendError, supabase } from '../api/client';
 import type { StaffProfile, StockListResponse } from '../api/types';
 import { triggerWooSyncInBackground } from '../api/woo';
@@ -106,6 +106,7 @@ export interface EnrichedMarketComparisonRow extends MarketPriceItem {
 }
 
 export const LOCAL_PRICE_MONITOR_SOURCES_KEY = 'crm_price_monitor_sources_v1';
+const SESSION_MARKET_SNAPSHOT_CACHE_KEY = 'crm_market_prices_snapshot_l1_v1';
 
 export const DEFAULT_MARKET_SOURCES: MarketSourcesConfig = {
   suppliers: [
@@ -170,6 +171,12 @@ export const DEFAULT_MARKET_SOURCES: MarketSourcesConfig = {
   ],
 };
 
+function isLocalDevHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1';
+}
+
 function getCandidateWorkerEndpoints(pathSuffix: string): string[] {
   const endpoints: string[] = [];
   const envBase = String(
@@ -180,20 +187,16 @@ function getCandidateWorkerEndpoints(pathSuffix: string): string[] {
   if (envBase) {
     endpoints.push(`${envBase}${pathSuffix}`);
   }
-  // 1. Обратный прокси на том же домене: Nginx /price-monitor/* и /api/market-prices* (-> 127.0.0.1:4090)
   endpoints.push(pathSuffix);
   if (pathSuffix.startsWith('/api/market-prices')) {
     const sub = pathSuffix.slice('/api/market-prices'.length);
-    endpoints.push(`/price-monitor${sub || '/prices'}`);
+    const qIdx = sub.indexOf('?');
+    const subPath = qIdx >= 0 ? sub.slice(0, qIdx) : sub;
+    const queryPart = qIdx >= 0 ? sub.slice(qIdx) : '';
+    endpoints.push(`/price-monitor${subPath || '/prices'}${queryPart}`);
   }
 
-  // 2. Локальный воркер на порту 4090 (только если CRM не открыта по внешнему HTTPS или открыта на localhost)
-  if (
-    typeof window !== 'undefined' &&
-    (window.location.protocol === 'http:' ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1')
-  ) {
+  if (isLocalDevHost()) {
     endpoints.push(`http://localhost:4090${pathSuffix}`);
   }
   return endpoints;
@@ -224,11 +227,53 @@ export function saveLocalSourcesOverride(config: MarketSourcesConfig): void {
   }
 }
 
-async function fetchJsonEndpoint<T>(
+let inMemoryMarketSnapshotCache: MarketPricesPayload | null = null;
+
+function saveMarketSnapshotL1Cache(payload: MarketPricesPayload): void {
+  if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) return;
+  inMemoryMarketSnapshotCache = payload;
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SESSION_MARKET_SNAPSHOT_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota limits
+  }
+}
+
+export function loadCachedMarketSnapshot(): MarketPricesPayload | undefined {
+  if (inMemoryMarketSnapshotCache && inMemoryMarketSnapshotCache.items.length > 0) {
+    return inMemoryMarketSnapshotCache;
+  }
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_MARKET_SNAPSHOT_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as MarketPricesPayload;
+    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      const merged = mergeSourcesWithStatus(parsed, loadLocalSourcesOverride());
+      inMemoryMarketSnapshotCache = merged;
+      return merged;
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return undefined;
+}
+
+interface EndpointFetchOutcome<T> {
+  ok: boolean;
+  status: number;
+  isHtmlSpaFallback: boolean;
+  timedOutOrNetworkError: boolean;
+  data: T | null;
+  errorMessage: string | null;
+}
+
+async function fetchJsonEndpointDetailed<T>(
   url: string,
   init?: RequestInit,
-  timeoutMs = 8_000,
-): Promise<T | null> {
+  timeoutMs = 5_000,
+): Promise<EndpointFetchOutcome<T>> {
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -240,20 +285,69 @@ async function fetchJsonEndpoint<T>(
         ...(init?.headers ?? {}),
       },
     });
-    if (!res.ok) return null;
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    // Защита от SPA fallback (когда сервер отдаёт index.html на неизвестный /api/* путь)
-    if (!contentType.includes('json')) {
-      const text = await res.text();
-      const trimmed = text.trim();
-      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
-        return null;
-      }
-      return JSON.parse(trimmed) as T;
+    const rawText = await res.text();
+    const trimmed = rawText.trim();
+
+    if (!contentType.includes('json') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      return {
+        ok: false,
+        status: res.status,
+        isHtmlSpaFallback: true,
+        timedOutOrNetworkError: false,
+        data: null,
+        errorMessage: null,
+      };
     }
-    return (await res.json()) as T;
+
+    let parsed: unknown = null;
+    if (trimmed) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return {
+          ok: false,
+          status: res.status,
+          isHtmlSpaFallback: !contentType.includes('json'),
+          timedOutOrNetworkError: false,
+          data: null,
+          errorMessage: 'Некорректный JSON-ответ сервиса мониторинга цен',
+        };
+      }
+    }
+
+    if (!res.ok) {
+      const errMsg =
+        parsed && typeof parsed === 'object' && 'error' in (parsed as Record<string, unknown>)
+          ? String((parsed as Record<string, unknown>).error ?? '')
+          : `HTTP ${res.status}`;
+      return {
+        ok: false,
+        status: res.status,
+        isHtmlSpaFallback: false,
+        timedOutOrNetworkError: false,
+        data: null,
+        errorMessage: errMsg || null,
+      };
+    }
+
+    return {
+      ok: true,
+      status: res.status,
+      isHtmlSpaFallback: false,
+      timedOutOrNetworkError: false,
+      data: parsed as T,
+      errorMessage: null,
+    };
   } catch {
-    return null;
+    return {
+      ok: false,
+      status: 0,
+      isHtmlSpaFallback: false,
+      timedOutOrNetworkError: true,
+      data: null,
+      errorMessage: null,
+    };
   } finally {
     globalThis.clearTimeout(timer);
   }
@@ -283,9 +377,7 @@ function mergeSourcesWithStatus(
         ok: src.enabled ? Boolean(prev?.ok) : false,
         itemsCount: src.enabled ? Number(prev?.itemsCount ?? 0) : 0,
         lastPostDate: prev?.lastPostDate,
-        error: !src.enabled
-          ? 'Отключён в настройках'
-          : prev?.error,
+        error: !src.enabled ? 'Отключён в настройках' : prev?.error,
       });
     }
   };
@@ -293,7 +385,6 @@ function mergeSourcesWithStatus(
   pushMerged(effectiveSources.suppliers, 'supplier');
   pushMerged(effectiveSources.competitors, 'competitor');
 
-  // Фильтруем выключенные источники из расчёта лучшего закупа и мин. конкурента на лету
   const enabledSuppliers = new Set(
     effectiveSources.suppliers.filter((s) => s.enabled).map((s) => s.id),
   );
@@ -341,33 +432,87 @@ function mergeSourcesWithStatus(
   };
 }
 
+interface WorkerHealthPayload {
+  ok?: boolean;
+  service?: string;
+  refreshInProgress?: boolean;
+  lastRefreshFinishedAt?: string | null;
+  lastRefreshError?: string | null;
+  updatedAt?: string;
+  itemsCount?: number;
+}
+
+async function probePriceMonitorHealth(timeoutMs = 2_200): Promise<WorkerHealthPayload | null> {
+  const endpoints = getCandidateWorkerEndpoints('/api/market-prices/health');
+  for (const ep of endpoints) {
+    const res = await fetchJsonEndpointDetailed<WorkerHealthPayload>(ep, undefined, timeoutMs);
+    if (res.ok && res.data && res.data.ok) {
+      return res.data;
+    }
+    // Не дублируем ожидание по второму алиасу того же прокси, если первый упал по таймауту или 502
+    if (!res.isHtmlSpaFallback && res.status !== 404 && !isLocalDevHost()) {
+      break;
+    }
+  }
+  return null;
+}
+
 /**
- * Загружает данные мониторинга цен: сначала пробует HTTP-сервис `:4090` (`/api/market-prices`),
- * при недоступности воркера прозрачно читает статический снимок `/data/market-prices.json`.
+ * Загружает данные мониторинга цен без двойных каскадных таймаутов:
+ * 1) запрашивает `/api/market-prices` (быстрый таймаут 3.2 с),
+ * 2) при подвисании мобильной сети / VPN мгновенно отдаёт `/data/market-prices.json`,
+ *    параллельно проверяя `/health`, чтобы не показывать ложную ошибку неактивного воркера.
  */
 export async function fetchMarketPrices(): Promise<MarketPricesPayload> {
   const localOverride = loadLocalSourcesOverride();
+  const candidates = getCandidateWorkerEndpoints('/api/market-prices');
 
-  for (const endpoint of getCandidateWorkerEndpoints('/api/market-prices')) {
-    const liveData = await fetchJsonEndpoint<MarketPricesPayload>(endpoint, undefined, 4_500);
-    if (liveData && Array.isArray(liveData.items)) {
-      return mergeSourcesWithStatus(
-        { ...liveData, liveWorkerConnected: true },
-        liveData.sources ? null : localOverride,
+  for (const endpoint of candidates) {
+    const outcome = await fetchJsonEndpointDetailed<MarketPricesPayload>(
+      endpoint,
+      undefined,
+      3_200,
+    );
+    if (outcome.ok && outcome.data && Array.isArray(outcome.data.items)) {
+      const merged = mergeSourcesWithStatus(
+        { ...outcome.data, liveWorkerConnected: true },
+        outcome.data.sources ? null : localOverride,
       );
+      saveMarketSnapshotL1Cache(merged);
+      return merged;
+    }
+    // Если сервер ответил 502/503 или произошёл таймаут на основном домене — не ждём второй алиас того же самого прокси!
+    if (!outcome.isHtmlSpaFallback && outcome.status !== 404 && !isLocalDevHost()) {
+      break;
     }
   }
 
-  const staticData = await fetchJsonEndpoint<MarketPricesPayload>(
-    `/data/market-prices.json?t=${Date.now()}`,
-    undefined,
-    6_000,
-  );
-  if (staticData && Array.isArray(staticData.items)) {
-    return mergeSourcesWithStatus(
-      { ...staticData, liveWorkerConnected: false },
+  const [staticOutcome, health] = await Promise.all([
+    fetchJsonEndpointDetailed<MarketPricesPayload>(
+      `/data/market-prices.json?t=${Date.now()}`,
+      undefined,
+      4_500,
+    ),
+    probePriceMonitorHealth(1_800),
+  ]);
+
+  const workerAlive = Boolean(health?.ok);
+
+  if (staticOutcome.ok && staticOutcome.data && Array.isArray(staticOutcome.data.items)) {
+    const merged = mergeSourcesWithStatus(
+      { ...staticOutcome.data, liveWorkerConnected: workerAlive },
       localOverride,
     );
+    saveMarketSnapshotL1Cache(merged);
+    return merged;
+  }
+
+  const cachedL1 = loadCachedMarketSnapshot();
+  if (cachedL1) {
+    return {
+      ...cachedL1,
+      liveWorkerConnected: workerAlive,
+    };
   }
 
   return mergeSourcesWithStatus(
@@ -375,16 +520,12 @@ export async function fetchMarketPrices(): Promise<MarketPricesPayload> {
       updatedAt: '',
       sourcesStatus: [],
       items: [],
-      liveWorkerConnected: false,
+      liveWorkerConnected: workerAlive,
     },
     localOverride,
   );
 }
 
-/**
- * Запускает живой пересбор прайсов через `POST /api/market-prices/refresh` (таймаут до 45 сек.),
- * а если локальный воркер не запущен — перечитывает свежий `/data/market-prices.json` и возвращает флаг `usedStaticFallback: true`.
- */
 async function getWorkerAuthHeaders(): Promise<Record<string, string>> {
   try {
     const { data } = await supabase.auth.getSession();
@@ -398,42 +539,109 @@ async function getWorkerAuthHeaders(): Promise<Record<string, string>> {
   return {};
 }
 
+interface AsyncRefreshAcceptedPayload extends Partial<MarketPricesPayload> {
+  accepted?: boolean;
+  refreshInProgress?: boolean;
+}
+
+/**
+ * Запускает живой пересбор прайсов через неблокирующий `POST /api/market-prices/refresh?async=1` (HTTP 202)
+ * с коротким опросом `/health`, чтобы мобильные браузеры и VPN никогда не обрывали долгий POST-запрос.
+ */
 export async function triggerMarketPricesRefresh(): Promise<{
   payload: MarketPricesPayload;
   usedStaticFallback: boolean;
 }> {
   const authHeaders = await getWorkerAuthHeaders();
-  for (const endpoint of getCandidateWorkerEndpoints('/api/market-prices/refresh')) {
-    const refreshed = await fetchJsonEndpoint<MarketPricesPayload>(
+  const candidates = getCandidateWorkerEndpoints('/api/market-prices/refresh?async=1');
+
+  for (const endpoint of candidates) {
+    const outcome = await fetchJsonEndpointDetailed<AsyncRefreshAcceptedPayload>(
       endpoint,
       {
         method: 'POST',
-        headers: authHeaders,
+        headers: {
+          'X-Async-Refresh': '1',
+          ...authHeaders,
+        },
       },
-      45_000,
+      12_000,
     );
-    if (refreshed && Array.isArray(refreshed.items)) {
+
+    if (outcome.status === 401 || outcome.status === 403) {
+      throw new Error(
+        outcome.errorMessage ||
+          (outcome.status === 401
+            ? 'Сессия авторизации истекла — обновите страницу и повторите'
+            : 'Недостаточно прав для запуска обновления прайсов'),
+      );
+    }
+
+    if (outcome.ok && outcome.data) {
+      // 1) Синхронный ответ (200 OK с готовым массивом items — совместимость со старым сервером и тестами)
+      if (!outcome.data.accepted && Array.isArray(outcome.data.items)) {
+        const full = outcome.data as MarketPricesPayload;
+        const merged = mergeSourcesWithStatus(
+          { ...full, liveWorkerConnected: true },
+          full.sources ? null : loadLocalSourcesOverride(),
+        );
+        saveMarketSnapshotL1Cache(merged);
+        return {
+          payload: merged,
+          usedStaticFallback: false,
+        };
+      }
+
+      // 2) Асинхронный ответ (202 Accepted) — ждём завершения фонового парсинга короткими запросами к /health
+      const deadline = Date.now() + 75_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => globalThis.setTimeout(r, 1_800));
+        const health = await probePriceMonitorHealth(2_500);
+        if (health && !health.refreshInProgress) {
+          if (health.lastRefreshError) {
+            throw new Error(health.lastRefreshError);
+          }
+          break;
+        }
+      }
+
+      const freshPayload = await fetchMarketPrices();
       return {
-        payload: mergeSourcesWithStatus(
-          { ...refreshed, liveWorkerConnected: true },
-          refreshed.sources ? null : loadLocalSourcesOverride(),
-        ),
+        payload: { ...freshPayload, liveWorkerConnected: true },
         usedStaticFallback: false,
       };
     }
+
+    if (!outcome.isHtmlSpaFallback && outcome.status !== 404 && !isLocalDevHost()) {
+      break;
+    }
+  }
+
+  // Если короткий POST не прошёл из-за временного скачка сети, проверяем живой /health перед показом баннера fallback
+  const healthAfterFail = await probePriceMonitorHealth(2_000);
+  if (healthAfterFail?.ok) {
+    if (healthAfterFail.refreshInProgress) {
+      const deadline = Date.now() + 45_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => globalThis.setTimeout(r, 2_000));
+        const h = await probePriceMonitorHealth(2_500);
+        if (h && !h.refreshInProgress) break;
+      }
+    }
+    const livePayload = await fetchMarketPrices();
+    return {
+      payload: { ...livePayload, liveWorkerConnected: true },
+      usedStaticFallback: false,
+    };
   }
 
   const fallbackPayload = await fetchMarketPrices();
   return {
     payload: fallbackPayload,
-    usedStaticFallback: true,
+    usedStaticFallback: !fallbackPayload.liveWorkerConnected,
   };
 }
 
-/**
- * Сохраняет список источников поставщиков и конкурентов в сервис `:4090` (`PUT /api/market-prices/sources`)
- * с резервным сохранением в `localStorage` (`crm_price_monitor_sources_v1`).
- */
 export async function saveMarketSourcesConfig(nextSources: MarketSourcesConfig): Promise<{
   sources: MarketSourcesConfig;
   syncedToWorker: boolean;
@@ -442,7 +650,10 @@ export async function saveMarketSourcesConfig(nextSources: MarketSourcesConfig):
   const authHeaders = await getWorkerAuthHeaders();
 
   for (const endpoint of getCandidateWorkerEndpoints('/api/market-prices/sources')) {
-    const res = await fetchJsonEndpoint<{ ok?: boolean; sources?: MarketSourcesConfig }>(
+    const outcome = await fetchJsonEndpointDetailed<{
+      ok?: boolean;
+      sources?: MarketSourcesConfig;
+    }>(
       endpoint,
       {
         method: 'PUT',
@@ -452,14 +663,17 @@ export async function saveMarketSourcesConfig(nextSources: MarketSourcesConfig):
         },
         body: JSON.stringify(nextSources),
       },
-      6_000,
+      5_000,
     );
-    if (res?.ok && res.sources) {
-      saveLocalSourcesOverride(res.sources);
+    if (outcome.ok && outcome.data?.ok && outcome.data.sources) {
+      saveLocalSourcesOverride(outcome.data.sources);
       return {
-        sources: res.sources,
+        sources: outcome.data.sources,
         syncedToWorker: true,
       };
+    }
+    if (!outcome.isHtmlSpaFallback && outcome.status !== 404 && !isLocalDevHost()) {
+      break;
     }
   }
 
@@ -469,7 +683,7 @@ export async function saveMarketSourcesConfig(nextSources: MarketSourcesConfig):
   };
 }
 
-// ── Сопоставление позиций рынка с каталогом склада CRM через Fuse.js ──
+// ── Мгновенное индексированное сопоставление позиций рынка с каталогом CRM (O(1) + Fuse fallback) ──
 
 function isUsedConditionLabel(raw: string | undefined | null): boolean {
   const s = String(raw ?? '').trim().toLowerCase();
@@ -497,7 +711,9 @@ function canonicalizeStorageToken(rawText: string): string {
   if (/\b1024\s*(?:GB)?\b/i.test(norm)) return '1TB';
   const gb = /\b(64|128|256|512)\s*GB\b/i.exec(norm);
   if (gb) return `${gb[1]}GB`;
-  const mm = /(?<![a-zа-яё0-9])(40|41|42|44|45|46|49)\s*(?:mm|мм)(?![a-zа-яё0-9])/iu.exec(rawText);
+  const mm = /(?<![a-zа-яё0-9])(40|41|42|44|45|46|49)\s*(?:mm|мм)(?![a-zа-яё0-9])/iu.exec(
+    rawText,
+  );
   if (mm) return `${mm[1]}mm`;
   return '';
 }
@@ -574,10 +790,19 @@ function stripColorAndNoiseForMatching(rawName: string): string {
     .trim();
 
   if (!normalized) return '';
-  return normalized
-    .split(/\s+/)
-    .filter((tok) => tok.length > 0 && !MARKET_MATCH_STOPWORDS.has(tok))
-    .join(' ');
+  return Array.from(
+    new Set(
+      normalized
+        .split(/\s+/)
+        .filter((tok) => tok.length > 0 && !MARKET_MATCH_STOPWORDS.has(tok)),
+    ),
+  ).join(' ');
+}
+
+function stripLeadingBrandPrefix(cleanLabel: string): string {
+  return cleanLabel
+    .replace(/^(?:apple|samsung|dyson)\s+/i, '')
+    .trim();
 }
 
 interface CrmFuseCandidate {
@@ -585,6 +810,7 @@ interface CrmFuseCandidate {
   searchLabel: string;
   rawRepresentativeName: string;
   storageToken: string;
+  tokensSignature: string;
   modelTokens: string[];
   primaryProductId: string;
   allProductIds: string[];
@@ -593,6 +819,26 @@ interface CrmFuseCandidate {
   ourCost: number | null;
   inStockQty: number;
 }
+
+interface IndexedCrmMarketCatalog {
+  exactMap: Map<string, CrmFuseCandidate>;
+  byStorageAndSigMap: Map<string, CrmFuseCandidate[]>;
+  bySigMap: Map<string, CrmFuseCandidate[]>;
+  bucketFuseCache: Map<string, Fuse<CrmFuseCandidate>>;
+  fuzzyHitsCache: Map<string, CrmFuseCandidate[]>;
+}
+
+const BUCKET_FUSE_OPTIONS = {
+  keys: [
+    { name: 'searchLabel', weight: 2.0 },
+    { name: 'rawRepresentativeName', weight: 1.2 },
+  ],
+  threshold: 0.3,
+  ignoreLocation: true,
+  includeScore: true,
+};
+
+const crmCatalogIndexCache = new WeakMap<StockListResponse, IndexedCrmMarketCatalog>();
 
 function extractCriticalModelTokens(cleanLabel: string): string[] {
   const critical: string[] = [];
@@ -624,29 +870,10 @@ function extractCriticalModelTokens(cleanLabel: string): string[] {
   return Array.from(new Set(critical)).sort();
 }
 
-/**
- * Сопоставляет нормализованные позиции рынка с реальным каталогом склада CRM с помощью `Fuse.js`
- * и рассчитывает отклонение от минимальной цены конкурента и маржу от лучшего закупа.
- */
-export function matchMarketItemsWithCrmCatalog(
-  marketItems: MarketPriceItem[],
-  stockData: StockListResponse | undefined,
-): EnrichedMarketComparisonRow[] {
-  if (!stockData || stockData.products.length === 0) {
-    return marketItems.map((item) => ({
-      ...item,
-      resolvedTitle:
-        item.displayName || (item.storage ? `${item.model} ${item.storage}` : item.model),
-      crmMatch: null,
-      ourPrice: null,
-      inStockQty: 0,
-      diffVsMinCompetitorRub: null,
-      estimatedMarginRub: null,
-      estimatedMarginPct: null,
-    }));
-  }
+function getOrBuildCrmMarketIndex(stockData: StockListResponse): IndexedCrmMarketCatalog {
+  const cached = crmCatalogIndexCache.get(stockData);
+  if (cached) return cached;
 
-  // Считаем реальный остаток по каждому productId (только новые товары в наличии или резерве)
   const qtyByProductId = new Map<string, number>();
   const unitIdsByProductId = new Map<string, string[]>();
   const livePriceByProductId = new Map<string, number>();
@@ -666,7 +893,6 @@ export function matchMarketItemsWithCrmCatalog(
     }
   }
 
-  // Группируем цветовые вариации одной и той же новой модели+памяти в CRM
   const groupedCandidates = new Map<string, CrmFuseCandidate>();
 
   for (const prod of stockData.products) {
@@ -693,17 +919,18 @@ export function matchMarketItemsWithCrmCatalog(
     const prodUnits = unitIdsByProductId.get(prod.id) ?? [];
     const effectivePrice =
       prod.price > 0 ? prod.price : (livePriceByProductId.get(prod.id) ?? 0);
-    // Все отслеживаемые новые устройства (iPhone, AirPods, Watch, iPad, MacBook, Samsung, Dyson) стоят от 5 000 ₽
     if (effectivePrice < 5_000) continue;
 
     const existing = groupedCandidates.get(groupKey);
     if (!existing) {
+      const modelTokens = extractCriticalModelTokens(cleanLabel);
       groupedCandidates.set(groupKey, {
         groupKey,
         searchLabel: cleanLabel,
         rawRepresentativeName: prod.name,
         storageToken,
-        modelTokens: extractCriticalModelTokens(cleanLabel),
+        modelTokens,
+        tokensSignature: modelTokens.join('|'),
         primaryProductId: prod.id,
         allProductIds: [prod.id],
         inStockUnitIds: [...prodUnits],
@@ -715,7 +942,6 @@ export function matchMarketItemsWithCrmCatalog(
       existing.allProductIds.push(prod.id);
       existing.inStockUnitIds.push(...prodUnits);
       existing.inStockQty += prodQty;
-      // Если текущая вариация есть в наличии, берём её цену как основную витринную
       if (prodQty > 0 && (existing.inStockQty === prodQty || effectivePrice < existing.ourPrice)) {
         existing.primaryProductId = prod.id;
         existing.ourPrice = effectivePrice;
@@ -725,48 +951,124 @@ export function matchMarketItemsWithCrmCatalog(
   }
 
   const candidateList = Array.from(groupedCandidates.values());
-  const fuse = new Fuse(candidateList, {
-    keys: [
-      { name: 'searchLabel', weight: 2.0 },
-      { name: 'rawRepresentativeName', weight: 1.2 },
-    ],
-    threshold: 0.3,
-    ignoreLocation: true,
-    includeScore: true,
-  });
+  const exactMap = new Map<string, CrmFuseCandidate>();
+  const byStorageAndSigMap = new Map<string, CrmFuseCandidate[]>();
+  const bySigMap = new Map<string, CrmFuseCandidate[]>();
+
+  for (const cand of candidateList) {
+    const stUpper = cand.storageToken.toUpperCase();
+    exactMap.set(`${cand.searchLabel}::${stUpper}`, cand);
+    const noBrand = stripLeadingBrandPrefix(cand.searchLabel);
+    if (noBrand && !exactMap.has(`${noBrand}::${stUpper}`)) {
+      exactMap.set(`${noBrand}::${stUpper}`, cand);
+    }
+
+    const bucketKey = `${stUpper}::${cand.tokensSignature}`;
+    const arr = byStorageAndSigMap.get(bucketKey);
+    if (arr) arr.push(cand);
+    else byStorageAndSigMap.set(bucketKey, [cand]);
+
+    const sigArr = bySigMap.get(cand.tokensSignature);
+    if (sigArr) sigArr.push(cand);
+    else bySigMap.set(cand.tokensSignature, [cand]);
+  }
+
+  const built: IndexedCrmMarketCatalog = {
+    exactMap,
+    byStorageAndSigMap,
+    bySigMap,
+    bucketFuseCache: new Map(),
+    fuzzyHitsCache: new Map(),
+  };
+  crmCatalogIndexCache.set(stockData, built);
+  return built;
+}
+
+/**
+ * Мгновенно сопоставляет нормализованные позиции рынка с каталогом склада CRM:
+ * сначала O(1) точное совпадение по хэш-таблице (без нагрузки на CPU), затем Fuse.js только для оставшихся позиций.
+ */
+export function matchMarketItemsWithCrmCatalog(
+  marketItems: MarketPriceItem[],
+  stockData: StockListResponse | undefined,
+): EnrichedMarketComparisonRow[] {
+  if (!stockData || stockData.products.length === 0) {
+    return marketItems.map((item) => ({
+      ...item,
+      resolvedTitle:
+        item.displayName || (item.storage ? `${item.model} ${item.storage}` : item.model),
+      crmMatch: null,
+      ourPrice: null,
+      inStockQty: 0,
+      diffVsMinCompetitorRub: null,
+      estimatedMarginRub: null,
+      estimatedMarginPct: null,
+    }));
+  }
+
+  const {
+    exactMap,
+    byStorageAndSigMap,
+    bySigMap,
+    bucketFuseCache,
+    fuzzyHitsCache,
+  } = getOrBuildCrmMarketIndex(stockData);
 
   return marketItems.map((item) => {
     const resolvedTitle =
       item.displayName || (item.storage ? `${item.model} ${item.storage}` : item.model);
     const targetStorage = canonicalizeStorageToken(`${item.model} ${item.storage}`);
+    const targetStorageUpper = targetStorage.toUpperCase();
     const targetClean = stripColorAndNoiseForMatching(`${item.brand} ${resolvedTitle}`);
+    const targetNoBrand = stripLeadingBrandPrefix(targetClean);
     const targetTokens = extractCriticalModelTokens(targetClean);
+    const targetSig = targetTokens.join('|');
+    const refMarketPrice = item.minCompetitorPrice ?? item.bestSupplierPrice ?? null;
+
+    const isPricePlausible = (cand: CrmFuseCandidate): boolean =>
+      !(refMarketPrice != null && refMarketPrice > 0 && cand.ourPrice < refMarketPrice * 0.35);
 
     let bestCandidate: CrmFuseCandidate | null = null;
 
-    // Поиск через Fuse.js со строгой верификацией памяти и модификаторов (Pro / Pro Max / Plus / Ultra / ANC)
-    const hits = fuse.search(targetClean);
-    for (const hit of hits) {
-      const cand = hit.item;
-      if (targetStorage && cand.storageToken && targetStorage !== cand.storageToken) {
-        continue;
-      }
-      if (targetStorage && !cand.storageToken) {
-        continue;
-      }
-      // Проверяем совпадение ключевых маркеров поколения и модификации (чтобы iPhone 16 Pro не склеился с 16 Pro Max)
-      const sameTokens =
-        targetTokens.length === cand.modelTokens.length &&
-        targetTokens.every((t, i) => t === cand.modelTokens[i]);
-      if (!sameTokens) continue;
+    // 1. O(1) быстрый путь по хэш-таблице (без запуска Fuse.js)
+    const directHit =
+      exactMap.get(`${targetClean}::${targetStorageUpper}`) ??
+      exactMap.get(`${targetNoBrand}::${targetStorageUpper}`) ??
+      null;
 
-      const refMarketPrice = item.minCompetitorPrice ?? item.bestSupplierPrice ?? null;
-      if (refMarketPrice != null && refMarketPrice > 0 && cand.ourPrice < refMarketPrice * 0.35) {
-        continue;
-      }
+    if (
+      directHit &&
+      directHit.tokensSignature === targetSig &&
+      isPricePlausible(directHit)
+    ) {
+      bestCandidate = directHit;
+    } else {
+      // 2. Узкий бакетный Fuse.js ТОЛЬКО внутри совпадающей корзины (память + сигнатура модели)
+      const bucketKey = targetStorage ? `${targetStorageUpper}::${targetSig}` : `*::${targetSig}`;
+      const bucket = targetStorage
+        ? byStorageAndSigMap.get(`${targetStorageUpper}::${targetSig}`)
+        : bySigMap.get(targetSig);
 
-      bestCandidate = cand;
-      break;
+      if (bucket && bucket.length > 0) {
+        const hitCacheKey = `${bucketKey}::${targetClean}`;
+        let rankedCandidates = fuzzyHitsCache.get(hitCacheKey);
+        if (!rankedCandidates) {
+          let bucketFuse = bucketFuseCache.get(bucketKey);
+          if (!bucketFuse) {
+            bucketFuse = new Fuse(bucket, BUCKET_FUSE_OPTIONS);
+            bucketFuseCache.set(bucketKey, bucketFuse);
+          }
+          rankedCandidates = bucketFuse.search(targetClean).map((h) => h.item);
+          fuzzyHitsCache.set(hitCacheKey, rankedCandidates);
+        }
+
+        for (const cand of rankedCandidates) {
+          if (isPricePlausible(cand)) {
+            bestCandidate = cand;
+            break;
+          }
+        }
+      }
     }
 
     const crmMatch: MatchedCrmCatalogProduct | null = bestCandidate
@@ -819,10 +1121,6 @@ export interface UpdateMatchedMarketPriceInput {
   newPrice: number;
 }
 
-/**
- * Обновляет розничную цену у существующего товара (и его новых складских экземпляров) в CRM без пересоздания
- * и запускает фоновую синхронизацию цены с сайтом WooCommerce.
- */
 export async function updateMatchedCrmProductPrice(
   input: UpdateMatchedMarketPriceInput,
   staff: StaffProfile,
@@ -848,6 +1146,7 @@ export async function updateMatchedCrmProductPrice(
     .from('products')
     .update({ price: cleanPrice })
     .in('id', uniqueProductIds);
+
   if (prodErr) {
     throw mapBackendError(prodErr, 'products');
   }
@@ -877,6 +1176,7 @@ export function useMarketPricesQuery(enabled = true) {
     queryFn: fetchMarketPrices,
     enabled,
     staleTime: 60_000,
+    placeholderData: (prev) => prev ?? loadCachedMarketSnapshot() ?? keepPreviousData(prev),
   });
 }
 
@@ -918,7 +1218,6 @@ export function computePresetCompetitorMinus500(minCompetitorPrice: number): num
 }
 
 export function computePresetCostPlus10Pct(bestSupplierPrice: number): number {
-  // Округляем до красивых десятков рублей (например, 92 900 * 1.10 = 102 190 ₽)
   return Math.max(100, Math.round((bestSupplierPrice * 1.1) / 10) * 10);
 }
 
@@ -953,11 +1252,6 @@ function stripStorageForFamilyKey(cleanText: string): string {
     .trim();
 }
 
-/**
- * Находит для вводимой или отсканированной в приёмке модели (`modelName` + `storage`)
- * точный рыночный ориентир из Мониторинга цен (лучший закуп поставщика и минимальную цену конкурента)
- * со строгой защитой от склеивания `Pro` vs `Pro Max`, `15` vs `16`, `Buds3` vs `Buds4`.
- */
 export function findMarketBenchmarkForReceiving(params: {
   modelName: string;
   storage?: string | null;
@@ -1045,7 +1339,6 @@ export function findMarketBenchmarkForReceiving(params: {
     chosen = exactStorageHit;
   }
 
-  // Собираем все объёмы памяти этой же базовой модели (для переключения чипсов памяти в 1 клик)
   const chosenFamilyKey = chosen.familyClean;
   const siblingMap = new Map<
     string,

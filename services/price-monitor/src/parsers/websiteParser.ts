@@ -573,6 +573,7 @@ export async function parseWebsiteSource(
       for (const { fullUrl, html } of htmlBatch) {
         if (!html) continue;
         anyResponseOk = true;
+        await new Promise<void>((resolve) => setImmediate(resolve));
         for (const offer of parseWebsiteCatalogHtml(html, fullUrl, source, role)) {
           registerOffer(mergedByKey, offer);
         }

@@ -74,6 +74,7 @@
 	handle @price_monitor {
 		reverse_proxy icase-price-monitor:4090 {
 			transport http {
+				dial_timeout 3s
 				read_timeout 90s
 				write_timeout 90s
 			}

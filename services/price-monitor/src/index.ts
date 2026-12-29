@@ -366,6 +366,15 @@ export function sanitizeMarketSnapshot(snapshot: MarketPricesSnapshot): MarketPr
   };
 }
 
+interface SnapshotRamCacheEntry {
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  sanitized: MarketPricesSnapshot;
+}
+
+const snapshotRamCache = new Map<string, SnapshotRamCacheEntry>();
+
 export function readExistingMarketPricesSnapshot(
   outputPath = OUTPUT_JSON_PATH,
 ): MarketPricesSnapshot | null {
@@ -377,10 +386,22 @@ export function readExistingMarketPricesSnapshot(
   for (const filePath of candidates) {
     try {
       if (!filePath || !fs.existsSync(filePath)) continue;
+      const stat = fs.statSync(filePath);
+      const cached = snapshotRamCache.get(filePath);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        return cached.sanitized;
+      }
       const raw = fs.readFileSync(filePath, 'utf-8');
       const parsed = JSON.parse(raw) as MarketPricesSnapshot;
       if (parsed && Array.isArray(parsed.items)) {
-        return sanitizeMarketSnapshot(parsed);
+        const sanitized = sanitizeMarketSnapshot(parsed);
+        snapshotRamCache.set(filePath, {
+          filePath,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          sanitized,
+        });
+        return sanitized;
       }
     } catch {
       // try next candidate

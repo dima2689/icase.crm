@@ -322,7 +322,7 @@ export function SourcesManagerModal({
             color={liveWorkerConnected ? 'teal' : 'gray'}
             leftSection={liveWorkerConnected ? <CheckCircle2 size={11} /> : undefined}
           >
-            {liveWorkerConnected ? 'Воркер :4090 активен' : 'Режим JSON-снимка'}
+            {liveWorkerConnected ? 'Сервис парсинга активен' : 'Режим JSON-снимка'}
           </Badge>
         </Group>
       }
@@ -335,7 +335,7 @@ export function SourcesManagerModal({
         {!liveWorkerConnected && (
           <Alert color="blue" variant="light" py="xs" icon={<Info size={16} />}>
             <Text size="xs">
-              Сейчас отображается готовый снимок <code>/data/market-prices.json</code>. Включение и отключение источников сразу пересчитывает таблицу в CRM; для запуска живого парсинга новых каналов поднимите <code>services/price-monitor</code> на порту <code>4090</code>.
+              Сейчас отображается сохранённый снимок прайсов сервера. Включение и отключение источников сразу пересчитывает таблицу сравнения в CRM; сбор новых каналов выполнится автоматически, как только фоновый сервис парсинга выйдет на связь.
             </Text>
           </Alert>
         )}

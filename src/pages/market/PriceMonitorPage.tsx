@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   ActionIcon,
@@ -25,6 +25,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
+  AlertCircle,
   AlertTriangle,
   Check,
   ChevronDown,
@@ -41,6 +42,9 @@ import {
 import { useStockList } from '../../api/stock';
 import type { PendingPriceMonitorReceiveDraft, StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
+import { usePersistedState } from '../../hooks/usePersistedState';
+import { useResponsive } from '../../hooks/useResponsive';
 import {
   computePresetCompetitorMinus500,
   computePresetCostPlus10Pct,
@@ -52,8 +56,6 @@ import {
   type EnrichedMarketComparisonRow,
   type MarketBrandFilter,
 } from '../../services/marketPricesService';
-import { usePersistedState } from '../../hooks/usePersistedState';
-import { useResponsive } from '../../hooks/useResponsive';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { buildLayoutVariants, convertKeyboardLayout } from '../../utils/search';
 import { SourcesManagerModal } from './SourcesManagerModal';
@@ -114,42 +116,51 @@ function RepriceActionPopover({
   if (!row.crmMatch) {
     if (canEditPrice && onStartReceive) {
       return (
-        <Tooltip
-          label="Создать модель и сразу открыть приёмку с лучшим закупом поставщика и рекомендуемой розницей"
-          withArrow
+        <Button
+          type="button"
+          size="compact-xs"
+          variant="light"
+          color="teal"
+          leftSection={<PackagePlus size={12} />}
+          onClick={() =>
+            onStartReceive({
+              modelQuery: row.resolvedTitle,
+              productId: null,
+              suggestedPurchasePrice: row.bestSupplierPrice,
+              suggestedRetailPrice: suggestedRetailForNew,
+              suggestedSupplierName: row.bestSupplierName || null,
+            })
+          }
         >
-          <Button
-            type="button"
-            size="compact-xs"
-            variant="light"
-            color="teal"
-            leftSection={<PackagePlus size={12} />}
-            onClick={() =>
-              onStartReceive({
-                modelQuery: row.resolvedTitle,
-                productId: null,
-                suggestedPurchasePrice: row.bestSupplierPrice,
-                suggestedRetailPrice: suggestedRetailForNew,
-                suggestedSupplierName: row.bestSupplierName || null,
-              })
-            }
-          >
-            + Принять в CRM
-          </Button>
-        </Tooltip>
+          + Принять в CRM
+        </Button>
       );
     }
     return (
-      <Tooltip label="Модель ещё не создана в каталоге склада CRM" withArrow>
-        <Button size="compact-xs" variant="subtle" color="gray" disabled>
-          Нет в CRM
-        </Button>
-      </Tooltip>
+      <Button size="compact-xs" variant="subtle" color="gray" disabled>
+        Нет в CRM
+      </Button>
     );
   }
 
   if (!canEditPrice) {
     return null;
+  }
+
+  // Ленивое монтирование FloatingUI/Popover только для открытой строки (ноль лишней нагрузки на CPU при открытии вкладки)
+  if (!opened) {
+    return (
+      <Button
+        type="button"
+        size="compact-xs"
+        variant="light"
+        color="blue"
+        leftSection={<Pencil size={12} />}
+        onClick={() => handleOpenChange(true)}
+      >
+        Изменить цену
+      </Button>
+    );
   }
 
   const presetCompMinus500 =
@@ -189,7 +200,7 @@ function RepriceActionPopover({
           variant="light"
           color="blue"
           leftSection={<Pencil size={12} />}
-          onClick={() => handleOpenChange(!opened)}
+          onClick={() => handleOpenChange(false)}
         >
           Изменить цену
         </Button>
@@ -293,7 +304,12 @@ function RepriceActionPopover({
                   c={previewMargin < 5000 ? 'orange.8' : 'teal.8'}
                   className="tabular-nums"
                 >
-                  Расчётная маржа: <b>{previewMargin >= 0 ? `+${formatMoney(previewMargin)}` : formatMoney(previewMargin)}</b>
+                  Расчётная маржа:{' '}
+                  <b>
+                    {previewMargin >= 0
+                      ? `+${formatMoney(previewMargin)}`
+                      : formatMoney(previewMargin)}
+                  </b>
                 </Text>
               )}
             </Stack>
@@ -341,6 +357,43 @@ function SupplierBreakdownPopover({ row }: { row: EnrichedMarketComparisonRow })
     );
   }
 
+  const triggerElement = (
+    <Box
+      role="button"
+      tabIndex={0}
+      onClick={() => setOpened((o) => !o)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setOpened((o) => !o);
+        }
+      }}
+      style={{ cursor: 'pointer', display: 'inline-block' }}
+    >
+      <Group gap={5} wrap="nowrap" align="center">
+        <Text size="sm" fw={700} c="dark.9" className="tabular-nums">
+          {formatMoney(row.bestSupplierPrice)}
+        </Text>
+        <ChevronDown size={13} color="#64748B" />
+      </Group>
+      <Group gap={4} mt={2} wrap="wrap">
+        <Badge size="xs" variant="light" color="indigo">
+          {row.bestSupplierName}
+        </Badge>
+        {row.suppliers.length > 1 && (
+          <Text size="10px" c="dimmed" className="tabular-nums">
+            +{row.suppliers.length - 1} кан.
+          </Text>
+        )}
+      </Group>
+    </Box>
+  );
+
+  // Ленивое монтирование Popover только при клике пользователя
+  if (!opened) {
+    return triggerElement;
+  }
+
   return (
     <Popover
       opened={opened}
@@ -350,37 +403,7 @@ function SupplierBreakdownPopover({ row }: { row: EnrichedMarketComparisonRow })
       shadow="md"
       withArrow
     >
-      <Popover.Target>
-        <Box
-          role="button"
-          tabIndex={0}
-          onClick={() => setOpened((o) => !o)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setOpened((o) => !o);
-            }
-          }}
-          style={{ cursor: 'pointer', display: 'inline-block' }}
-        >
-          <Group gap={5} wrap="nowrap" align="center">
-            <Text size="sm" fw={700} c="dark.9" className="tabular-nums">
-              {formatMoney(row.bestSupplierPrice)}
-            </Text>
-            <ChevronDown size={13} color="#64748B" />
-          </Group>
-          <Group gap={4} mt={2} wrap="wrap">
-            <Badge size="xs" variant="light" color="indigo">
-              {row.bestSupplierName}
-            </Badge>
-            {row.suppliers.length > 1 && (
-              <Text size="10px" c="dimmed" className="tabular-nums">
-                +{row.suppliers.length - 1} кан.
-              </Text>
-            )}
-          </Group>
-        </Box>
-      </Popover.Target>
+      <Popover.Target>{triggerElement}</Popover.Target>
 
       <Popover.Dropdown p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
         <Stack gap={6}>
@@ -450,10 +473,23 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
       : instantMarketQuery !== null && instantMarketQuery === searchQuery
         ? instantMarketQuery
         : debouncedMarketQuery;
-  const [brandFilter, setBrandFilter] = usePersistedState<MarketBrandFilter>('crm_page_market_brand', 'all');
-  const [onlyMoreExpensive, setOnlyMoreExpensive] = usePersistedState<boolean>('crm_page_market_more_expensive', false);
-  const [onlyInStock, setOnlyInStock] = usePersistedState<boolean>('crm_page_market_in_stock', false);
-  const [onlyLowMargin, setOnlyLowMargin] = usePersistedState<boolean>('crm_page_market_low_margin', false);
+
+  const [brandFilter, setBrandFilter] = usePersistedState<MarketBrandFilter>(
+    'crm_page_market_brand',
+    'all',
+  );
+  const [onlyMoreExpensive, setOnlyMoreExpensive] = usePersistedState<boolean>(
+    'crm_page_market_more_expensive',
+    false,
+  );
+  const [onlyInStock, setOnlyInStock] = usePersistedState<boolean>(
+    'crm_page_market_in_stock',
+    false,
+  );
+  const [onlyLowMargin, setOnlyLowMargin] = usePersistedState<boolean>(
+    'crm_page_market_low_margin',
+    false,
+  );
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [showStaticFallbackHint, setShowStaticFallbackHint] = useState(false);
 
@@ -463,6 +499,30 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
   const updatePriceMutation = useUpdateMarketCrmPriceMutation(staff);
 
   const payload = marketQuery.data;
+  const deferredStockData = useDeferredValue(stockQuery.data);
+  const deferredMarketItems = useDeferredValue(payload?.items);
+
+  // Автоматически скрываем информационную плашку статического снимка, как только воркер на связи
+  useEffect(() => {
+    if (payload?.liveWorkerConnected) {
+      setShowStaticFallbackHint(false);
+    }
+  }, [payload?.liveWorkerConnected]);
+
+  const defaultBatchSize = isMobile ? 24 : 48;
+  const [visibleRowsCount, setVisibleRowsCount] = useState(defaultBatchSize);
+
+  useEffect(() => {
+    setVisibleRowsCount(isMobile ? 24 : 48);
+  }, [
+    isMobile,
+    brandFilter,
+    onlyMoreExpensive,
+    onlyInStock,
+    onlyLowMargin,
+    effectiveMarketQuery,
+  ]);
+
   const configuredSources = payload?.sources ?? DEFAULT_MARKET_SOURCES;
   const sourcesStatus = payload?.sourcesStatus ?? [];
   const totalSourcesCount =
@@ -475,8 +535,8 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
   );
 
   const enrichedRows = useMemo(
-    () => matchMarketItemsWithCrmCatalog(payload?.items ?? [], stockQuery.data),
-    [payload?.items, stockQuery.data],
+    () => matchMarketItemsWithCrmCatalog(deferredMarketItems ?? [], deferredStockData),
+    [deferredMarketItems, deferredStockData],
   );
 
   const kpiSummary = useMemo(() => {
@@ -509,7 +569,6 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
     };
   }, [enrichedRows]);
 
-  const [visibleRowsCount, setVisibleRowsCount] = useState(60);
   const { filteredRows, correctedQuery } = useMemo(() => {
     let list = enrichedRows;
 
@@ -553,7 +612,8 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
       if (layoutMatches.length > 0) {
         return {
           filteredRows: layoutMatches,
-          correctedQuery: converted && converted.toLowerCase() !== q.toLowerCase() ? converted : v,
+          correctedQuery:
+            converted && converted.toLowerCase() !== q.toLowerCase() ? converted : v,
         };
       }
     }
@@ -565,7 +625,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
     onlyMoreExpensive,
     onlyInStock,
     onlyLowMargin,
-    searchQuery,
+    effectiveMarketQuery,
   ]);
 
   if (!hasPageAccess) {
@@ -580,9 +640,9 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
         notifications.show({
           id: 'market-refresh-toast',
           color: 'blue',
-          title: 'Загружен снимок market-prices.json',
+          title: 'Загружен сохранённый снимок цен',
           message:
-            'Локальный воркер парсинга (:4090) не запущен — данные перечитаны из статического JSON-снимка.',
+            'Сервис фонового парсинга временно недоступен — таблица обновлена из последнего снимка сервера.',
         });
       } else {
         notifications.show({
@@ -595,8 +655,8 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
     } catch (err) {
       notifications.show({
         color: 'red',
-        title: 'Ошибка обновления прайсов',
-        message: err instanceof Error ? err.message : 'Не удалось обновить данные мониторинга',
+        title: 'Не удалось запустить обновление прайсов',
+        message: err instanceof Error ? err.message : 'Проверьте соединение и повторите попытку',
       });
     }
   };
@@ -634,7 +694,9 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
         price: row.competitors?.[comp.id],
         detail: row.competitorDetails?.[comp.id],
       }))
-      .filter((e): e is typeof e & { price: number } => typeof e.price === 'number' && e.price > 0);
+      .filter(
+        (e): e is typeof e & { price: number } => typeof e.price === 'number' && e.price > 0,
+      );
 
     if (entries.length === 0) {
       return (
@@ -783,7 +845,10 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
   return (
     <Stack gap="md" className="crm-page-shell">
       {/* 1. Шапка и статусы источников */}
-      <Paper p={{ base: 'sm', md: 'md' }} style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+      <Paper
+        p={{ base: 'sm', md: 'md' }}
+        style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
+      >
         <Group justify="space-between" align="center" wrap="wrap" gap="sm">
           <Box style={{ minWidth: 0 }}>
             <Group gap="xs" align="center" wrap="wrap">
@@ -799,7 +864,8 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={4}>
-              Сравнение лучшего оптового закупа (Горбушка / ТГ-каналы), актуальных скидочных цен конкурентов Нижнего Новгорода и розничных цен нашего склада CRM.
+              Сравнение лучшего оптового закупа (Горбушка / ТГ-каналы), актуальных скидочных цен
+              конкурентов Нижнего Новгорода и розничных цен нашего склада CRM.
             </Text>
           </Box>
 
@@ -832,7 +898,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
               loading={refreshMutation.isPending}
               onClick={() => void handleRefreshPrices()}
             >
-              Обновить прайсы
+              {refreshMutation.isPending ? 'Сбор прайсов…' : 'Обновить прайсы'}
             </Button>
           </Group>
         </Group>
@@ -848,8 +914,34 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
             onClose={() => setShowStaticFallbackHint(false)}
           >
             <Text size="xs">
-              Локальный HTTP-воркер парсера (<code>:4090</code>) сейчас не активен — показан последний сохранённый снимок <code>/data/market-prices.json</code>. Для живого парсинга по кнопке запустите <code>cd services/price-monitor &amp;&amp; npm run serve</code> на сервере.
+              Отображается последний сохранённый снимок цен сервера. Фоновый сервис парсинга сейчас
+              недоступен или перезапускается — сравнение цен и переоценка товаров в CRM работают в
+              штатном режиме.
             </Text>
+          </Alert>
+        )}
+
+        {marketQuery.isError && (
+          <Alert
+            mt="sm"
+            py="xs"
+            color="red"
+            variant="light"
+            icon={<AlertCircle size={16} />}
+          >
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Text size="xs">
+                Не удалось загрузить свежие данные мониторинга (проверьте интернет или VPN).
+              </Text>
+              <Button
+                size="compact-xs"
+                color="red"
+                variant="light"
+                onClick={() => void marketQuery.refetch()}
+              >
+                Повторить
+              </Button>
+            </Group>
           </Alert>
         )}
       </Paper>
@@ -918,7 +1010,10 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
       </SimpleGrid>
 
       {/* 2. Панель фильтров */}
-      <Paper p={{ base: 'sm', md: 'md' }} style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+      <Paper
+        p={{ base: 'sm', md: 'md' }}
+        style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}
+      >
         <Stack gap="sm">
           <Group gap="sm" wrap="wrap" align="center">
             <TextInput
@@ -1010,171 +1105,55 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
         </Stack>
       </Paper>
 
-      {/* 3. Таблица сравнения (десктоп) / Адаптивные карточки (375px мобильный) */}
-      {marketQuery.isLoading ? (
-        <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Stack gap="sm">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <Skeleton key={idx} height={52} radius="sm" />
-            ))}
-          </Stack>
-        </Paper>
-      ) : filteredRows.length === 0 ? (
-        <Paper p="xl" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
-          <Stack align="center" gap="xs">
-            <AlertTriangle size={28} color="#94A3B8" />
-            <Text size="sm" fw={600} ta="center">
-              По выбранным фильтрам позиции не найдены
-            </Text>
-            <Button
-              size="xs"
-              variant="light"
-              onClick={() => {
-                setSearchQuery('');
-                setBrandFilter('all');
-                setOnlyMoreExpensive(false);
-                setOnlyInStock(false);
-                setOnlyLowMargin(false);
-              }}
-            >
-              Сбросить все фильтры
-            </Button>
-          </Stack>
-        </Paper>
-      ) : isMobile ? (
-        <Stack gap="sm">
-          {filteredRows.slice(0, visibleRowsCount).map((row) => {
-            const isOverpriced =
-              row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
-            return (
-              <Paper
-                key={row.normalizedKey}
-                p="sm"
-                style={{
-                  backgroundColor: '#FFFFFF',
-                  border: `1px solid ${isOverpriced ? '#FECACA' : '#E2E8F0'}`,
+      {/* 3. Таблица сравнения (десктоп) / Адаптивные карточки (мобильный) */}
+      <CrmErrorBoundary compact sectionTitle="Таблица мониторинга цен">
+        {marketQuery.isLoading && !payload ? (
+          <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+            <Stack gap="sm">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <Skeleton key={idx} height={52} radius="sm" />
+              ))}
+            </Stack>
+          </Paper>
+        ) : filteredRows.length === 0 ? (
+          <Paper p="xl" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+            <Stack align="center" gap="xs">
+              <AlertTriangle size={28} color="#94A3B8" />
+              <Text size="sm" fw={600} ta="center">
+                По выбранным фильтрам позиции не найдены
+              </Text>
+              <Button
+                size="xs"
+                variant="light"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBrandFilter('all');
+                  setOnlyMoreExpensive(false);
+                  setOnlyInStock(false);
+                  setOnlyLowMargin(false);
                 }}
               >
-                <Stack gap="xs">
-                  <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
-                    <Box style={{ minWidth: 0, flex: 1 }}>
-                      <Group gap={6} wrap="wrap" align="center">
-                        <Text size="sm" fw={700}>
-                          {row.model}
-                        </Text>
-                        {row.storage && (
-                          <Badge size="xs" variant="light" color="blue">
-                            {row.storage}
-                          </Badge>
-                        )}
-                      </Group>
-                      <Group gap={6} mt={3} wrap="wrap">
-                        <Text size="11px" c="dimmed">
-                          {row.brand}
-                        </Text>
-                        {row.inStockQty > 0 ? (
-                          <Badge size="xs" variant="light" color="teal" className="tabular-nums">
-                            На складе: {row.inStockQty} шт.
-                          </Badge>
-                        ) : row.crmMatch ? (
-                          <Badge size="xs" variant="outline" color="gray">
-                            0 шт.
-                          </Badge>
-                        ) : null}
-                      </Group>
-                    </Box>
-
-                    <RepriceActionPopover
-                      row={row}
-                      canEditPrice={canEditPrice}
-                      isSaving={updatePriceMutation.isPending}
-                      onApplyPrice={handleApplyNewCrmPrice}
-                      onStartReceive={onStartReceiveFromMarket}
-                    />
-                  </Group>
-
-                  <SimpleGrid cols={2} spacing="xs">
-                    <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                      <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={2}>
-                        Лучший закуп
-                      </Text>
-                      <SupplierBreakdownPopover row={row} />
-                    </Paper>
-
-                    <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                      <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={2}>
-                        Наша цена и маржа
-                      </Text>
-                      {renderOurPriceBlock(row)}
-                      {row.estimatedMarginRub != null && (
-                        <Text
-                          size="11px"
-                          mt={3}
-                          fw={600}
-                          c={row.estimatedMarginRub < 5000 ? 'orange.8' : 'teal.8'}
-                          className="tabular-nums"
-                        >
-                          Маржа: {row.estimatedMarginRub >= 0 ? '+' : ''}
-                          {formatMoney(row.estimatedMarginRub)}
-                          {row.estimatedMarginPct != null
-                            ? ` (${row.estimatedMarginPct.toFixed(1)}%)`
-                            : ''}
-                        </Text>
-                      )}
-                    </Paper>
-                  </SimpleGrid>
-
-                  <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                    <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={4}>
-                      Цены конкурентов
-                    </Text>
-                    {renderCompetitorsBlock(row)}
-                  </Paper>
-                </Stack>
-              </Paper>
-            );
-          })}
-          {filteredRows.length > visibleRowsCount && (
-            <Button
-              variant="light"
-              color="gray"
-              size="xs"
-              fullWidth
-              onClick={() => setVisibleRowsCount((prev) => prev + 60)}
-            >
-              Показать ещё ({Math.min(60, filteredRows.length - visibleRowsCount)} из{' '}
-              {filteredRows.length - visibleRowsCount})
-            </Button>
-          )}
-        </Stack>
-      ) : (
-        <Paper style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', overflow: 'hidden' }}>
-          <ScrollArea>
-            <Table verticalSpacing="xs" horizontalSpacing="md" highlightOnHover>
-              <Table.Thead style={{ backgroundColor: '#F8FAFC' }}>
-                <Table.Tr>
-                  <Table.Th>Модель и память</Table.Th>
-                  <Table.Th>Лучший закуп</Table.Th>
-                  <Table.Th miw={220}>Конкуренты</Table.Th>
-                  <Table.Th>Наша цена (CRM)</Table.Th>
-                  <Table.Th>Расчётная маржа</Table.Th>
-                  <Table.Th ta="right">Действие</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {filteredRows.slice(0, visibleRowsCount).map((row) => {
-                  const isOverpriced =
-                    row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
-                  return (
-                    <Table.Tr
-                      key={row.normalizedKey}
-                      style={
-                        isOverpriced
-                          ? { backgroundColor: 'rgba(254, 242, 242, 0.45)' }
-                          : undefined
-                      }
-                    >
-                      <Table.Td>
+                Сбросить все фильтры
+              </Button>
+            </Stack>
+          </Paper>
+        ) : isMobile ? (
+          <Stack gap="sm">
+            {filteredRows.slice(0, visibleRowsCount).map((row) => {
+              const isOverpriced =
+                row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
+              return (
+                <Paper
+                  key={row.normalizedKey}
+                  p="sm"
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    border: `1px solid ${isOverpriced ? '#FECACA' : '#E2E8F0'}`,
+                  }}
+                >
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                      <Box style={{ minWidth: 0, flex: 1 }}>
                         <Group gap={6} wrap="wrap" align="center">
                           <Text size="sm" fw={700}>
                             {row.model}
@@ -1188,67 +1167,187 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
                         <Group gap={6} mt={3} wrap="wrap">
                           <Text size="11px" c="dimmed">
                             {row.brand}
-                            {row.category && row.category !== row.brand
-                              ? ` · ${row.category}`
-                              : ''}
                           </Text>
                           {row.inStockQty > 0 ? (
-                            <Badge
-                              size="xs"
-                              variant="light"
-                              color="teal"
-                              className="tabular-nums"
-                            >
-                              В наличии: {row.inStockQty} шт.
+                            <Badge size="xs" variant="light" color="teal" className="tabular-nums">
+                              На складе: {row.inStockQty} шт.
                             </Badge>
                           ) : row.crmMatch ? (
                             <Badge size="xs" variant="outline" color="gray">
-                              Нет в наличии
+                              0 шт.
                             </Badge>
                           ) : null}
                         </Group>
-                      </Table.Td>
+                      </Box>
 
-                      <Table.Td>
+                      <RepriceActionPopover
+                        row={row}
+                        canEditPrice={canEditPrice}
+                        isSaving={updatePriceMutation.isPending}
+                        onApplyPrice={handleApplyNewCrmPrice}
+                        onStartReceive={onStartReceiveFromMarket}
+                      />
+                    </Group>
+
+                    <SimpleGrid cols={2} spacing="xs">
+                      <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                        <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={2}>
+                          Лучший закуп
+                        </Text>
                         <SupplierBreakdownPopover row={row} />
-                      </Table.Td>
+                      </Paper>
 
-                      <Table.Td>{renderCompetitorsBlock(row)}</Table.Td>
+                      <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                        <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={2}>
+                          Наша цена и маржа
+                        </Text>
+                        {renderOurPriceBlock(row)}
+                        {row.estimatedMarginRub != null && (
+                          <Text
+                            size="11px"
+                            mt={3}
+                            fw={600}
+                            c={row.estimatedMarginRub < 5000 ? 'orange.8' : 'teal.8'}
+                            className="tabular-nums"
+                          >
+                            Маржа: {row.estimatedMarginRub >= 0 ? '+' : ''}
+                            {formatMoney(row.estimatedMarginRub)}
+                            {row.estimatedMarginPct != null
+                              ? ` (${row.estimatedMarginPct.toFixed(1)}%)`
+                              : ''}
+                          </Text>
+                        )}
+                      </Paper>
+                    </SimpleGrid>
 
-                      <Table.Td>{renderOurPriceBlock(row)}</Table.Td>
-
-                      <Table.Td>{renderMarginBlock(row)}</Table.Td>
-
-                      <Table.Td ta="right">
-                        <RepriceActionPopover
-                          row={row}
-                          canEditPrice={canEditPrice}
-                          isSaving={updatePriceMutation.isPending}
-                          onApplyPrice={handleApplyNewCrmPrice}
-                          onStartReceive={onStartReceiveFromMarket}
-                        />
-                      </Table.Td>
-                    </Table.Tr>
-                  );
-                })}
-              </Table.Tbody>
-            </Table>
-          </ScrollArea>
-          {filteredRows.length > visibleRowsCount && (
-            <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+                    <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                      <Text size="10px" c="dimmed" tt="uppercase" fw={700} mb={4}>
+                        Цены конкурентов
+                      </Text>
+                      {renderCompetitorsBlock(row)}
+                    </Paper>
+                  </Stack>
+                </Paper>
+              );
+            })}
+            {filteredRows.length > visibleRowsCount && (
               <Button
                 variant="light"
-                color="blue"
+                color="gray"
                 size="xs"
-                onClick={() => setVisibleRowsCount((prev) => prev + 60)}
+                fullWidth
+                onClick={() => setVisibleRowsCount((prev) => prev + 36)}
               >
-                Показать ещё ({Math.min(60, filteredRows.length - visibleRowsCount)} из{' '}
+                Показать ещё ({Math.min(36, filteredRows.length - visibleRowsCount)} из{' '}
                 {filteredRows.length - visibleRowsCount})
               </Button>
-            </Group>
-          )}
-        </Paper>
-      )}
+            )}
+          </Stack>
+        ) : (
+          <Paper
+            style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', overflow: 'hidden' }}
+          >
+            <ScrollArea>
+              <Table verticalSpacing="xs" horizontalSpacing="md" highlightOnHover>
+                <Table.Thead style={{ backgroundColor: '#F8FAFC' }}>
+                  <Table.Tr>
+                    <Table.Th>Модель и память</Table.Th>
+                    <Table.Th>Лучший закуп</Table.Th>
+                    <Table.Th miw={220}>Конкуренты</Table.Th>
+                    <Table.Th>Наша цена (CRM)</Table.Th>
+                    <Table.Th>Расчётная маржа</Table.Th>
+                    <Table.Th ta="right">Действие</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {filteredRows.slice(0, visibleRowsCount).map((row) => {
+                    const isOverpriced =
+                      row.diffVsMinCompetitorRub != null && row.diffVsMinCompetitorRub > 0;
+                    return (
+                      <Table.Tr
+                        key={row.normalizedKey}
+                        style={
+                          isOverpriced
+                            ? { backgroundColor: 'rgba(254, 242, 242, 0.45)' }
+                            : undefined
+                        }
+                      >
+                        <Table.Td>
+                          <Group gap={6} wrap="wrap" align="center">
+                            <Text size="sm" fw={700}>
+                              {row.model}
+                            </Text>
+                            {row.storage && (
+                              <Badge size="xs" variant="light" color="blue">
+                                {row.storage}
+                              </Badge>
+                            )}
+                          </Group>
+                          <Group gap={6} mt={3} wrap="wrap">
+                            <Text size="11px" c="dimmed">
+                              {row.brand}
+                              {row.category && row.category !== row.brand
+                                ? ` · ${row.category}`
+                                : ''}
+                            </Text>
+                            {row.inStockQty > 0 ? (
+                              <Badge
+                                size="xs"
+                                variant="light"
+                                color="teal"
+                                className="tabular-nums"
+                              >
+                                В наличии: {row.inStockQty} шт.
+                              </Badge>
+                            ) : row.crmMatch ? (
+                              <Badge size="xs" variant="outline" color="gray">
+                                Нет в наличии
+                              </Badge>
+                            ) : null}
+                          </Group>
+                        </Table.Td>
+
+                        <Table.Td>
+                          <SupplierBreakdownPopover row={row} />
+                        </Table.Td>
+
+                        <Table.Td>{renderCompetitorsBlock(row)}</Table.Td>
+
+                        <Table.Td>{renderOurPriceBlock(row)}</Table.Td>
+
+                        <Table.Td>{renderMarginBlock(row)}</Table.Td>
+
+                        <Table.Td ta="right">
+                          <RepriceActionPopover
+                            row={row}
+                            canEditPrice={canEditPrice}
+                            isSaving={updatePriceMutation.isPending}
+                            onApplyPrice={handleApplyNewCrmPrice}
+                            onStartReceive={onStartReceiveFromMarket}
+                          />
+                        </Table.Td>
+                      </Table.Tr>
+                    );
+                  })}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+            {filteredRows.length > visibleRowsCount && (
+              <Group justify="center" p="sm" style={{ borderTop: '1px solid #E2E8F0' }}>
+                <Button
+                  variant="light"
+                  color="blue"
+                  size="xs"
+                  onClick={() => setVisibleRowsCount((prev) => prev + 60)}
+                >
+                  Показать ещё ({Math.min(60, filteredRows.length - visibleRowsCount)} из{' '}
+                  {filteredRows.length - visibleRowsCount})
+                </Button>
+              </Group>
+            )}
+          </Paper>
+        )}
+      </CrmErrorBoundary>
 
       <SourcesManagerModal
         opened={sourcesModalOpen}

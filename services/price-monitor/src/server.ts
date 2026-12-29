@@ -26,6 +26,8 @@ const SERVER_REQUEST_TIMEOUT_MS = Math.max(
 );
 
 let activeRefreshPromise: Promise<MarketPricesSnapshot> | null = null;
+let lastRefreshFinishedAt: string | null = null;
+let lastRefreshError: string | null = null;
 
 export class PayloadTooLargeError extends Error {
   readonly statusCode = 413;
@@ -40,9 +42,21 @@ export function triggerSingleFlightRefresh(options?: {
   outputPath?: string;
 }): Promise<MarketPricesSnapshot> {
   if (!activeRefreshPromise) {
-    activeRefreshPromise = runPriceMonitorParse(options).finally(() => {
-      activeRefreshPromise = null;
-    });
+    lastRefreshError = null;
+    activeRefreshPromise = runPriceMonitorParse(options)
+      .then((snap) => {
+        lastRefreshFinishedAt = new Date().toISOString();
+        lastRefreshError = null;
+        return snap;
+      })
+      .catch((err) => {
+        lastRefreshFinishedAt = new Date().toISOString();
+        lastRefreshError = err instanceof Error ? err.message : String(err);
+        throw err;
+      })
+      .finally(() => {
+        activeRefreshPromise = null;
+      });
   }
   return activeRefreshPromise;
 }
@@ -218,9 +232,11 @@ export function createPriceMonitorServer(options?: {
     }
 
     let pathname = '/';
+    let parsedSearchParams: URLSearchParams | null = null;
     try {
       const parsedUrl = new URL(req.url || '/', 'http://localhost');
       pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
+      parsedSearchParams = parsedUrl.searchParams;
     } catch {
       sendJson(req, res, 400, { error: 'Некорректный URL запроса' }, allowedOrigin);
       return;
@@ -240,6 +256,8 @@ export function createPriceMonitorServer(options?: {
             service: 'icase-price-monitor',
             uptimeSec: Math.floor(process.uptime()),
             refreshInProgress: Boolean(activeRefreshPromise),
+            lastRefreshFinishedAt,
+            lastRefreshError,
             updatedAt: snapshot?.updatedAt ?? '',
             itemsCount: Array.isArray(snapshot?.items) ? snapshot.items.length : 0,
           },
@@ -282,6 +300,29 @@ export function createPriceMonitorServer(options?: {
             return;
           }
         }
+        const wantAsync =
+          parsedSearchParams?.get('async') === '1' ||
+          req.headers['x-async-refresh'] === '1';
+        if (wantAsync) {
+          const existing = readExistingMarketPricesSnapshot(outputPath);
+          void triggerSingleFlightRefresh({ configPath, outputPath }).catch((bgErr) => {
+            console.warn('[price-monitor] Ошибка фонового обновления по кнопке:', bgErr);
+          });
+          sendJson(
+            req,
+            res,
+            202,
+            {
+              accepted: true,
+              refreshInProgress: true,
+              updatedAt: existing?.updatedAt ?? '',
+              itemsCount: Array.isArray(existing?.items) ? existing.items.length : 0,
+            },
+            allowedOrigin,
+          );
+          return;
+        }
+
         const refreshed = await triggerSingleFlightRefresh({ configPath, outputPath });
         const sources = loadSourcesConfig(configPath);
         sendJson(

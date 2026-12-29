@@ -116,6 +116,17 @@ fi
 if [ $CI_MODE = 0 ]; then
   if [ -f "$ROOT/services/price-monitor/dist/server.js" ]; then
     log "сервис мониторинга цен (:4090)"
+    if [ ! -d "$ROOT/services/price-monitor/node_modules/cheerio" ]; then
+      for prev_nm in /opt/icase/releases/*/services/price-monitor/node_modules; do
+        if [ -d "$prev_nm/cheerio" ]; then
+          cp -a "$prev_nm" "$ROOT/services/price-monitor/node_modules"
+          break
+        fi
+      done
+    fi
+    if [ ! -d "$ROOT/services/price-monitor/node_modules/cheerio" ]; then
+      docker run --rm -v "$ROOT/services/price-monitor:/app" -w /app node:20-alpine npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true
+    fi
     PM_DATA="/var/lib/icase/price-monitor"
     OUT_PARENT="$(dirname "$OUT")"
     OUT_BASE="$(basename "$OUT")"
@@ -154,7 +165,7 @@ if [ $CI_MODE = 0 ]; then
   fi
 
   cp "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile"
-  if ! python3 "$HERE/patch-caddy-bots.py" "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile" "${PREV_CADDY_BACKUP:-}"; then
+  if ! python3 "$HERE/patch-caddy-bots.py" --skip-config-scan "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile" "${PREV_CADDY_BACKUP:-}"; then
     warn "не удалось пропатчить Caddyfile для ботов — используется базовый Caddyfile"
     cp "$HERE/Caddyfile" "$SB_DIR/icase/Caddyfile"
   fi
