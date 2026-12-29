@@ -57,6 +57,7 @@ import {
   Minus,
   Monitor,
   PackageOpen,
+  PackagePlus,
   PauseCircle,
   Pencil,
   Plus,
@@ -91,7 +92,7 @@ import type {
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { cleanImeiDigits, extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
-import { playScanError, playScanSuccess } from '../../utils/scannerAudio';
+import { playScanError, playScanSuccess, playScanWarning } from '../../utils/scannerAudio';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import {
   clearPersistedState,
@@ -123,6 +124,12 @@ import { useServicesCatalog, type ServiceItem } from '../../services/servicesCat
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
+import {
+  PosQuickReceiveModal,
+  type PosQuickReceiveSeed,
+  type PosQuickReceivedCartPayload,
+  type PosQuickReceivedInstantSalePayload,
+} from './PosQuickReceiveModal';
 import { useSetStockUnitStatus } from '../../api/stock';
 import { usePreorders } from '../../api/preorders';
 import {
@@ -309,8 +316,14 @@ export function PosScreen({
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-  const { canViewCostPrice, canManageSettings } = usePermissions(staff);
+  const { canViewCostPrice, canManageSettings, canReceiveStock } = usePermissions(staff);
   const canManageServices = canViewCostPrice || canManageSettings;
+  const [quickReceiveOpen, setQuickReceiveOpen] = useState(false);
+  const [quickReceiveSeed, setQuickReceiveSeed] = useState<PosQuickReceiveSeed | null>(null);
+  const openPosQuickReceive = useCallback((nextSeed?: PosQuickReceiveSeed) => {
+    setQuickReceiveSeed(nextSeed ?? null);
+    setQuickReceiveOpen(true);
+  }, []);
   const { activeServices: localActiveServices, pinnedServices } = useServicesCatalog();
   const [serviceManagerOpen, setServiceManagerOpen] = useState(false);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
@@ -1127,16 +1140,20 @@ export function PosScreen({
       const inCart = cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0;
       const rem = item.units.length > 0 ? freeUnits : Math.max(0, item.availableQty - inCart);
       if (rem <= 0) {
-        openQuickPreorderModal({
-          model: {
-            productId: item.productId,
-            name: item.name,
-            memory: item.memory,
-            color: item.color,
+        if (canReceiveStock) {
+          openPosQuickReceive({ catalogItem: item });
+        } else {
+          openQuickPreorderModal({
+            model: {
+              productId: item.productId,
+              name: item.name,
+              memory: item.memory,
+              color: item.color,
+              price: item.price > 0 ? item.price : undefined,
+            },
             price: item.price > 0 ? item.price : undefined,
-          },
-          price: item.price > 0 ? item.price : undefined,
-        });
+          });
+        }
         return;
       }
     }
@@ -1275,12 +1292,32 @@ export function PosScreen({
         barcodeItem.units.length > 0
           ? barcodeItem.units.filter((u) => !selectedUnitIds.has(u.id)).length
           : Math.max(0, barcodeItem.availableQty - inCart);
-      if (freeUnits <= 0 || barcodeItem.price <= 0) {
+      if (freeUnits <= 0) {
+        if (canReceiveStock) {
+          playScanWarning();
+          openPosQuickReceive({ catalogItem: barcodeItem });
+          setSearchQuery('');
+          return true;
+        }
+        playScanError();
+      } else if (barcodeItem.price <= 0) {
         playScanError();
       } else {
         playScanSuccess();
       }
       handleCatalogItemClick(barcodeItem);
+      setSearchQuery('');
+      return true;
+    }
+
+    if (canReceiveStock) {
+      playScanWarning();
+      notifications.show({
+        color: 'teal',
+        title: 'Нет на остатке кассы — открыта быстрая приёмка',
+        message: `Код «${trimmed}» передан в окно приёмки для мгновенного оприходования и продажи`,
+      });
+      openPosQuickReceive({ scannedCode: normalizedInput });
       setSearchQuery('');
       return true;
     }
@@ -1303,6 +1340,7 @@ export function PosScreen({
       !customItemModalOpen &&
       !siteOrdersOpen &&
       !quickPreorderOpen &&
+      !quickReceiveOpen &&
       editingItemIndex === null &&
       !tradeInCalcOpen &&
       !completedReceipt,
@@ -2033,7 +2071,122 @@ export function PosScreen({
     }
   };
 
-  const onInvalidSubmit = (formErrors: FieldErrors<SaleFormValues>) => {
+  const buildSaleLineFromQuickReceived = (
+    payload: PosQuickReceivedCartPayload,
+  ): SaleLineItemForm => {
+    if (payload.unit) {
+      const rawImei = /^\d{15}$/.test(payload.unit.imei) ? payload.unit.imei : '';
+      const unitPrice =
+        payload.unit.price != null && payload.unit.price > 0
+          ? payload.unit.price
+          : payload.retailPrice;
+      return {
+        lineId: generateUuid(),
+        kind: 'product',
+        isCustom: false,
+        productId: payload.productId,
+        unitId: payload.unit.id,
+        name: payload.catalogItem.name,
+        imei: rawImei,
+        serialNo: !rawImei ? payload.unit.serialNo || payload.unit.imei : '',
+        trackSerial: true,
+        maxQty: 1,
+        qty: 1,
+        basePrice: unitPrice,
+        price: unitPrice,
+        discount: 0,
+        discountMode: 'rub',
+        discountInput: 0,
+        comment: '',
+        cost: canViewCostPrice ? (payload.unit.cost ?? payload.cost ?? null) : null,
+      };
+    }
+
+    const basePriceVal =
+      payload.catalogItem.price > 0 ? payload.catalogItem.price : payload.retailPrice;
+    return {
+      lineId: generateUuid(),
+      kind: 'product',
+      isCustom: false,
+      productId: payload.productId,
+      unitId: null,
+      name: payload.catalogItem.name,
+      imei: '',
+      serialNo: '',
+      trackSerial: false,
+      maxQty: Math.max(payload.qty, payload.catalogItem.availableQty),
+      qty: payload.qty,
+      basePrice: basePriceVal,
+      price: payload.retailPrice,
+      discount: 0,
+      discountMode: 'rub',
+      discountInput: 0,
+      comment: '',
+      cost: canViewCostPrice ? (payload.cost ?? payload.catalogItem.cost ?? null) : null,
+    };
+  };
+
+  const handleQuickReceivedAddToCart = (payload: PosQuickReceivedCartPayload) => {
+    setQuickReceiveOpen(false);
+    setQuickReceiveSeed(null);
+    setSearchQuery('');
+    void stockQuery.refetch();
+
+    if (payload.unit) {
+      addUnitToReceipt(payload.catalogItem, payload.unit);
+    } else {
+      append(buildSaleLineFromQuickReceived(payload));
+    }
+
+    const codeHint = payload.imei || payload.serialNo;
+    notifications.show({
+      color: 'teal',
+      title: `Принято (${payload.docNum}) и добавлено в чек`,
+      message: `${payload.catalogItem.name}${codeHint ? ` · ${codeHint}` : ''}`,
+    });
+
+    if (isBelowDesktop) {
+      setMobileCartOpen(true);
+    }
+  };
+
+  const handleQuickReceivedInstantSale = async (
+    payload: PosQuickReceivedInstantSalePayload,
+  ): Promise<void> => {
+    const newLine = buildSaleLineFromQuickReceived(payload);
+    const prevVals = getValues();
+    const nextPhone = payload.customerPhone.trim() || prevVals.customerPhone;
+    const nextName = payload.customerName.trim() || prevVals.customerName;
+
+    // Сразу фиксируем оприходованный товар в корзине и закрываем окно приёмки,
+    // чтобы даже при сетевом сбое оплаты исключить повторную приёмку одного и того же устройства
+    append(newLine);
+    setValue('paymentMode', payload.paymentMethod, { shouldDirty: true, shouldValidate: true });
+    if (nextPhone !== prevVals.customerPhone) {
+      setValue('customerPhone', nextPhone, { shouldDirty: true, shouldValidate: true });
+    }
+    if (nextName !== prevVals.customerName) {
+      setValue('customerName', nextName, { shouldDirty: true, shouldValidate: true });
+    }
+
+    setQuickReceiveOpen(false);
+    setQuickReceiveSeed(null);
+    setSearchQuery('');
+    requestIdRef.current = createOperationId();
+    void stockQuery.refetch();
+
+    const instantSaleValues: SaleFormValues = {
+      ...prevVals,
+      items: [...prevVals.items, newLine],
+      paymentMode: payload.paymentMethod,
+      customerPhone: nextPhone,
+      customerName: nextName,
+    };
+
+    await onValidSubmit(instantSaleValues);
+  };
+
+    const onInvalidSubmit = (formErrors: FieldErrors<SaleFormValues>) => {
     const lineIssueMessage = Array.isArray(formErrors.items)
       ? formErrors.items
           .map(
@@ -2152,6 +2305,7 @@ export function PosScreen({
     customItemModalOpen ||
     tradeInCalcOpen ||
     imeiPickerItem !== null ||
+    quickReceiveOpen ||
     serialPromptState !== null ||
     completedReceipt !== null ||
     Boolean(typeof document !== 'undefined' && document.querySelector('.mantine-Modal-content'));
@@ -3433,6 +3587,34 @@ export function PosScreen({
                   }}
                 />
 
+                {canReceiveStock && (
+                  <Tooltip label="Быстро принять телефон или товар на склад кассы и сразу продать">
+                    <Button
+                      type="button"
+                      variant="light"
+                      color="teal"
+                      size="sm"
+                      h={36}
+                      px={{ base: 10, sm: 12 }}
+                      style={{ flexShrink: 0 }}
+                      data-testid="pos-open-quick-receive-btn"
+                      leftSection={<PackagePlus size={15} />}
+                      onClick={() =>
+                        openPosQuickReceive({
+                          searchQuery: searchQuery.trim() || undefined,
+                        })
+                      }
+                    >
+                      <Box component="span" visibleFrom="sm">
+                        + Приёмка
+                      </Box>
+                      <Box component="span" hiddenFrom="sm">
+                        Приход
+                      </Box>
+                    </Button>
+                  </Tooltip>
+                )}
+
                 <Tooltip
                   label={
                     readyPreordersCount > 0
@@ -3659,10 +3841,28 @@ export function PosScreen({
                         Сбросить фильтры
                       </Button>
                     )}
-                    {searchQuery.trim() ? (
+                    {canReceiveStock && (
                       <Button
                         size="xs"
                         variant="filled"
+                        color="teal"
+                        data-testid="pos-empty-quick-receive-btn"
+                        leftSection={<PackagePlus size={14} />}
+                        onClick={() =>
+                          openPosQuickReceive({
+                            searchQuery: searchQuery.trim() || undefined,
+                          })
+                        }
+                      >
+                        {searchQuery.trim()
+                          ? `Принять и продать «${searchQuery.trim()}»`
+                          : 'Принять товар на склад и продать'}
+                      </Button>
+                    )}
+                    {searchQuery.trim() ? (
+                      <Button
+                        size="xs"
+                        variant="light"
                         color="blue"
                         leftSection={<CalendarCheck size={14} />}
                         onClick={() =>
@@ -3832,29 +4032,46 @@ export function PosScreen({
 
                         <Group justify="space-between" align="center" pt={2} wrap="nowrap" gap={6}>
                           {item.kind === 'product' && remainingDisplay <= 0 ? (
-                            <Button
-                              type="button"
-                              size="compact-xs"
-                              variant="light"
-                              color="indigo"
-                              leftSection={<CalendarCheck size={12} />}
-                              style={{ flexShrink: 0 }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openQuickPreorderModal({
-                                  model: {
-                                    productId: item.productId,
-                                    name: item.name,
-                                    memory: item.memory,
-                                    color: item.color,
+                            <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+                              {canReceiveStock && (
+                                <Button
+                                  type="button"
+                                  size="compact-xs"
+                                  variant="light"
+                                  color="teal"
+                                  data-testid="pos-card-quick-receive-btn"
+                                  leftSection={<PackagePlus size={12} />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openPosQuickReceive({ catalogItem: item });
+                                  }}
+                                >
+                                  Принять
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="compact-xs"
+                                variant={canReceiveStock ? 'subtle' : 'light'}
+                                color="indigo"
+                                leftSection={!canReceiveStock ? <CalendarCheck size={12} /> : undefined}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickPreorderModal({
+                                    model: {
+                                      productId: item.productId,
+                                      name: item.name,
+                                      memory: item.memory,
+                                      color: item.color,
+                                      price: item.price > 0 ? item.price : undefined,
+                                    },
                                     price: item.price > 0 ? item.price : undefined,
-                                  },
-                                  price: item.price > 0 ? item.price : undefined,
-                                });
-                              }}
-                            >
-                              Предзаказ
-                            </Button>
+                                  });
+                                }}
+                              >
+                                {canReceiveStock ? 'ПЗ' : 'Предзаказ'}
+                              </Button>
+                            </Group>
                           ) : (
                             <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
                               {item.categoryName}
@@ -4165,8 +4382,47 @@ export function PosScreen({
         item={imeiPickerItem}
         selectedUnitIds={selectedUnitIds}
         onSelectUnit={addUnitToReceipt}
+        onRequestQuickReceive={
+          canReceiveStock
+            ? (targetItem, code) =>
+                openPosQuickReceive({
+                  catalogItem: targetItem,
+                  scannedCode: code,
+                })
+            : undefined
+        }
         onClose={() => setImeiPickerItem(null)}
       />
+
+      {canReceiveStock && (
+        <PosQuickReceiveModal
+          opened={quickReceiveOpen}
+          onClose={() => {
+            setQuickReceiveOpen(false);
+            setQuickReceiveSeed(null);
+          }}
+          staff={staff}
+          currentStore={currentStore}
+          currentShift={currentShift}
+          requireShift={requireShift}
+          onRequestOpenShift={onRequestOpenShift}
+          catalogItems={catalogItems}
+          existingCartItemsCount={totalItemCount}
+          existingCartNetKopeks={totals.totalKopeks}
+          isSplitModeActive={watchedPaymentMode === 'split'}
+          initialPaymentMode={
+            watchedPaymentMode === 'card' || watchedPaymentMode === 'sbp'
+              ? watchedPaymentMode
+              : 'cash'
+          }
+          initialCustomerPhone={watchedPhone}
+          initialCustomerName={watchedCustomerName}
+          seed={quickReceiveSeed}
+          onOpenPreorderFallback={openQuickPreorderModal}
+          onCompletedAddToCart={handleQuickReceivedAddToCart}
+          onCompletedInstantSale={handleQuickReceivedInstantSale}
+        />
+      )}
 
       <PosSerialInputModal
         opened={serialPromptState !== null}

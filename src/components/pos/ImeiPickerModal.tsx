@@ -22,7 +22,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useResponsive } from '../../hooks/useResponsive';
-import { BatteryCharging, Check, Search, Smartphone } from 'lucide-react';
+import { BatteryCharging, Check, PackagePlus, Search, Smartphone } from 'lucide-react';
 import type { CatalogItem, ProductUnit } from '../../api/types';
 import { formatMoney } from '../../utils/format';
 
@@ -30,6 +30,7 @@ interface ImeiPickerModalProps {
   item: CatalogItem | null;
   selectedUnitIds: Set<string>;
   onSelectUnit: (item: CatalogItem, unit: ProductUnit) => void;
+  onRequestQuickReceive?: (item: CatalogItem, prefilledCode?: string) => void;
   onClose: () => void;
 }
 
@@ -37,6 +38,7 @@ export function ImeiPickerModal({
   item,
   selectedUnitIds,
   onSelectUnit,
+  onRequestQuickReceive,
   onClose,
 }: ImeiPickerModalProps) {
   const { isMobile } = useResponsive();
@@ -192,9 +194,30 @@ export function ImeiPickerModal({
           <ScrollArea.Autosize mah={isMobile ? 'calc(100dvh - 230px)' : 380} offsetScrollbars>
             <Stack gap="xs">
               {filteredUnits.length === 0 ? (
-                <Text size="sm" c="dimmed" ta="center" py="lg">
-                  Экземпляры по запросу «{filterQuery}» не найдены
-                </Text>
+                <Stack align="center" gap="xs" py="lg">
+                  <Text size="sm" c="dimmed" ta="center">
+                    Экземпляры по запросу «{filterQuery}» не найдены на остатке точки
+                  </Text>
+                  {onRequestQuickReceive && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      color="teal"
+                      variant="filled"
+                      data-testid="imei-picker-quick-receive-btn"
+                      leftSection={<PackagePlus size={15} />}
+                      onClick={() => {
+                        const targetItem = item;
+                        const codeToPass = filterQuery.trim();
+                        setFilterQuery('');
+                        onClose();
+                        onRequestQuickReceive(targetItem, codeToPass);
+                      }}
+                    >
+                      Принять «{filterQuery.trim()}» на склад и продать
+                    </Button>
+                  )}
+                </Stack>
               ) : (
                 filteredUnits.map((unit) => {
                   const inCart = selectedUnitIds.has(unit.id);
@@ -279,11 +302,30 @@ export function ImeiPickerModal({
             </Stack>
           </ScrollArea.Autosize>
 
-          <Group justify="flex-end" className="crm-sticky-modal-footer">
+          <Group justify="space-between" gap="xs" wrap="wrap" className="crm-sticky-modal-footer">
+            {onRequestQuickReceive ? (
+              <Button
+                type="button"
+                variant="light"
+                color="teal"
+                size="sm"
+                leftSection={<PackagePlus size={15} />}
+                onClick={() => {
+                  const targetItem = item;
+                  const codeToPass = filterQuery.trim() || undefined;
+                  setFilterQuery('');
+                  onClose();
+                  onRequestQuickReceive(targetItem, codeToPass);
+                }}
+              >
+                + Принять новый IMEI
+              </Button>
+            ) : (
+              <span />
+            )}
             <Button
               variant="default"
               size="sm"
-              fullWidth={isMobile}
               className="crm-touch-btn"
               onClick={handleClose}
             >
