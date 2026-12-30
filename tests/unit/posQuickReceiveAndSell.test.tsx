@@ -699,8 +699,14 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
     fireEvent.click(cardTitle);
 
     await screen.findByTestId('pos-quick-receive-model-input');
-    fireEvent.click(screen.getByRole('button', { name: '256GB' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Белый' }));
+    const posStorageInput = screen.getByTestId('pos-quick-receive-storage-select');
+    fireEvent.focus(posStorageInput);
+    fireEvent.click(posStorageInput);
+    fireEvent.click(await screen.findByRole('option', { name: '256GB' }));
+    const posColorInput = screen.getByTestId('pos-quick-receive-color-input');
+    fireEvent.focus(posColorInput);
+    fireEvent.change(posColorInput, { target: { value: 'Бел' } });
+    fireEvent.click(await screen.findByRole('option', { name: 'Белый' }));
 
     // Проверяем, что карточка сформировалась чисто («Apple iPhone 16 256GB Белый»), без «128GB Black 256GB Белый»
     expect(await screen.findByText('Apple iPhone 16 256GB Белый')).toBeTruthy();

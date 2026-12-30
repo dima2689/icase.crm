@@ -81,7 +81,6 @@ import {
   Printer,
   RotateCcw,
   ScanBarcode,
-  Search,
   Sparkles,
   Tag,
   Trash2,
@@ -143,6 +142,8 @@ import {
   preloadGsmaTacDatabase,
   resolveBestCategoryForDevice,
   saveQuickReceiveMemory,
+  buildBilingualColorSuggestOptions,
+  buildStorageDropdownOptions,
   STORAGE_CHIP_OPTIONS,
 } from '../../services/stock/tacDatabase';
 import {
@@ -2055,8 +2056,8 @@ export function BulkReceivingModal({
     [allProducts, applyProductAutofill, categories, getValues, watchedTrackingType],
   );
 
-  const handleStorageChipClick = (chipVal: string) => {
-    const nextStorage = watchedStorage === chipVal ? '' : chipVal;
+  const handleStorageChipClick = (chipVal: string, allowToggleOff = true) => {
+    const nextStorage = allowToggleOff && watchedStorage === chipVal ? '' : chipVal;
     setValue('storage', nextStorage, { shouldValidate: true, shouldDirty: true });
 
     if (!nextStorage) return;
@@ -2093,9 +2094,10 @@ export function BulkReceivingModal({
     }
   };
 
-  const handleColorChipClick = (colorVal: string) => {
-    const isSame = areColorsEquivalent(watchedColor.trim(), colorVal);
-    const nextColor = isSame ? '' : colorVal;
+  const handleColorChipClick = (colorVal: string, allowToggleOff = false) => {
+    const trimmedNext = colorVal.trim();
+    const isSame = trimmedNext.length > 0 && areColorsEquivalent(watchedColor.trim(), trimmedNext);
+    const nextColor = allowToggleOff && isSame ? '' : colorVal;
     setValue('color', nextColor, { shouldValidate: true, shouldDirty: true });
     if (nextColor) {
       const matched = tryMatchCatalogVariantBySpecs(watchedStorage.trim(), nextColor);
@@ -3742,12 +3744,20 @@ export function BulkReceivingModal({
     return [...STORAGE_CHIP_OPTIONS];
   }, [activeOfficialSpecs, stockCfg.dictionaries.memories]);
 
-  const quickColorChips = useMemo(() => {
-    if (activeOfficialSpecs && activeOfficialSpecs.colors.length > 0) {
-      return activeOfficialSpecs.colors;
-    }
-    return getVisibleDictionaryLabels(stockCfg.dictionaries.colors).slice(0, 8);
-  }, [activeOfficialSpecs, stockCfg.dictionaries.colors]);
+  const storageDropdownOptions = useMemo(
+    () => buildStorageDropdownOptions(quickStorageChips),
+    [quickStorageChips],
+  );
+
+  const colorSuggestOptions = useMemo(
+    () =>
+      buildBilingualColorSuggestOptions({
+        officialColors: activeOfficialSpecs?.colors,
+        configuredColors: getVisibleDictionaryLabels(stockCfg.dictionaries.colors),
+        catalogColors: allProducts.map((pr) => pr.color),
+      }),
+    [activeOfficialSpecs, stockCfg.dictionaries.colors, allProducts],
+  );
 
   const selectedWarehouseDisplay = useMemo(() => {
     const found = safeWarehouseValue
@@ -4026,7 +4036,7 @@ export function BulkReceivingModal({
 
                   <Group justify="space-between" align="center" gap="xs" wrap="wrap">
                     <SegmentedControl
-                      style={{ flex: '1 1 180px' }}
+                      style={{ flex: '1 0 auto' }}
                       size="xs"
                       radius="md"
                       color={batchStreamMode ? 'teal' : 'blue'}
@@ -4730,7 +4740,7 @@ export function BulkReceivingModal({
                       <Box
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: isMobile ? '1fr' : '1fr 0.85fr 1.35fr',
+                          gridTemplateColumns: isMobile ? '1fr' : '1fr 0.88fr 1.45fr',
                           gap: 10,
                           alignItems: 'start',
                         }}
@@ -4746,11 +4756,10 @@ export function BulkReceivingModal({
                             size="sm"
                             aria-label="Категория"
                             data-testid="receive-category-select"
-                            placeholder="Поиск или новая…"
+                            placeholder="Категория…"
                             clearable
                             withinPortal
                             zIndex={1000}
-                            leftSection={<Search size={14} color="#64748B" />}
                             value={safeCategoryValue}
                             styles={
                               autoAddMissingKeys.includes('category')
@@ -4833,11 +4842,10 @@ export function BulkReceivingModal({
                                 : 'Бренд'
                             }
                             data-testid="receive-brand-select"
-                            placeholder="Поиск или новый…"
+                            placeholder="Бренд…"
                             clearable
                             withinPortal
                             zIndex={1000}
-                            leftSection={<Search size={14} color="#64748B" />}
                             value={selectedBrand || null}
                             onChange={(val) => setSelectedBrand(val ? String(val) : '')}
                             onCreateOption={(newBrand) => {
@@ -4899,7 +4907,7 @@ export function BulkReceivingModal({
                                 ref={modelSelectRef}
                                 size="sm"
                                 aria-label="Модель"
-                                placeholder="Выберите или введите модель…"
+                                placeholder="Модель устройства…"
                                 value={watchedModelName}
                                 onFocus={() => modelCombobox.openDropdown()}
                                 onClick={() => modelCombobox.openDropdown()}
@@ -5057,110 +5065,90 @@ export function BulkReceivingModal({
                         </Box>
                       </Box>
 
-                      {/* Ряд 2: Компактная строка характеристик Память + Цвет + SIM / eSIM */}
+                      {/* Ряд 2: Чистая строка характеристик Память (выпадающий список) + Цвет (подсказки с первых букв) + SIM / eSIM */}
                       {watchedTrackingType !== 'quantity' && (
-                        <Stack gap={6}>
-                          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                        <SimpleGrid
+                          cols={{ base: 1, sm: stockCfg.toggles.showSimType ? 3 : 2 }}
+                          spacing="xs"
+                        >
+                          <Box>
+                            <Text size="xs" fw={600} mb={4} c="#334155">
+                              Память
+                            </Text>
+                            <CreatableSelect
+                              size="sm"
+                              aria-label="Память"
+                              data-testid="receive-storage-select"
+                              className="tabular-nums"
+                              placeholder="64GB … 2TB"
+                              clearable
+                              withinPortal
+                              zIndex={1000}
+                              value={watchedStorage ? watchedStorage : null}
+                              onChange={(val) => handleStorageChipClick(val ? String(val) : '', false)}
+                              onCreateOption={(newMem) => {
+                                addModuleOption('stock', 'memories', newMem);
+                                handleStorageChipClick(newMem, false);
+                              }}
+                              creatableLabel={(q) => `+ Добавить объём «${q}»`}
+                              data={storageDropdownOptions}
+                            />
+                          </Box>
+
+                          <Box>
+                            <Text size="xs" fw={600} mb={4} c="#334155">
+                              Цвет
+                            </Text>
+                            <CreatableSelect
+                              size="sm"
+                              aria-label="Цвет"
+                              data-testid="receive-color-input"
+                              placeholder="Введите цвет…"
+                              clearable
+                              withinPortal
+                              zIndex={1000}
+                              openOnFocus={false}
+                              hideChevron
+                              commitFreeTextOnChange
+                              value={watchedColor ? watchedColor : null}
+                              onChange={(val) => handleColorChipClick(val ? String(val) : '', false)}
+                              onCreateOption={(newCol) => {
+                                addModuleOption('stock', 'colors', newCol);
+                                handleColorChipClick(newCol, false);
+                              }}
+                              creatableLabel={(q) => `+ Добавить цвет «${q}»`}
+                              data={colorSuggestOptions}
+                            />
+                          </Box>
+
+                          {stockCfg.toggles.showSimType && (
                             <Box>
                               <Text size="xs" fw={600} mb={4} c="#334155">
-                                Память
+                                SIM / eSIM
                               </Text>
-                              <TextInput
+                              <CreatableSelect
                                 size="sm"
-                                aria-label="Память"
-                                placeholder="256GB"
-                                value={watchedStorage}
-                                onChange={(e) =>
-                                  setValue('storage', e.currentTarget.value, {
-                                    shouldValidate: true,
+                                aria-label="SIM / eSIM"
+                                data-testid="receive-sim-type-select"
+                                placeholder="Тип SIM"
+                                clearable
+                                withinPortal
+                                zIndex={1000}
+                                value={watchedSimType ? watchedSimType : null}
+                                onChange={(val) =>
+                                  setValue('simType', val ? String(val) : '', {
+                                    shouldValidate: false,
                                     shouldDirty: true,
                                   })
                                 }
+                                onCreateOption={(newSim) =>
+                                  addModuleOption('stock', 'simTypes', newSim)
+                                }
+                                data={configuredSimTypes}
                               />
-                              <Group gap={4} mt={5} wrap="wrap">
-                                {quickStorageChips.map((chip) => {
-                                  const active = watchedStorage === chip.value;
-                                  return (
-                                    <Button
-                                      key={chip.value}
-                                      type="button"
-                                      size="compact-xs"
-                                      radius="sm"
-                                      px={6}
-                                      variant={active ? 'filled' : 'light'}
-                                      color={active ? 'blue' : 'gray'}
-                                      className="tabular-nums"
-                                      onClick={() => handleStorageChipClick(chip.value)}
-                                    >
-                                      {chip.label}
-                                    </Button>
-                                  );
-                                })}
-                              </Group>
                             </Box>
-
-                            <Box>
-                              <Text size="xs" fw={600} mb={4} c="#334155">
-                                Цвет
-                              </Text>
-                              <TextInput
-                                size="sm"
-                                aria-label="Цвет"
-                                placeholder="Natural Titanium"
-                                {...register('color')}
-                              />
-                              {quickColorChips.length > 0 && (
-                                <Group gap={4} mt={5} wrap="wrap" data-testid="official-color-chips">
-                                  {quickColorChips.map((col) => {
-                                    const active = areColorsEquivalent(watchedColor.trim(), col);
-                                    return (
-                                      <Button
-                                        key={col}
-                                        type="button"
-                                        size="compact-xs"
-                                        radius="sm"
-                                        px={6}
-                                        variant={active ? 'filled' : 'light'}
-                                        color={active ? 'blue' : 'gray'}
-                                        onClick={() => handleColorChipClick(col)}
-                                      >
-                                        {col}
-                                      </Button>
-                                    );
-                                  })}
-                                </Group>
-                              )}
-                            </Box>
-
-                            {stockCfg.toggles.showSimType && (
-                              <Box>
-                                <Text size="xs" fw={600} mb={4} c="#334155">
-                                  SIM / eSIM
-                                </Text>
-                                <CreatableSelect
-                                  size="sm"
-                                  aria-label="SIM / eSIM"
-                                  data-testid="receive-sim-type-select"
-                                  placeholder="Тип SIM"
-                                  clearable
-                                  withinPortal
-                                  zIndex={1000}
-                                  value={watchedSimType ? watchedSimType : null}
-                                  onChange={(val) =>
-                                    setValue('simType', val ? String(val) : '', {
-                                      shouldValidate: false,
-                                      shouldDirty: true,
-                                    })
-                                  }
-                                  onCreateOption={(newSim) =>
-                                    addModuleOption('stock', 'simTypes', newSim)
-                                  }
-                                  data={configuredSimTypes}
-                                />
-                              </Box>
-                            )}
-                          </SimpleGrid>
-                        </Stack>
+                          )}
+                        </SimpleGrid>
                       )}
 
                       {/* Поле IMEI / S/N (в одиночном режиме) или Кол-во (шт.) */}

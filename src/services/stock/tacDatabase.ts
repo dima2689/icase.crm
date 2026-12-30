@@ -56,7 +56,158 @@ export const STORAGE_CHIP_OPTIONS = [
   { value: '256GB', label: '256' },
   { value: '512GB', label: '512' },
   { value: '1TB', label: '1TB' },
+  { value: '2TB', label: '2TB' },
 ] as const;
+
+export interface StorageOrColorDropdownOption {
+  value: string;
+  label: string;
+  keywords: string;
+}
+
+const STORAGE_KEYWORD_HINTS: Record<string, string> = {
+  '64gb': '64 64gb 64гб 64 гб',
+  '128gb': '128 128gb 128гб 128 гб',
+  '256gb': '256 256gb 256гб 256 гб',
+  '512gb': '512 512gb 512гб 512 гб',
+  '1tb': '1tb 1тб 1 тб терабайт один терабайт 1024',
+  '2tb': '2tb 2тб 2 тб два терабайта 2 терабайта 2048',
+};
+
+export function buildStorageDropdownOptions(
+  items: ReadonlyArray<{ value: string; label?: string } | string>,
+): StorageOrColorDropdownOption[] {
+  const out: StorageOrColorDropdownOption[] = [];
+  const seen = new Set<string>();
+  for (const raw of items) {
+    const val = (typeof raw === 'string' ? raw : raw.value).trim();
+    if (!val) continue;
+    const lower = val.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    const lbl = typeof raw === 'string' ? val : raw.label?.trim() || val;
+    const hint = STORAGE_KEYWORD_HINTS[lower] ?? `${lbl} ${val} гб тб gb tb`;
+    out.push({
+      value: val,
+      label: val,
+      keywords: `${lbl} ${hint}`,
+    });
+  }
+  return out;
+}
+
+const BILINGUAL_COLOR_KEYWORD_HINTS: Record<string, string> = {
+  black: 'черный чёрный midnight темная ночь',
+  'черный': 'black midnight space black',
+  white: 'белый starlight сияющая звезда silver',
+  'белый': 'white starlight silver',
+  'natural titanium': 'натуральный титан природный',
+  'натуральный титан': 'natural titanium',
+  'desert titanium': 'пустынный титан песочный золотой',
+  'пустынный титан': 'desert titanium gold',
+  'black titanium': 'черный титан чёрный титан',
+  'черный титан': 'black titanium',
+  'white titanium': 'белый титан',
+  'белый титан': 'white titanium',
+  'blue titanium': 'синий титан титановый синий',
+  'синий титан': 'blue titanium',
+  'cosmic orange': 'космический оранжевый оранжевый',
+  'космический оранжевый': 'cosmic orange orange',
+  'deep blue': 'насыщенный синий темно-синий',
+  'насыщенный синий': 'deep blue blue',
+  ultramarine: 'ультрамарин синий',
+  'ультрамарин': 'ultramarine blue',
+  teal: 'бирюзовый зеленый зелёный',
+  'бирюзовый': 'teal green',
+  pink: 'розовый',
+  'розовый': 'pink',
+  blue: 'синий голубой',
+  'синий': 'blue',
+  green: 'зеленый зелёный',
+  'зеленый': 'green',
+  yellow: 'желтый жёлтый',
+  'желтый': 'yellow',
+  red: 'красный product red',
+  'красный': 'red',
+  silver: 'серебристый белый',
+  'серебристый': 'silver',
+  gold: 'золотой',
+  'золотой': 'gold',
+  purple: 'фиолетовый пурпурный',
+  'фиолетовый': 'purple deep purple',
+  'deep purple': 'темно-фиолетовый фиолетовый',
+  'темно-фиолетовый': 'deep purple purple',
+  midnight: 'темная ночь черный чёрный',
+  'темная ночь': 'midnight black',
+  starlight: 'сияющая звезда белый',
+  'сияющая звезда': 'starlight white',
+  'space black': 'космический черный чёрный',
+  'космический черный': 'space black black',
+  'space gray': 'серый космос графитовый серый',
+  'серый космос': 'space gray gray graphite',
+  graphite: 'графитовый серый',
+  'графитовый': 'graphite space gray',
+};
+
+const DEFAULT_FALLBACK_COLOR_SUGGESTIONS = [
+  'Черный',
+  'Белый',
+  'Натуральный титан',
+  'Пустынный титан',
+  'Черный титан',
+  'Белый титан',
+  'Синий титан',
+  'Космический черный',
+  'Космический оранжевый',
+  'Насыщенный синий',
+  'Синий',
+  'Ультрамарин',
+  'Бирюзовый',
+  'Розовый',
+  'Зеленый',
+  'Фиолетовый',
+  'Серебристый',
+  'Золотой',
+  'Серый космос',
+  'Темная ночь',
+  'Сияющая звезда',
+] as const;
+
+export function buildBilingualColorSuggestOptions(params: {
+  officialColors?: ReadonlyArray<string> | null;
+  configuredColors?: ReadonlyArray<string> | null;
+  catalogColors?: ReadonlyArray<string | null | undefined> | null;
+}): StorageOrColorDropdownOption[] {
+  const rawPool: string[] = [];
+  if (params.officialColors && params.officialColors.length > 0) {
+    rawPool.push(...params.officialColors);
+  }
+  if (params.configuredColors && params.configuredColors.length > 0) {
+    rawPool.push(...params.configuredColors);
+  }
+  if (params.catalogColors && params.catalogColors.length > 0) {
+    for (const c of params.catalogColors) {
+      if (c && c.trim()) rawPool.push(c.trim());
+    }
+  }
+  rawPool.push(...DEFAULT_FALLBACK_COLOR_SUGGESTIONS);
+
+  const seen = new Set<string>();
+  const out: StorageOrColorDropdownOption[] = [];
+  for (const c of rawPool) {
+    const clean = c.replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push({
+      value: clean,
+      label: clean,
+      keywords: BILINGUAL_COLOR_KEYWORD_HINTS[lower] ?? '',
+    });
+  }
+  return out;
+}
 
 interface BuiltinTacRecord {
   brand: string;
@@ -104,7 +255,7 @@ const BUILTIN_OFFICIAL_MODEL_SPECS: Record<string, OfficialModelSpec> = {
   'iphone air': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический черный', 'Облачно-белый', 'Светло-золотой', 'Небесно-голубой'] },
   'iphone 17 air': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический черный', 'Облачно-белый', 'Светло-золотой', 'Небесно-голубой'] },
   'iphone 17 pro': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический оранжевый', 'Насыщенный синий', 'Серебристый'] },
-  'iphone 17 pro max': { memories: ['256GB', '512GB', '1TB'], colors: ['Космический оранжевый', 'Насыщенный синий', 'Серебристый'] },
+  'iphone 17 pro max': { memories: ['256GB', '512GB', '1TB', '2TB'], colors: ['Космический оранжевый', 'Насыщенный синий', 'Серебристый'] },
   'galaxy s24': { memories: ['128GB', '256GB', '512GB'], colors: ['Черный', 'Серый', 'Фиолетовый', 'Желтый'] },
   'galaxy s24 plus': { memories: ['256GB', '512GB'], colors: ['Черный', 'Серый', 'Фиолетовый', 'Желтый'] },
   'galaxy s24 ultra': { memories: ['256GB', '512GB', '1TB'], colors: ['Черный титан', 'Серый титан', 'Фиолетовый титан', 'Желтый титан'] },

@@ -174,12 +174,25 @@ describe('Честное распознавание IMEI без выдуманн
     expect(colorInput.value).toBe('');
     expect(retailInput.value).toBe('');
 
-    // Для iPhone 15 Pro Max показаны ТОЛЬКО реальные заводские чипсы 256 / 512 / 1TB (без 64 и 128) и 4 официальных цвета
+    // Внизу под Памятью и Цветом нет серых кнопок-чипсов
     expect(screen.queryByRole('button', { name: '128' })).toBeNull();
-    expect(screen.getByRole('button', { name: '256' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '512' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '1TB' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Натуральный титан' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '256' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Натуральный титан' })).toBeNull();
+    expect(screen.queryByTestId('official-color-chips')).toBeNull();
+
+    // Память открывается выпадающим списком с заводскими объёмами iPhone 15 Pro Max (256GB / 512GB / 1TB, без 64GB и 128GB)
+    await user.click(storageInput);
+    expect(await screen.findByRole('option', { name: '256GB' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '512GB' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '1TB' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '128GB' })).toBeNull();
+    expect(screen.queryByRole('option', { name: '2TB' })).toBeNull();
+
+    // Цвет не открывает список при пустом клике, но начинает предлагать варианты при вводе первых букв
+    await user.click(colorInput);
+    expect(screen.queryByRole('option', { name: 'Натуральный титан' })).toBeNull();
+    await user.type(colorInput, 'Нат');
+    expect(await screen.findByRole('option', { name: 'Натуральный титан' })).toBeTruthy();
   });
 
   it('по голому IMEI не выдумывает чужой цвет/память из случайной карточки, но мгновенно подтягивает карточку и её цену при клике на чипс памяти/цвета', async () => {
@@ -270,8 +283,9 @@ describe('Честное распознавание IMEI без выдуманн
     expect(storageInput.value).toBe('');
     expect(retailInput.value).toBe('');
 
-    // Один клик по чипсу «128» находит единственную серийную карточку 128GB в каталоге и подтягивает её цену 49 990 ₽
-    await user.click(screen.getByRole('button', { name: '128' }));
+    // Выбор «128GB» в выпадающем списке памяти находит единственную серийную карточку 128GB в каталоге и подтягивает её цену 49 990 ₽
+    await user.click(storageInput);
+    await user.click(await screen.findByRole('option', { name: '128GB' }));
     await waitFor(() => {
       const modelInput = screen.getByRole('textbox', { name: 'Модель' }) as HTMLInputElement;
       expect(modelInput.value).toBe('Apple iPhone 13 128GB Midnight');
@@ -507,8 +521,13 @@ describe('Честное распознавание IMEI без выдуманн
           'iPhone 15 Pro Max',
         );
       });
-      await user.click(screen.getByRole('button', { name: '256' }));
-      await user.click(screen.getByRole('button', { name: 'Натуральный титан' }));
+      const usedStorageInput = screen.getByTestId('receive-storage-select');
+      await user.click(usedStorageInput);
+      await user.click(await screen.findByRole('option', { name: '256GB' }));
+      const usedColorInput = screen.getByTestId('receive-color-input');
+      await user.clear(usedColorInput);
+      await user.type(usedColorInput, 'Нат');
+      await user.click(await screen.findByRole('option', { name: 'Натуральный титан' }));
 
       // Отмечаем чек-лист диагностики Б/У (FMI Off) и указываем дефект
       await user.click(screen.getByRole('button', { name: /Чек-лист диагностики/i }));
@@ -746,8 +765,12 @@ describe('Честное распознавание IMEI без выдуманн
           'iPhone 15 Pro Max',
         );
       });
-      await user.click(screen.getByRole('button', { name: '256' }));
-      await user.click(screen.getByRole('button', { name: 'Натуральный титан' }));
+      await user.click(screen.getByTestId('receive-storage-select'));
+      await user.click(await screen.findByRole('option', { name: '256GB' }));
+      const batchColor1 = screen.getByTestId('receive-color-input');
+      await user.clear(batchColor1);
+      await user.type(batchColor1, 'Нат');
+      await user.click(await screen.findByRole('option', { name: 'Натуральный титан' }));
       const retailInput = screen.getByLabelText(/Розничная цена/i);
       await user.clear(retailInput);
       await user.type(retailInput, '115000');
@@ -767,8 +790,12 @@ describe('Честное распознавание IMEI без выдуманн
           'iPhone 15 Pro Max',
         );
       });
-      await user.click(screen.getByRole('button', { name: '512' }));
-      await user.click(screen.getByRole('button', { name: 'Синий титан' }));
+      await user.click(screen.getByTestId('receive-storage-select'));
+      await user.click(await screen.findByRole('option', { name: '512GB' }));
+      const batchColor2 = screen.getByTestId('receive-color-input');
+      await user.clear(batchColor2);
+      await user.type(batchColor2, 'Синий т');
+      await user.click(await screen.findByRole('option', { name: 'Синий титан' }));
       const retailInput2 = screen.getByLabelText(/Розничная цена/i);
       await user.clear(retailInput2);
       await user.type(retailInput2, '135000');

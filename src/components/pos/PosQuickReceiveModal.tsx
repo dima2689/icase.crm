@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
-  ActionIcon,
   Alert,
   Badge,
   Box,
@@ -31,7 +30,6 @@ import {
   PackagePlus,
   QrCode,
   RotateCcw,
-  Search,
   ShoppingBag,
   Sparkles,
   User,
@@ -101,6 +99,8 @@ import {
   inferBrandFromModelName,
   isAccessoryOrSparePartName,
   preloadGsmaTacDatabase,
+  buildBilingualColorSuggestOptions,
+  buildStorageDropdownOptions,
   saveQuickReceiveMemory,
   STORAGE_CHIP_OPTIONS,
 } from '../../services/stock/tacDatabase';
@@ -189,18 +189,6 @@ export interface PosQuickReceiveModalProps {
   onCompletedInstantSale: (payload: PosQuickReceivedInstantSalePayload) => Promise<void>;
 }
 
-const DEFAULT_COLOR_CHIPS = [
-  'Black',
-  'White',
-  'Natural Titanium',
-  'Desert Titanium',
-  'Blue',
-  'Silver',
-  'Space Black',
-  'Midnight',
-  'Starlight',
-] as const;
-
 function escapeRegExpLiteral(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -222,7 +210,7 @@ function stripTrailingStorageAndColor(
   let text = rawName.replace(/\s+/g, ' ').trim();
   if (!text) return '';
 
-  if (colorToStrip?.trim()) {
+  if (colorToStrip && colorToStrip.trim().length >= 3) {
     const colRx = new RegExp(
       `(?<![a-zа-яё0-9])${escapeRegExpLiteral(colorToStrip.trim())}(?![a-zа-яё0-9])`,
       'giu',
@@ -971,19 +959,28 @@ export function PosQuickReceiveModal({
     [modelName],
   );
 
-  const storageChipList = useMemo<string[]>(() => {
+  const storageDropdownOptions = useMemo(() => {
+    const cfgMemories = getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.memories);
     if (officialSpecs?.memories && officialSpecs.memories.length > 0) {
-      return officialSpecs.memories;
+      const knownStandard = new Set(STORAGE_CHIP_OPTIONS.map((c) => c.value.toLowerCase()));
+      const extraUserMemories = cfgMemories.filter((m) => !knownStandard.has(m.toLowerCase()));
+      return buildStorageDropdownOptions([...officialSpecs.memories, ...extraUserMemories]);
     }
-    return STORAGE_CHIP_OPTIONS.map((o) => o.value).slice(0, 6);
-  }, [officialSpecs]);
+    if (cfgMemories.length > 0) {
+      return buildStorageDropdownOptions(cfgMemories);
+    }
+    return buildStorageDropdownOptions(STORAGE_CHIP_OPTIONS);
+  }, [officialSpecs, moduleConfig.stock.dictionaries.memories]);
 
-  const colorChipList = useMemo(() => {
-    if (officialSpecs?.colors && officialSpecs.colors.length > 0) {
-      return officialSpecs.colors.slice(0, 8);
-    }
-    return Array.from(DEFAULT_COLOR_CHIPS);
-  }, [officialSpecs]);
+  const colorSuggestOptions = useMemo(
+    () =>
+      buildBilingualColorSuggestOptions({
+        officialColors: officialSpecs?.colors,
+        configuredColors: getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.colors),
+        catalogColors: effectiveProducts.map((pr) => pr.color),
+      }),
+    [officialSpecs, moduleConfig.stock.dictionaries.colors, effectiveProducts],
+  );
 
   const marketBenchmark = useMemo(() => {
     if (!canViewCostPrice || !modelName.trim()) return null;
@@ -1911,9 +1908,8 @@ export function PosQuickReceiveModal({
                 label="Категория"
                 aria-label="Категория"
                 data-testid="pos-quick-receive-category-select"
-                placeholder="Поиск или новая категория…"
+                placeholder="Категория…"
                 clearable
-                leftSection={<Search size={14} color="#64748B" />}
                 data={categorySelectData}
                 value={categoryId}
                 onChange={(val) => setCategoryId(val)}
@@ -1948,9 +1944,8 @@ export function PosQuickReceiveModal({
                 label="Бренд"
                 aria-label="Бренд"
                 data-testid="pos-quick-receive-brand-select"
-                placeholder="Поиск или новый бренд…"
+                placeholder="Бренд…"
                 clearable
-                leftSection={<Search size={14} color="#64748B" />}
                 data={brandSelectData}
                 value={brand || null}
                 onChange={(val) => setBrand(val ? String(val) : '')}
@@ -2004,87 +1999,61 @@ export function PosQuickReceiveModal({
               />
             )}
 
-            {/* 4. Чипсы Памяти, Цвета и SIM (для серийных устройств) */}
+            {/* 4. Память (выпадающий список), Цвет (подсказки с первых букв) и Тип SIM */}
             {trackingMode === 'serial' && (
-              <Stack gap={6}>
-                <Box>
-                  <Group justify="space-between" align="center" mb={4}>
-                    <Text size="xs" fw={600} c="dimmed">
-                      Память
-                    </Text>
-                    {storage && (
-                      <ActionIcon
-                        size="xs"
-                        variant="subtle"
-                        color="gray"
-                        aria-label="Сбросить память"
-                        onClick={() => handleSelectStorageChip('')}
-                      >
-                        ×
-                      </ActionIcon>
-                    )}
-                  </Group>
-                  <Group gap={5} wrap="wrap">
-                    {storageChipList.map((st) => {
-                      const active = storage.toUpperCase() === st.toUpperCase();
-                      return (
-                        <Button
-                          key={st}
-                          type="button"
-                          size="compact-xs"
-                          radius="xl"
-                          variant={active ? 'filled' : 'default'}
-                          color={active ? 'teal' : 'gray'}
-                          className="tabular-nums"
-                          onClick={() => handleSelectStorageChip(active ? '' : st)}
-                        >
-                          {st}
-                        </Button>
-                      );
-                    })}
-                  </Group>
-                </Box>
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                <CreatableSelect
+                  size="sm"
+                  label="Память"
+                  aria-label="Память"
+                  data-testid="pos-quick-receive-storage-select"
+                  className="tabular-nums"
+                  placeholder="64GB … 2TB"
+                  clearable
+                  withinPortal
+                  zIndex={1100}
+                  value={storage ? storage : null}
+                  onChange={(val) => handleSelectStorageChip(val ? String(val) : '')}
+                  onCreateOption={(newMem) => {
+                    addModuleOption('stock', 'memories', newMem);
+                    handleSelectStorageChip(newMem);
+                  }}
+                  creatableLabel={(q) => `+ Добавить объём «${q}»`}
+                  data={storageDropdownOptions}
+                />
 
-                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                  <TextInput
-                    size="xs"
-                    label="Цвет"
-                    placeholder="Например: Natural Titanium"
-                    value={color}
-                    onChange={(e) => handleSelectColorChip(e.currentTarget.value)}
-                  />
-                  <SafeSelect
-                    size="xs"
-                    label="Тип SIM"
-                    placeholder="Не указан"
-                    clearable
-                    data={SIM_TYPE_SELECT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                    value={simType || null}
-                    onChange={(val) => setSimType(val ?? '')}
-                  />
-                </SimpleGrid>
+                <CreatableSelect
+                  size="sm"
+                  label="Цвет"
+                  aria-label="Цвет"
+                  data-testid="pos-quick-receive-color-input"
+                  placeholder="Введите цвет…"
+                  clearable
+                  withinPortal
+                  zIndex={1100}
+                  openOnFocus={false}
+                  hideChevron
+                  commitFreeTextOnChange
+                  value={color ? color : null}
+                  onChange={(val) => handleSelectColorChip(val ? String(val) : '')}
+                  onCreateOption={(newCol) => {
+                    addModuleOption('stock', 'colors', newCol);
+                    handleSelectColorChip(newCol);
+                  }}
+                  creatableLabel={(q) => `+ Добавить цвет «${q}»`}
+                  data={colorSuggestOptions}
+                />
 
-                {colorChipList.length > 0 && (
-                  <Group gap={5} wrap="wrap">
-                    {colorChipList.map((col) => {
-                      const active = Boolean(color && areColorsEquivalent(color, col));
-                      return (
-                        <Button
-                          key={col}
-                          type="button"
-                          size="compact-xs"
-                          radius="xl"
-                          variant={active ? 'light' : 'subtle'}
-                          color={active ? 'blue' : 'gray'}
-                          onClick={() => handleSelectColorChip(active ? '' : col)}
-                        >
-                          {col}
-                        </Button>
-                      );
-                    })}
-                  </Group>
-                )}
-              </Stack>
+                <SafeSelect
+                  size="sm"
+                  label="Тип SIM"
+                  placeholder="Не указан"
+                  clearable
+                  data={SIM_TYPE_SELECT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  value={simType || null}
+                  onChange={(val) => setSimType(val ?? '')}
+                />
+              </SimpleGrid>
             )}
 
             {/* Доп. поля для Б/У устройства */}

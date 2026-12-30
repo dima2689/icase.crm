@@ -35,7 +35,6 @@ import {
   Plus,
   Printer,
   Save,
-  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -1618,15 +1617,14 @@ export function CreateRepairModal({
                     2. Устройство{repairsCfg.toggles.showKit ? ' и комплектация' : ''}
                   </Text>
 
-                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                  <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
                     <CreatableSelect
                       label="Категория"
                       aria-label="Категория ремонта"
                       data-testid="repair-category-select"
-                      placeholder="Поиск категории…"
+                      placeholder="Категория…"
                       size="sm"
                       clearable
-                      leftSection={<Search size={14} color="#64748B" />}
                       value={selectedCategory}
                       onChange={(val) => setSelectedCategory(val)}
                       onCreateOption={(newCat) => {
@@ -1640,10 +1638,9 @@ export function CreateRepairModal({
                       label="Бренд"
                       aria-label="Бренд ремонта"
                       data-testid="repair-brand-select"
-                      placeholder="Поиск бренда…"
+                      placeholder="Бренд…"
                       size="sm"
                       clearable
-                      leftSection={<Search size={14} color="#64748B" />}
                       value={selectedBrand}
                       onChange={(val) => setSelectedBrand(val)}
                       onCreateOption={(newBrand) => {
@@ -1653,125 +1650,134 @@ export function CreateRepairModal({
                       creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
                       data={repairBrandOptions}
                     />
-
-                    <Controller
-                      control={control}
-                      name="device"
-                      render={({ field }) => (
-                        <Autocomplete
-                          label="Модель устройства"
-                          placeholder="iPhone 15 Pro, Dyson…"
-                          withAsterisk
-                          data={filteredDeviceSuggestions}
-                          value={field.value}
-                          onChange={(nextVal) => {
-                            field.onChange(nextVal);
-                            const detBrand = detectKnownBrandFromText(nextVal, repairBrandOptions);
-                            if (detBrand && !selectedBrand) {
-                              setSelectedBrand(detBrand);
-                            }
-                            const detCat = inferRepairCategoryFromDevice(nextVal);
-                            if (detCat && !selectedCategory) {
-                              setSelectedCategory(detCat);
-                            }
-                          }}
-                          error={errors.device?.message}
-                        />
-                      )}
-                    />
                   </SimpleGrid>
 
-                  {repairsCfg.toggles.showKit && (
-                    <Box data-testid="repair-kit-section">
-                      <Text size="xs" fw={600} c="dimmed" mb={4}>
-                        Комплектация при приёме
-                      </Text>
-                      <Group gap={6} wrap="wrap" align="center">
-                        <Chip.Group
-                          multiple
-                          value={selectedKitChips}
-                          onChange={handleKitChipsChange}
-                        >
-                          <Group gap={6} wrap="wrap">
-                            {Array.from(
-                              new Set([...visibleEquipmentChips, ...selectedKitChips]),
-                            ).map((kitChip) => (
-                              <Chip
-                                key={kitChip}
-                                value={kitChip}
-                                size="xs"
-                                variant="light"
-                                color="blue"
-                              >
-                                {kitChip}
-                              </Chip>
-                            ))}
-                          </Group>
-                        </Chip.Group>
+                  <Controller
+                    control={control}
+                    name="device"
+                    render={({ field }) => (
+                      <Autocomplete
+                        label="Модель устройства"
+                        placeholder="iPhone 15 Pro, Dyson…"
+                        withAsterisk
+                        size="sm"
+                        data={filteredDeviceSuggestions}
+                        value={field.value}
+                        onChange={(nextVal) => {
+                          field.onChange(nextVal);
+                          const detBrand = detectKnownBrandFromText(nextVal, repairBrandOptions);
+                          if (detBrand && !selectedBrand) {
+                            setSelectedBrand(detBrand);
+                          }
+                          const detCat = inferRepairCategoryFromDevice(nextVal);
+                          if (detCat && !selectedCategory) {
+                            setSelectedCategory(detCat);
+                          }
+                        }}
+                        error={errors.device?.message}
+                      />
+                    )}
+                  />
 
-                        {addingKitChip ? (
-                          <Group gap={4} wrap="nowrap">
-                            <TextInput
-                              size="xs"
-                              w={140}
-                              autoFocus
-                              placeholder="Новый элемент…"
-                              value={newKitChipDraft}
-                              onChange={(e) => setNewKitChipDraft(e.currentTarget.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCreateCustomKitChip();
-                                } else if (e.key === 'Escape') {
-                                  setNewKitChipDraft('');
-                                  setAddingKitChip(false);
-                                }
-                              }}
-                            />
-                            <ActionIcon
-                              type="button"
-                              size="sm"
-                              color="teal"
-                              variant="filled"
-                              aria-label="Сохранить вариант комплектации"
-                              onClick={handleCreateCustomKitChip}
-                            >
-                              <Check size={13} />
-                            </ActionIcon>
-                            <ActionIcon
-                              type="button"
-                              size="sm"
-                              color="gray"
-                              variant="subtle"
-                              aria-label="Отменить"
-                              onClick={() => {
-                                setNewKitChipDraft('');
-                                setAddingKitChip(false);
-                              }}
-                            >
-                              <X size={13} />
-                            </ActionIcon>
-                          </Group>
-                        ) : (
+                  {repairsCfg.toggles.showKit && (
+                    <Box
+                      data-testid="repair-kit-section"
+                      pt={8}
+                      mt={2}
+                      style={{ borderTop: '1px solid #F1F5F9' }}
+                    >
+                      <Group justify="space-between" align="center" mb={6} wrap="nowrap">
+                        <Text size="xs" fw={600} c="#475569">
+                          Комплектация при приёме
+                        </Text>
+                        {!addingKitChip && (
                           <Button
                             type="button"
                             size="compact-xs"
                             radius="xl"
-                            variant="light"
+                            variant="subtle"
                             color="blue"
+                            px={8}
                             leftSection={<Plus size={11} />}
                             onClick={() => setAddingKitChip(true)}
                             data-testid="repair-add-kit-chip-btn"
                           >
-                            Свой
+                            Свой вариант
                           </Button>
                         )}
                       </Group>
 
+                      {addingKitChip && (
+                        <Group gap={6} mb={8} wrap="nowrap">
+                          <TextInput
+                            size="xs"
+                            style={{ flex: 1 }}
+                            autoFocus
+                            placeholder="Новый элемент комплекта…"
+                            value={newKitChipDraft}
+                            onChange={(e) => setNewKitChipDraft(e.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleCreateCustomKitChip();
+                              } else if (e.key === 'Escape') {
+                                setNewKitChipDraft('');
+                                setAddingKitChip(false);
+                              }
+                            }}
+                          />
+                          <ActionIcon
+                            type="button"
+                            size="sm"
+                            color="teal"
+                            variant="filled"
+                            aria-label="Сохранить вариант комплектации"
+                            onClick={handleCreateCustomKitChip}
+                          >
+                            <Check size={13} />
+                          </ActionIcon>
+                          <ActionIcon
+                            type="button"
+                            size="sm"
+                            color="gray"
+                            variant="subtle"
+                            aria-label="Отменить"
+                            onClick={() => {
+                              setNewKitChipDraft('');
+                              setAddingKitChip(false);
+                            }}
+                          >
+                            <X size={13} />
+                          </ActionIcon>
+                        </Group>
+                      )}
+
+                      <Chip.Group
+                        multiple
+                        value={selectedKitChips}
+                        onChange={handleKitChipsChange}
+                      >
+                        <Group gap={6} wrap="wrap">
+                          {Array.from(
+                            new Set([...visibleEquipmentChips, ...selectedKitChips]),
+                          ).map((kitChip) => (
+                            <Chip
+                              key={kitChip}
+                              value={kitChip}
+                              size="xs"
+                              variant="light"
+                              color="blue"
+                            >
+                              {kitChip}
+                            </Chip>
+                          ))}
+                        </Group>
+                      </Chip.Group>
+
                       <TextInput
-                        mt={6}
+                        mt={8}
                         size="xs"
-                        placeholder="Дополнительно к комплекту (например: оригинальный чехол MagSafe)…"
+                        placeholder="Примечание к комплекту…"
                         value={customKitNote}
                         onChange={(e) => {
                           const val = e.currentTarget.value;

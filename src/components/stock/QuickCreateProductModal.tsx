@@ -16,7 +16,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { Check, Globe, PackagePlus, Search, Sparkles } from 'lucide-react';
+import { Check, Globe, PackagePlus, Sparkles } from 'lucide-react';
 import { inferProductCatalogAttributes, useCreateCatalogCategory, useCreateProduct, useReceiveStock } from '../../api/stock';
 import type {
   CategoryRecord,
@@ -352,11 +352,10 @@ export function QuickCreateProductModal({
             <CreatableSelect
               label="Категория"
               aria-label="Категория"
-              placeholder="Поиск или новая категория…"
+              placeholder="Категория…"
               clearable
               withinPortal
               zIndex={1000}
-              leftSection={<Search size={14} color="#64748B" />}
               value={safeCategoryValue}
               onChange={(val) => {
                 setManualCategoryTouched(true);
@@ -393,11 +392,10 @@ export function QuickCreateProductModal({
             <CreatableSelect
               label="Бренд"
               aria-label="Бренд"
-              placeholder="Поиск или новый бренд…"
+              placeholder="Бренд…"
               clearable
               withinPortal
               zIndex={1000}
-              leftSection={<Search size={14} color="#64748B" />}
               value={brand || null}
               onChange={(val) => {
                 setManualBrandTouched(true);

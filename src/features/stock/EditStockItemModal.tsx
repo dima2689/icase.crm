@@ -23,7 +23,7 @@ import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { AlertCircle, BatteryCharging, Globe, Pencil, Save, Search } from 'lucide-react';
+import { AlertCircle, BatteryCharging, Globe, Pencil, Save } from 'lucide-react';
 import { useCreateCatalogCategory, useUpdateStockItem } from '../../api/stock';
 import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
@@ -489,8 +489,7 @@ export function EditStockItemModal({
                       label="Категория"
                       aria-label="Категория"
                       size={isMobile ? 'md' : 'sm'}
-                      leftSection={<Search size={14} color="#64748B" />}
-                      data={categoryOptions}
+                              data={categoryOptions}
                       value={field.value ? String(field.value) : null}
                       onChange={(val) => field.onChange(val ? String(val) : null)}
                       onCreateOption={async (newCatName) => {
@@ -519,7 +518,7 @@ export function EditStockItemModal({
                       }}
                       creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
                       clearable
-                      placeholder="Поиск или новая категория…"
+                      placeholder="Категория…"
                     />
                   )}
                 />
@@ -532,8 +531,7 @@ export function EditStockItemModal({
                       label="Бренд"
                       aria-label="Бренд"
                       size={isMobile ? 'md' : 'sm'}
-                      leftSection={<Search size={14} color="#64748B" />}
-                      data={brandOptions}
+                              data={brandOptions}
                       value={field.value ? String(field.value) : null}
                       onChange={(val) => field.onChange(val ? String(val) : '')}
                       onCreateOption={(newBrand) => {
@@ -543,7 +541,7 @@ export function EditStockItemModal({
                       }}
                       creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
                       clearable
-                      placeholder="Поиск или новый бренд…"
+                      placeholder="Бренд…"
                     />
                   )}
                 />

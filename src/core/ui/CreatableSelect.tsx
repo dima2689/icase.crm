@@ -20,6 +20,7 @@ export type RawCreatableOption =
   | {
       value: string | number | null | undefined;
       label?: string | number | null;
+      keywords?: string | null;
       disabled?: boolean;
     };
 
@@ -29,7 +30,7 @@ export interface CreatableSelectProps {
   onChange: (value: string | null) => void;
   /**
    * Может вернуть созданный `value` (например, UUID новой категории из БД) —
-   * синхронно или через Promise. Если возвращает `undefined` / `void`,
+   * синхронно или через Promise. Если возвращает `undefined` / объект,
    * в `onChange` передаётся введённый `newLabel`.
    */
   onCreateOption?: (newLabel: string) => unknown;
@@ -45,9 +46,22 @@ export interface CreatableSelectProps {
   zIndex?: number;
   leftSection?: React.ReactNode;
   selectOnFocus?: boolean;
+  /**
+   * Если `false` (например, для поля «Цвет»), выпадающий список НЕ открывается при простом клике/фокусе,
+   * а появляется только когда пользователь начинает печатать первые буквы.
+   */
+  openOnFocus?: boolean;
+  /** Скрыть стрелку шеврона справа (для чистых текстовых полей с автоподсказкой при наборе). */
+  hideChevron?: boolean;
+  /**
+   * Если `true`, ввод текста сразу синхронизируется с `onChange(nextText)` (не сбрасываясь на `onBlur`),
+   * а клик по подсказке из выпадающего списка подставляет выбранный канонический вариант.
+   */
+  commitFreeTextOnChange?: boolean;
   creatableLabel?: (query: string) => string;
   'aria-label'?: string;
   'data-testid'?: string;
+  className?: string;
   style?: React.CSSProperties;
   styles?: Record<string, React.CSSProperties>;
 }
@@ -55,6 +69,7 @@ export interface CreatableSelectProps {
 interface NormalizedOption {
   value: string;
   label: string;
+  keywordsLower: string;
   disabled?: boolean;
 }
 
@@ -79,9 +94,13 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
       zIndex = 1000,
       leftSection,
       selectOnFocus = true,
+      openOnFocus = true,
+      hideChevron = false,
+      commitFreeTextOnChange = false,
       creatableLabel = (q) => `+ Добавить «${q}»`,
       'aria-label': ariaLabel,
       'data-testid': dataTestId,
+      className,
       style,
       styles,
     }: CreatableSelectProps,
@@ -94,6 +113,7 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
     });
 
     const [isCreating, setIsCreating] = useState(false);
+    const [isFocused, setIsFocused] = useState(false);
 
     const normalizedOptions = useMemo<NormalizedOption[]>(() => {
       const out: NormalizedOption[] = [];
@@ -104,7 +124,7 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
           const val = String(raw).trim();
           if (!val || seen.has(val.toLowerCase())) continue;
           seen.add(val.toLowerCase());
-          out.push({ value: val, label: val });
+          out.push({ value: val, label: val, keywordsLower: val.toLowerCase() });
         } else if (typeof raw === 'object') {
           const val = String(raw.value ?? '').trim();
           if (!val || seen.has(val.toLowerCase())) continue;
@@ -113,13 +133,15 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
             raw.label !== null && raw.label !== undefined && String(raw.label).trim()
               ? String(raw.label).trim()
               : val;
-          out.push({ value: val, label: lbl, disabled: raw.disabled });
+          const kw = `${lbl} ${val} ${raw.keywords ?? ''}`.toLowerCase();
+          out.push({ value: val, label: lbl, keywordsLower: kw, disabled: raw.disabled });
         }
       }
       return out;
     }, [data]);
 
-    const normalizedValue = value === null || value === undefined ? '' : String(value).trim();
+    const rawStringValue = value === null || value === undefined ? '' : String(value);
+    const normalizedValue = rawStringValue.trim();
 
     const selectedOption = useMemo(
       () =>
@@ -136,23 +158,40 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
     const [search, setSearch] = useState<string>(resolvedDisplayLabel);
 
     useEffect(() => {
-      if (!isCreating) {
-        setSearch(resolvedDisplayLabel);
+      if (isCreating) return;
+      if (commitFreeTextOnChange && isFocused) {
+        if (rawStringValue === '' && search !== '') {
+          setSearch('');
+        }
+        return;
       }
-    }, [resolvedDisplayLabel, isCreating]);
+      setSearch(resolvedDisplayLabel);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [resolvedDisplayLabel, rawStringValue, isCreating, commitFreeTextOnChange, isFocused]);
 
     const trimmedQuery = search.trim();
-    const isTypingCustomQuery =
-      trimmedQuery.length > 0 &&
-      trimmedQuery.toLowerCase() !== resolvedDisplayLabel.trim().toLowerCase();
+    const isTypingCustomQuery = commitFreeTextOnChange
+      ? trimmedQuery.length > 0
+      : trimmedQuery.length > 0 &&
+        trimmedQuery.toLowerCase() !== resolvedDisplayLabel.trim().toLowerCase();
 
     const filteredOptions = useMemo(() => {
       if (!isTypingCustomQuery) return normalizedOptions;
       const qLower = trimmedQuery.toLowerCase();
-      return normalizedOptions.filter(
-        (opt) =>
-          opt.label.toLowerCase().includes(qLower) || opt.value.toLowerCase().includes(qLower),
-      );
+      const matched: Array<{ opt: NormalizedOption; rank: number; idx: number }> = [];
+      normalizedOptions.forEach((opt, idx) => {
+        const lblLow = opt.label.toLowerCase();
+        const valLow = opt.value.toLowerCase();
+        if (lblLow.startsWith(qLower) || valLow.startsWith(qLower)) {
+          matched.push({ opt, rank: 0, idx });
+        } else if (lblLow.includes(qLower) || valLow.includes(qLower)) {
+          matched.push({ opt, rank: 1, idx });
+        } else if (opt.keywordsLower.includes(qLower)) {
+          matched.push({ opt, rank: 2, idx });
+        }
+      });
+      matched.sort((a, b) => a.rank - b.rank || a.idx - b.idx);
+      return matched.map((m) => m.opt);
     }, [isTypingCustomQuery, normalizedOptions, trimmedQuery]);
 
     const exactOptionMatch = useMemo(() => {
@@ -232,6 +271,36 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
       combobox.closeDropdown();
     };
 
+    const showClearButton =
+      clearable && Boolean(normalizedValue || (commitFreeTextOnChange && search)) && !disabled;
+
+    const rightSectionNode = isCreating ? (
+      <Loader size={13} color="blue" />
+    ) : showClearButton ? (
+      <ActionIcon
+        type="button"
+        size="xs"
+        variant="subtle"
+        color="gray"
+        aria-label="Очистить выбор"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onChange(null);
+          setSearch('');
+          if (openOnFocus) {
+            combobox.openDropdown();
+          } else {
+            combobox.closeDropdown();
+          }
+        }}
+      >
+        <X size={13} />
+      </ActionIcon>
+    ) : hideChevron ? undefined : (
+      <ChevronDown size={14} color="#64748B" />
+    );
+
     return (
       <Combobox
         store={combobox}
@@ -251,65 +320,60 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
             withAsterisk={withAsterisk}
             aria-label={ariaLabel}
             data-testid={dataTestId}
+            className={className}
             style={style}
             styles={styles}
             leftSection={leftSection}
             leftSectionPointerEvents="none"
             value={search}
-            rightSectionPointerEvents={clearable && normalizedValue && !isCreating ? 'all' : 'none'}
-            rightSection={
-              isCreating ? (
-                <Loader size={13} color="blue" />
-              ) : clearable && normalizedValue && !disabled ? (
-                <ActionIcon
-                  type="button"
-                  size="xs"
-                  variant="subtle"
-                  color="gray"
-                  aria-label="Очистить выбор"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange(null);
-                    setSearch('');
-                    combobox.openDropdown();
-                  }}
-                >
-                  <X size={13} />
-                </ActionIcon>
-              ) : (
-                <ChevronDown size={14} color="#64748B" />
-              )
-            }
+            rightSectionPointerEvents={showClearButton && !isCreating ? 'all' : 'none'}
+            rightSection={rightSectionNode}
             onClick={() => {
-              if (!disabled && !isCreating) combobox.openDropdown();
+              if (!disabled && !isCreating && openOnFocus) {
+                combobox.openDropdown();
+              }
             }}
             onFocus={(event) => {
+              setIsFocused(true);
               if (!disabled && !isCreating) {
-                combobox.openDropdown();
-                if (selectOnFocus && event.currentTarget.value) {
+                if (openOnFocus) {
+                  combobox.openDropdown();
+                }
+                if (selectOnFocus && !commitFreeTextOnChange && event.currentTarget.value) {
                   try {
                     event.currentTarget.select();
                   } catch {
-                    // ignore in synthetic DOM environments without selection support
+                    // ignore in synthetic DOM environments
                   }
                 }
               }
             }}
             onBlur={() => {
+              setIsFocused(false);
               combobox.closeDropdown();
-              if (!isCreating) {
+              if (!isCreating && !commitFreeTextOnChange) {
                 setSearch(resolvedDisplayLabel);
               }
             }}
             onChange={(event) => {
               const nextText = event.currentTarget.value;
               setSearch(nextText);
-              if (clearable && nextText === '' && normalizedValue) {
+              if (commitFreeTextOnChange) {
+                onChange(nextText || null);
+              } else if (clearable && nextText === '' && normalizedValue) {
                 onChange(null);
               }
-              combobox.openDropdown();
-              combobox.updateSelectedOptionIndex();
+              if (!openOnFocus) {
+                if (nextText.trim().length > 0) {
+                  combobox.openDropdown();
+                  combobox.updateSelectedOptionIndex();
+                } else {
+                  combobox.closeDropdown();
+                }
+              } else {
+                combobox.openDropdown();
+                combobox.updateSelectedOptionIndex();
+              }
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
@@ -371,7 +435,9 @@ export const CreatableSelect = forwardRef<HTMLInputElement, CreatableSelectProps
                   }}
                 >
                   <Group gap={6} wrap="nowrap">
-                    <Plus size={14} color="#2563EB" style={{ flexShrink: 0 }} />
+                    {!creatableLabel(trimmedQuery).trim().startsWith('+') && (
+                      <Plus size={14} color="#2563EB" style={{ flexShrink: 0 }} />
+                    )}
                     <Text size="xs" fw={700} c="blue.8" lineClamp={1}>
                       {creatableLabel(trimmedQuery)}
                     </Text>

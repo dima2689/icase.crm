@@ -319,7 +319,67 @@ test.describe('UI/UX, геометрия вёрстки, дизайн-систе
     expect(Math.abs(receiveGeometry!.categoryHeight - 36)).toBeLessThanOrEqual(1);
     expect(Math.abs(receiveGeometry!.modelHeight - 36)).toBeLessThanOrEqual(1);
     expect(receiveGeometry!.columnsTopDiff).toBeLessThanOrEqual(2);
+
+    // Ряд 2 приёмки (Память + Цвет + SIM / eSIM): единая базовая линия 36px, 0 серых кнопок снизу, выпадающая память и подсказки цвета с первых букв
+    const receiveSpecsRow = await page.evaluate(() => {
+      const st = document.querySelector<HTMLElement>('[data-testid="receive-storage-select"]');
+      const col = document.querySelector<HTMLElement>('[data-testid="receive-color-input"]');
+      const sim = document.querySelector<HTMLElement>('[data-testid="receive-sim-type-select"]');
+      const oldChips = document.querySelector('[data-testid="official-color-chips"]');
+      if (!st || !col || !sim) return null;
+      const r1 = st.getBoundingClientRect();
+      const r2 = col.getBoundingClientRect();
+      const r3 = sim.getBoundingClientRect();
+      return {
+        topDiff12: Math.abs(Math.round(r1.top - r2.top)),
+        topDiff23: Math.abs(Math.round(r2.top - r3.top)),
+        h1: Math.round(r1.height),
+        h2: Math.round(r2.height),
+        h3: Math.round(r3.height),
+        hasOldChips: Boolean(oldChips),
+      };
+    });
+    expect(receiveSpecsRow).not.toBeNull();
+    expect(receiveSpecsRow!.topDiff12).toBeLessThanOrEqual(1);
+    expect(receiveSpecsRow!.topDiff23).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveSpecsRow!.h1 - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveSpecsRow!.h2 - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(receiveSpecsRow!.h3 - 36)).toBeLessThanOrEqual(1);
+    expect(receiveSpecsRow!.hasOldChips).toBe(false);
+
     await receiveModal.getByRole('button', { name: 'Отмена' }).click();
+
+    // 3b. Модалка «Быстрая приёмка устройства в ремонт»: блок «2. Устройство и комплектация» без переноса лейбла «Модель устройства *»
+    await gotoCrmRoute(page, '/repairs');
+    await page.getByRole('button', { name: /Принять в ремонт/i }).first().click();
+    const repairModal = page.getByRole('dialog').last();
+    await expect(repairModal).toBeVisible();
+    const repairDeviceGeometry = await page.evaluate(() => {
+      const cat = document.querySelector<HTMLElement>('[data-testid="repair-category-select"]');
+      const br = document.querySelector<HTMLElement>('[data-testid="repair-brand-select"]');
+      const dev = document.querySelector<HTMLElement>(
+        '[role="dialog"] input[placeholder*="iPhone 15 Pro"]',
+      );
+      const kitBtn = document.querySelector<HTMLElement>('[data-testid="repair-add-kit-chip-btn"]');
+      if (!cat || !br || !dev || !kitBtn) return null;
+      const catR = cat.getBoundingClientRect();
+      const brR = br.getBoundingClientRect();
+      const devR = dev.getBoundingClientRect();
+      const devLabel = dev.closest('.mantine-Autocomplete-root')?.querySelector('label');
+      const labelR = devLabel ? devLabel.getBoundingClientRect() : null;
+      return {
+        catBrandTopDiff: Math.abs(Math.round(catR.top - brR.top)),
+        deviceBelowRow1: Math.round(devR.top - catR.bottom) >= 16,
+        deviceFullRowWidth: Math.round(devR.width) >= Math.round(catR.width + brR.width),
+        deviceLabelHeight: labelR ? Math.round(labelR.height) : 0,
+      };
+    });
+    expect(repairDeviceGeometry).not.toBeNull();
+    expect(repairDeviceGeometry!.catBrandTopDiff).toBeLessThanOrEqual(1);
+    expect(repairDeviceGeometry!.deviceBelowRow1).toBe(true);
+    expect(repairDeviceGeometry!.deviceFullRowWidth).toBe(true);
+    expect(repairDeviceGeometry!.deviceLabelHeight).toBeLessThanOrEqual(24);
+    await repairModal.getByRole('button', { name: 'Отмена' }).click();
 
     // 4. POS-касса (/pos): контролы тулбара каталога 36px в один ряд и нет двойных плюсов "+ + Своя услуга"
     await gotoCrmRoute(page, '/pos');

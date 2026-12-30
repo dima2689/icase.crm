@@ -15,7 +15,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { PackagePlus, Search } from 'lucide-react';
+import { PackagePlus } from 'lucide-react';
 import { inferProductCatalogAttributes, useCreateCatalogCategory, useCreateProduct } from '../../api/stock';
 import type {
   CategoryRecord,
@@ -326,12 +326,11 @@ export function QuickCreateModelModal({
             <CreatableSelect
               label="Категория"
               aria-label="Категория"
-              placeholder="Поиск или новая категория…"
+              placeholder="Категория…"
               size="sm"
               clearable
               withinPortal
               zIndex={1100}
-              leftSection={<Search size={14} color="#64748B" />}
               data-testid="quick-create-model-category"
               value={safeCategoryValue}
               onChange={(val) => {
@@ -375,12 +374,11 @@ export function QuickCreateModelModal({
             <CreatableSelect
               label="Бренд"
               aria-label="Бренд"
-              placeholder="Поиск или новый бренд…"
+              placeholder="Бренд…"
               size="sm"
               clearable
               withinPortal
               zIndex={1100}
-              leftSection={<Search size={14} color="#64748B" />}
               data-testid="quick-create-model-brand"
               value={brand || null}
               onChange={(val) => {
