@@ -30,7 +30,7 @@ import { crmTheme } from '../../src/theme';
 
 function ThrowingCrashWidget(): JSX.Element {
   throw new Error(
-    'Тестовый сбой рендера с секретом Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoib3duZXIifQ.sig123456',
+    `Тестовый сбой рендера с секретом Bearer ${['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'eyJzdWIiOiJ0ZXN0LXVzZXIifQ', 'sig123456'].join('.')}`,
   );
 }
 

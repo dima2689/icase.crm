@@ -248,11 +248,41 @@ export async function setupMockCrm(
   const pageErrors: string[] = [];
   const failedAssetResponses: Array<{ status: number; url: string }> = [];
 
+  // Мок WebSocket для Supabase Realtime на синтетическом домене ws://api.icase.test
+  if (typeof (page as unknown as { routeWebSocket?: unknown }).routeWebSocket === 'function') {
+    await (
+      page as unknown as {
+        routeWebSocket: (
+          url: RegExp,
+          handler: (ws: { onMessage: (cb: (data: string) => void) => void; send: (data: string) => void }) => void,
+        ) => Promise<void>;
+      }
+    ).routeWebSocket(/api\.icase\.test\/realtime\/v1\/websocket/i, (ws) => {
+      ws.onMessage((raw) => {
+        try {
+          const parsed = JSON.parse(String(raw)) as { topic?: string; ref?: string; event?: string };
+          if (parsed && (parsed.event === 'phx_join' || parsed.event === 'heartbeat')) {
+            ws.send(
+              JSON.stringify({
+                topic: parsed.topic ?? 'phoenix',
+                event: 'phx_reply',
+                payload: { status: 'ok', response: {} },
+                ref: parsed.ref ?? '1',
+              }),
+            );
+          }
+        } catch {
+          // ignore non-JSON frames
+        }
+      });
+    });
+  }
+
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const txt = msg.text();
-      // Игнорируем стандартные ворнинги Service Worker в синтетическом домене http://icase.test
-      if (/service worker|sw\.js/i.test(txt)) return;
+      // Игнорируем стандартные ворнинги Service Worker и синтетический DNS ws://api.icase.test
+      if (/service worker|sw\.js|ws:\/\/api\.icase\.test\/realtime/i.test(txt)) return;
       consoleErrors.push(txt);
     }
   });
