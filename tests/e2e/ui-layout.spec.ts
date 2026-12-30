@@ -151,22 +151,37 @@ test.describe('UI/UX, геометрия вёрстки, дизайн-систе
 
     const filterInputsHeights = await page.evaluate(() => {
       const topRow = document.querySelector<HTMLElement>('[data-testid="stock-filter-top-row"]');
-      if (!topRow) return { count: 0, maxDiff: 99, selectDropdowns: 99 };
-      const controls = Array.from(
-        topRow.querySelectorAll<HTMLElement>('input.mantine-Input-input, button'),
+      const dropRow = document.querySelector<HTMLElement>('[data-testid="stock-filter-dropdowns-row"]');
+      if (!topRow || !dropRow) {
+        return { count: 0, maxDiff: 99, selectDropdowns: 0, dropdownTopDiff: 99 };
+      }
+      const topControls = Array.from(
+        topRow.querySelectorAll<HTMLElement>('input.mantine-Input-input, button, .mantine-SegmentedControl-root'),
       ).filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height >= 30);
-      const heights = controls.map((el) => Math.round(el.getBoundingClientRect().height));
-      const maxDiff = heights.length >= 2 ? Math.max(...heights) - Math.min(...heights) : 0;
-      const selectDropdowns = document.querySelectorAll(
-        '[data-testid="stock-compact-filter-panel"] .mantine-Select-input',
-      ).length;
-      return { count: controls.length, maxDiff, heights, selectDropdowns };
+      const dropInputs = Array.from(
+        dropRow.querySelectorAll<HTMLElement>('input.mantine-Select-input'),
+      ).filter((el) => el.offsetParent !== null);
+      const allHeights = [...topControls, ...dropInputs].map((el) =>
+        Math.round(el.getBoundingClientRect().height),
+      );
+      const maxDiff = allHeights.length >= 2 ? Math.max(...allHeights) - Math.min(...allHeights) : 0;
+      const dropTops = dropInputs.map((el) => Math.round(el.getBoundingClientRect().top));
+      const dropdownTopDiff =
+        dropTops.length >= 2 ? Math.max(...dropTops) - Math.min(...dropTops) : 0;
+      return {
+        count: topControls.length,
+        maxDiff,
+        heights: allHeights,
+        selectDropdowns: dropInputs.length,
+        dropdownTopDiff,
+      };
     });
     expect(filterInputsHeights.count).toBeGreaterThanOrEqual(2);
-    expect(filterInputsHeights.selectDropdowns).toBe(0);
+    expect(filterInputsHeights.selectDropdowns).toBeGreaterThanOrEqual(3);
+    expect(filterInputsHeights.dropdownTopDiff).toBeLessThanOrEqual(1);
     expect(
       filterInputsHeights.maxDiff,
-      `Разъехались высоты соседних контролов фильтра на /stock: ${JSON.stringify(filterInputsHeights)}`,
+      `Разъехались высоты контролов фильтра на /stock: ${JSON.stringify(filterInputsHeights)}`,
     ).toBeLessThanOrEqual(2);
 
     // Проверка видимости кнопок в закреплённом футере EditStockItemModal под ролью owner на 1280×800
@@ -495,8 +510,18 @@ test.describe('UI/UX, геометрия вёрстки, дизайн-систе
     );
     await cashModal.getByRole('button', { name: 'Отмена' }).click();
 
-    // Проверка мобильной fullScreen модалки EditStockItemModal + BulkReceivingModal + вложенной QuickCreateModelModal
+    // Проверка мобильной панели фильтров /stock (скролл-меню категорий + раскрытие кнопки «Фильтры») и fullScreen модалок
     await gotoCrmRoute(page, '/stock');
+    await expect(page.getByTestId('stock-category-pills')).toBeVisible();
+    const mobileFiltersBtn = page.getByTestId('stock-mobile-filters-toggle-btn');
+    await expect(mobileFiltersBtn).toBeVisible();
+    await expect(mobileFiltersBtn).toHaveAttribute('aria-expanded', 'false');
+    await mobileFiltersBtn.click();
+    await expect(mobileFiltersBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('stock-mobile-filters-collapse')).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'Mobile 375×812 Stock expanded filters');
+    await mobileFiltersBtn.click();
+    await expect(mobileFiltersBtn).toHaveAttribute('aria-expanded', 'false');
     await page.locator('[aria-label="Редактировать"]').first().click();
     const mobileEditModal = page.getByRole('dialog', { name: /Редактировать товар на складе/i });
     await expect(mobileEditModal).toBeVisible();

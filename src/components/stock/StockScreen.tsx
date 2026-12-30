@@ -1,5 +1,5 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
-import { HorizontalPillBar, type HorizontalPillItem } from '../../core/ui';
+import { HorizontalPillBar, SafeSelect, type HorizontalPillItem } from '../../core/ui';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
@@ -17,6 +17,7 @@ import {
   Menu,
   Paper,
   SegmentedControl,
+  SimpleGrid,
   Stack,
   Text,
   TextInput,
@@ -54,6 +55,8 @@ import {
   FileSpreadsheet,
   Globe,
   History,
+  Layers,
+  MapPin,
   PackageMinus,
   PackagePlus,
   Pencil,
@@ -63,6 +66,7 @@ import {
   Search,
   Send,
   ShoppingCart,
+  SlidersHorizontal,
   Tag,
   Trash2,
   TrendingUp,
@@ -308,7 +312,7 @@ export function StockScreen({
   const [receivingOpened, setReceivingOpened] = useState(false);
   const [receivingPreset, setReceivingPreset] = useState<BulkReceivingPreset | null>(null);
   const [showZeroCatalog, setShowZeroCatalog] = usePersistedState<boolean>('crm_page_stock_show_zero', false);
-  const [turnoverOpen, setTurnoverOpen] = useState<boolean>(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [tradeInCalcOpened, setTradeInCalcOpened] = useState(false);
   const [transferModalState, setTransferModalState] = useState<{
     opened: boolean;
@@ -837,15 +841,7 @@ export function StockScreen({
     return pills;
   }, [rows, warehouseFilter, categoryFilter, conditionFilter, statusFilter, mergedCategoryGroups]);
 
-  const activeTurnoverCount = (ageFilter !== 'all' ? 1 : 0) + (showZeroCatalog ? 1 : 0);
-  const turnoverBadgeColor =
-    ageFilter === 'dead_60'
-      ? 'red'
-      : ageFilter === 'aging_30'
-        ? 'orange'
-        : showZeroCatalog
-          ? 'blue'
-          : 'gray';
+
 
   // Базовая фильтрация без учёта чипов Dead Stock (чтобы счётчики 30+ / 60+ всегда показывали точное число)
   const baseFilteredRows = useMemo(() => {
@@ -932,6 +928,174 @@ export function StockScreen({
     }
     return { aging30Count, dead60Count };
   }, [baseFilteredRows]);
+
+  const activePrimaryCategoryValue = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? 'all'
+        : (mergedCategoryGroups.primaryByMember.get(categoryFilter) ?? categoryFilter),
+    [categoryFilter, mergedCategoryGroups],
+  );
+
+  const categorySelectMetaMap = useMemo(() => {
+    const map = new Map<string, { plainTitle: string; count: number; badgeColor: string }>();
+    for (const item of categoryPillItems) {
+      const title = String(item.value) === 'all' ? 'Все категории' : String(item.label ?? '');
+      map.set(String(item.value), {
+        plainTitle: title,
+        count: item.count ?? 0,
+        badgeColor: 'blue',
+      });
+    }
+    return map;
+  }, [categoryPillItems]);
+
+  const categorySelectData = useMemo(
+    () =>
+      categoryPillItems.map((item) => {
+        const title = String(item.value) === 'all' ? 'Все категории' : String(item.label ?? '');
+        return {
+          value: String(item.value),
+          label: `${title} (${item.count ?? 0})`,
+        };
+      }),
+    [categoryPillItems],
+  );
+
+  const statusDotColorByValue: Record<string, string> = useMemo(
+    () => ({
+      in_stock: '#10B981',
+      reserved: '#2563EB',
+      in_repair: '#F59E0B',
+      in_transit: '#F59E0B',
+      sold: '#64748B',
+      written_off: '#94A3B8',
+      all: '#475569',
+    }),
+    [],
+  );
+
+  const statusSelectMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { plainTitle: string; count: number; badgeColor: string; dotColor: string }
+    >();
+    for (const item of statusPillItems) {
+      const title = String(item.value) === 'all' ? 'Все статусы' : String(item.label ?? '');
+      const badgeColor =
+        item.value === 'in_stock'
+          ? 'teal'
+          : item.value === 'reserved'
+            ? 'blue'
+            : item.value === 'in_repair' || item.value === 'in_transit'
+              ? 'orange'
+              : 'gray';
+      map.set(String(item.value), {
+        plainTitle: title,
+        count: item.count ?? 0,
+        badgeColor,
+        dotColor: statusDotColorByValue[String(item.value)] ?? '#64748B',
+      });
+    }
+    return map;
+  }, [statusPillItems, statusDotColorByValue]);
+
+  const statusSelectData = useMemo(
+    () =>
+      statusPillItems.map((item) => {
+        const title = String(item.value) === 'all' ? 'Все статусы' : String(item.label ?? '');
+        return {
+          value: String(item.value),
+          label: `${title} (${item.count ?? 0})`,
+        };
+      }),
+    [statusPillItems],
+  );
+
+  const warehouseSelectMetaMap = useMemo(() => {
+    const map = new Map<string, { plainTitle: string; count: number; badgeColor: string }>();
+    for (const item of warehousePillItems) {
+      map.set(String(item.value), {
+        plainTitle: String(item.label ?? ''),
+        count: item.count ?? 0,
+        badgeColor: 'blue',
+      });
+    }
+    return map;
+  }, [warehousePillItems]);
+
+  const warehouseSelectData = useMemo(
+    () =>
+      warehousePillItems.map((item) => ({
+        value: String(item.value),
+        label: `${String(item.label ?? '')} (${item.count ?? 0})`,
+      })),
+    [warehousePillItems],
+  );
+
+  const ageSelectMetaMap = useMemo(() => {
+    const map = new Map<string, { plainTitle: string; count?: number; badgeColor: string }>();
+    map.set('all', { plainTitle: 'Все сроки хранения', badgeColor: 'gray' });
+    map.set('aging_30', {
+      plainTitle: 'Залежавшиеся (30+ дн.)',
+      count: deadStockCounts.aging30Count,
+      badgeColor: 'orange',
+    });
+    map.set('dead_60', {
+      plainTitle: 'Критично (60+ дн.)',
+      count: deadStockCounts.dead60Count,
+      badgeColor: 'red',
+    });
+    return map;
+  }, [deadStockCounts]);
+
+  const ageSelectData = useMemo(
+    () => [
+      { value: 'all', label: 'Оборачиваемость: все' },
+      { value: 'aging_30', label: `Залежавшиеся 30+ дн. (${deadStockCounts.aging30Count})` },
+      { value: 'dead_60', label: `Критично 60+ дн. (${deadStockCounts.dead60Count})` },
+    ],
+    [deadStockCounts],
+  );
+
+  const activeMobileHiddenFiltersCount =
+    (conditionFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'in_stock' ? 1 : 0) +
+    (warehouseFilter !== 'all' ? 1 : 0) +
+    (ageFilter !== 'all' ? 1 : 0) +
+    (showZeroCatalog ? 1 : 0);
+
+  const getDesktopFilterInputStyle = (
+    isActive: boolean,
+    tone: 'blue' | 'teal' | 'orange' | 'red' = 'blue',
+  ): React.CSSProperties => {
+    if (!isActive) {
+      return {
+        height: 36,
+        minHeight: 36,
+        fontWeight: 500,
+        borderColor: '#CBD5E1',
+        backgroundColor: '#FFFFFF',
+        color: '#0F172A',
+      };
+    }
+    const palette =
+      tone === 'red'
+        ? { border: '#FCA5A5', bg: '#FEF2F2', text: '#991B1B' }
+        : tone === 'orange'
+          ? { border: '#FDBA74', bg: '#FFF7ED', text: '#9A3412' }
+          : tone === 'teal'
+            ? { border: '#6EE7B7', bg: '#ECFDF5', text: '#065F46' }
+            : { border: '#93C5FD', bg: '#EFF6FF', text: '#1E3A8A' };
+    return {
+      height: 36,
+      minHeight: 36,
+      fontWeight: 600,
+      borderColor: palette.border,
+      backgroundColor: palette.bg,
+      color: palette.text,
+    };
+  };
 
   const filteredRows = useMemo(() => {
     if (ageFilter === 'all') return baseFilteredRows;
@@ -1975,7 +2139,7 @@ export function StockScreen({
                     size="sm"
                     h={36}
                     px={isMobile ? 10 : 'sm'}
-                    style={{ flex: isMobile ? '1 1 0%' : '0 0 auto', minWidth: 0 }}
+                    style={{ flex: isMobile ? '1.15 1 0%' : '0 0 auto', minWidth: 0 }}
                     rightSection={<ChevronDown size={14} />}
                     data-testid="stock-operations-menu-btn"
                   >
@@ -2031,7 +2195,7 @@ export function StockScreen({
                     size="sm"
                     h={36}
                     px={isMobile ? 10 : 'sm'}
-                    style={{ flex: isMobile ? '1.25 1 0%' : '0 0 auto', minWidth: 0 }}
+                    style={{ flex: isMobile ? '1 1 0%' : '0 0 auto', minWidth: 0 }}
                     loading={exportingExcel}
                     rightSection={<ChevronDown size={14} />}
                     data-testid="stock-export-import-menu-btn"
@@ -2138,7 +2302,7 @@ export function StockScreen({
         </Alert>
       )}
 
-      {/* Компактная панель фильтров Склада в 1 тап без вертикальных выпадающих списков */}
+      {/* Компактная панель фильтров Склада: на ПК — 2 ровные строки с выпадающими списками, на телефоне — скролл-категории + кнопка «Фильтры» */}
       <Paper
         p={isMobile ? 'sm' : 'md'}
         radius="md"
@@ -2146,92 +2310,97 @@ export function StockScreen({
         data-testid="stock-compact-filter-panel"
         style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
       >
-        <Stack gap={8}>
-          {/* Строка 1 — Поиск + кнопка контроля оборачиваемости + быстрый сброс */}
-          <Group gap={6} wrap="nowrap" align="center" data-testid="stock-filter-top-row">
-            <TextInput
-              size="sm"
-              className="crm-stock-search-input"
-              style={{ flex: 1, minWidth: 0 }}
-              styles={{ input: { height: 36, minHeight: 36 } }}
-              placeholder="Поиск: модель, SKU, IMEI..."
-              leftSection={<Search size={16} />}
-              data-testid="stock-search-input"
-              value={search}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
-                if (isEsimEidBarcode(val)) {
-                  notifications.show({
-                    color: 'orange',
-                    title: 'Отсканирован EID (eSIM, 32 цифры)',
-                    message: 'Для поиска на складе отсканируйте штрихкод IMEI (15 цифр), S/N или EAN/UPC',
-                  });
-                  setSearch('');
-                  return;
+        {isMobile ? (
+          <Stack gap={8}>
+            {/* Мобильная строка 1: Поиск + кнопка «Фильтры» со счётчиком + быстрый сброс */}
+            <Group gap={6} wrap="nowrap" align="center" data-testid="stock-filter-top-row">
+              <TextInput
+                size="sm"
+                className="crm-stock-search-input"
+                style={{ flex: 1, minWidth: 0 }}
+                styles={{ input: { height: 36, minHeight: 36 } }}
+                placeholder="Поиск: модель, IMEI…"
+                leftSection={<Search size={16} />}
+                data-testid="stock-search-input"
+                value={search}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  if (isEsimEidBarcode(val)) {
+                    notifications.show({
+                      color: 'orange',
+                      title: 'Отсканирован EID (eSIM, 32 цифры)',
+                      message:
+                        'Для поиска на складе отсканируйте штрихкод IMEI (15 цифр), S/N или EAN/UPC',
+                    });
+                    setSearch('');
+                    return;
+                  }
+                  setSearch(val);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setInstantSubmittedSearch(e.currentTarget.value);
+                  }
+                }}
+                rightSection={
+                  search ? (
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => setSearch('')}
+                      aria-label="Очистить поиск"
+                    >
+                      <X size={14} />
+                    </ActionIcon>
+                  ) : null
                 }
-                setSearch(val);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  setInstantSubmittedSearch(e.currentTarget.value);
-                }
-              }}
-              rightSection={
-                search ? (
-                  <ActionIcon
-                    size="sm"
-                    variant="subtle"
-                    color="gray"
-                    onClick={() => setSearch('')}
-                    aria-label="Очистить поиск"
-                  >
-                    <X size={14} />
-                  </ActionIcon>
-                ) : null
-              }
-            />
+              />
 
-            <Button
-              type="button"
-              size="sm"
-              h={36}
-              px={isMobile ? 10 : 12}
-              variant={activeTurnoverCount > 0 ? 'light' : 'default'}
-              color={turnoverBadgeColor}
-              style={{ flexShrink: 0 }}
-              leftSection={<Clock size={15} />}
-              rightSection={
-                activeTurnoverCount > 0 ? (
-                  <Badge
-                    size="xs"
-                    circle
-                    variant="filled"
-                    color={turnoverBadgeColor}
-                    className="tabular-nums"
-                    data-testid="stock-turnover-active-badge"
-                  >
-                    {activeTurnoverCount}
-                  </Badge>
-                ) : (
+              <Button
+                type="button"
+                size="sm"
+                h={36}
+                px={10}
+                radius="md"
+                variant={
+                  mobileFiltersOpen || activeMobileHiddenFiltersCount > 0 ? 'light' : 'default'
+                }
+                color={mobileFiltersOpen || activeMobileHiddenFiltersCount > 0 ? 'blue' : 'gray'}
+                style={{ flexShrink: 0 }}
+                leftSection={<SlidersHorizontal size={15} />}
+                rightSection={
                   <ChevronDown
                     size={14}
                     style={{
-                      transform: turnoverOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                      transition: 'transform 150ms ease',
+                      transform: mobileFiltersOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 160ms ease',
                     }}
                   />
-                )
-              }
-              aria-expanded={turnoverOpen}
-              data-testid="stock-turnover-toggle-btn"
-              onClick={() => setTurnoverOpen((prev) => !prev)}
-            >
-              {isMobile ? 'Ещё' : 'Оборачиваемость'}
-            </Button>
+                }
+                aria-expanded={mobileFiltersOpen}
+                data-testid="stock-mobile-filters-toggle-btn"
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              >
+                <Group gap={5} wrap="nowrap" align="center">
+                  <span>Фильтры</span>
+                  {activeMobileHiddenFiltersCount > 0 && (
+                    <Badge
+                      size="xs"
+                      circle
+                      variant="filled"
+                      color="blue"
+                      className="tabular-nums"
+                      data-testid="stock-mobile-filters-badge"
+                    >
+                      {activeMobileHiddenFiltersCount}
+                    </Badge>
+                  )}
+                </Group>
+              </Button>
 
-            {hasActiveFilters &&
-              (isMobile ? (
+              {hasActiveFilters && (
                 <Tooltip label="Сбросить все фильтры" withArrow>
                   <ActionIcon
                     type="button"
@@ -2249,113 +2418,364 @@ export function StockScreen({
                     <RotateCcw size={15} />
                   </ActionIcon>
                 </Tooltip>
-              ) : (
+              )}
+            </Group>
+
+            {/* Мобильная строка 2: Горизонтальное скролл-меню категорий */}
+            {categoryPillItems.length > 1 && (
+              <HorizontalPillBar
+                items={categoryPillItems}
+                value={activePrimaryCategoryValue}
+                onChange={(val) => setCategoryFilter(val || 'all')}
+                ariaLabel="Фильтр по категории"
+                data-testid="stock-category-pills"
+                pillTestIdPrefix="stock-category-pill"
+              />
+            )}
+
+            {/* Мобильная раскрывающаяся карточка остальных фильтров */}
+            <Collapse in={mobileFiltersOpen}>
+              <Paper
+                p="sm"
+                radius="md"
+                data-testid="stock-mobile-filters-collapse"
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                }}
+              >
+                <Stack gap={10}>
+                  <Box>
+                    <Text size="xs" fw={600} c="#475569" mb={4}>
+                      Состояние товара
+                    </Text>
+                    <SegmentedControl
+                      fullWidth
+                      size="xs"
+                      radius="md"
+                      data-testid="stock-condition-segmented"
+                      value={conditionFilter}
+                      onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+                      data={[
+                        { value: 'all', label: 'Все' },
+                        { value: 'new', label: 'Новые' },
+                        { value: 'used', label: 'Б/У' },
+                      ]}
+                    />
+                  </Box>
+
+                  <SimpleGrid cols={{ base: 1, xs: 2 }} spacing={8}>
+                    <SafeSelect
+                      size="sm"
+                      label="Статус наличия"
+                      aria-label="Статус наличия"
+                      data-testid="stock-status-select"
+                      allowDeselect={false}
+                      className="tabular-nums"
+                      comboboxProps={{ withinPortal: true, zIndex: 500 }}
+                      leftSection={
+                        <Box
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 999,
+                            backgroundColor: statusDotColorByValue[statusFilter] ?? '#10B981',
+                          }}
+                        />
+                      }
+                      value={statusFilter}
+                      onChange={(val) => setStatusFilter((val || 'in_stock') as typeof statusFilter)}
+                      data={statusSelectData}
+                      renderOption={({ option, checked }) => {
+                        const meta = statusSelectMetaMap.get(option.value);
+                        return (
+                          <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                            <Group gap={7} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+                              <Box
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: 999,
+                                  flexShrink: 0,
+                                  backgroundColor: meta?.dotColor ?? '#64748B',
+                                }}
+                              />
+                              <Text size="xs" fw={checked ? 700 : 500} lineClamp={1}>
+                                {meta?.plainTitle ?? option.label}
+                              </Text>
+                            </Group>
+                            <Group gap={6} wrap="nowrap">
+                              <Badge
+                                size="xs"
+                                radius="xl"
+                                variant={checked ? 'filled' : 'light'}
+                                color={meta?.badgeColor ?? 'gray'}
+                                className="tabular-nums"
+                              >
+                                {meta?.count ?? 0}
+                              </Badge>
+                              {checked && <Check size={13} color="#2563EB" />}
+                            </Group>
+                          </Group>
+                        );
+                      }}
+                    />
+
+                    {showWarehousePills && (
+                      <SafeSelect
+                        size="sm"
+                        label="Точка / склад"
+                        aria-label="Точка или склад"
+                        data-testid="stock-warehouse-select"
+                        allowDeselect={false}
+                        className="tabular-nums"
+                        comboboxProps={{ withinPortal: true, zIndex: 500 }}
+                        leftSection={<MapPin size={14} color="#64748B" />}
+                        value={warehouseFilter}
+                        onChange={(val) => setWarehouseFilter(val || 'all')}
+                        data={warehouseSelectData}
+                        renderOption={({ option, checked }) => {
+                          const meta = warehouseSelectMetaMap.get(option.value);
+                          return (
+                            <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                              <Text
+                                size="xs"
+                                fw={checked ? 700 : 500}
+                                lineClamp={1}
+                                style={{ flex: 1 }}
+                              >
+                                {meta?.plainTitle ?? option.label}
+                              </Text>
+                              <Group gap={6} wrap="nowrap">
+                                <Badge
+                                  size="xs"
+                                  radius="xl"
+                                  variant={checked ? 'filled' : 'light'}
+                                  color="blue"
+                                  className="tabular-nums"
+                                >
+                                  {meta?.count ?? 0}
+                                </Badge>
+                                {checked && <Check size={13} color="#2563EB" />}
+                              </Group>
+                            </Group>
+                          );
+                        }}
+                      />
+                    )}
+
+                    <SafeSelect
+                      size="sm"
+                      label="Оборачиваемость"
+                      aria-label="Оборачиваемость"
+                      data-testid="stock-age-select"
+                      allowDeselect={false}
+                      className="tabular-nums"
+                      comboboxProps={{ withinPortal: true, zIndex: 500 }}
+                      leftSection={
+                        <Clock
+                          size={14}
+                          color={
+                            ageFilter === 'dead_60'
+                              ? '#DC2626'
+                              : ageFilter === 'aging_30'
+                                ? '#EA580C'
+                                : '#64748B'
+                          }
+                        />
+                      }
+                      value={ageFilter}
+                      onChange={(val) => setAgeFilter((val || 'all') as typeof ageFilter)}
+                      data={ageSelectData}
+                      renderOption={({ option, checked }) => {
+                        const meta = ageSelectMetaMap.get(option.value);
+                        return (
+                          <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                            <Text
+                              size="xs"
+                              fw={checked ? 700 : 500}
+                              lineClamp={1}
+                              style={{ flex: 1 }}
+                            >
+                              {meta?.plainTitle ?? option.label}
+                            </Text>
+                            <Group gap={6} wrap="nowrap">
+                              {meta?.count !== undefined && (
+                                <Badge
+                                  size="xs"
+                                  radius="xl"
+                                  variant={checked ? 'filled' : 'light'}
+                                  color={meta.badgeColor}
+                                  className="tabular-nums"
+                                >
+                                  {meta.count}
+                                </Badge>
+                              )}
+                              {checked && <Check size={13} color="#2563EB" />}
+                            </Group>
+                          </Group>
+                        );
+                      }}
+                    />
+                  </SimpleGrid>
+
+                  {zeroStockProducts.length > 0 && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      radius="md"
+                      fullWidth
+                      color={showZeroCatalog ? 'blue' : 'gray'}
+                      variant={showZeroCatalog ? 'filled' : 'default'}
+                      data-testid="stock-zero-catalog-btn"
+                      rightSection={
+                        <Badge
+                          size="xs"
+                          color={showZeroCatalog ? 'dark' : 'blue'}
+                          variant={showZeroCatalog ? 'white' : 'light'}
+                          className="tabular-nums"
+                        >
+                          {zeroStockProducts.length}
+                        </Badge>
+                      }
+                      onClick={() => setShowZeroCatalog((prev) => !prev)}
+                    >
+                      В каталоге 0 шт.
+                    </Button>
+                  )}
+
+                  <Group
+                    justify="space-between"
+                    align="center"
+                    pt={6}
+                    style={{ borderTop: '1px solid #E2E8F0' }}
+                  >
+                    {hasActiveFilters ? (
+                      <Button
+                        type="button"
+                        size="compact-xs"
+                        variant="subtle"
+                        color="red"
+                        leftSection={<RotateCcw size={13} />}
+                        onClick={handleResetFilters}
+                      >
+                        Сбросить всё
+                      </Button>
+                    ) : (
+                      <Text size="11px" c="dimmed">
+                        Показаны актуальные остатки
+                      </Text>
+                    )}
+
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      radius="md"
+                      variant="light"
+                      color="blue"
+                      onClick={() => setMobileFiltersOpen(false)}
+                    >
+                      Готово
+                    </Button>
+                  </Group>
+                </Stack>
+              </Paper>
+            </Collapse>
+          </Stack>
+        ) : (
+          <Stack gap={8}>
+            {/* Десктоп строка 1 (36px): Поиск + Состояние (Все / Новые / Б/У) + В каталоге 0 шт. + Сбросить */}
+            <Group gap={8} wrap="nowrap" align="center" data-testid="stock-filter-top-row">
+              <TextInput
+                size="sm"
+                className="crm-stock-search-input"
+                style={{ flex: 1, minWidth: 200 }}
+                styles={{ input: { height: 36, minHeight: 36 } }}
+                placeholder="Поиск: модель, SKU, IMEI..."
+                leftSection={<Search size={16} />}
+                data-testid="stock-search-input"
+                value={search}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  if (isEsimEidBarcode(val)) {
+                    notifications.show({
+                      color: 'orange',
+                      title: 'Отсканирован EID (eSIM, 32 цифры)',
+                      message:
+                        'Для поиска на складе отсканируйте штрихкод IMEI (15 цифр), S/N или EAN/UPC',
+                    });
+                    setSearch('');
+                    return;
+                  }
+                  setSearch(val);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setInstantSubmittedSearch(e.currentTarget.value);
+                  }
+                }}
+                rightSection={
+                  search ? (
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => setSearch('')}
+                      aria-label="Очистить поиск"
+                    >
+                      <X size={14} />
+                    </ActionIcon>
+                  ) : null
+                }
+              />
+
+              <SegmentedControl
+                size="xs"
+                radius="md"
+                styles={{
+                  root: {
+                    height: 36,
+                    padding: 3,
+                    backgroundColor: '#F1F5F9',
+                    flexShrink: 0,
+                  },
+                  label: {
+                    paddingInline: 12,
+                    fontWeight: 600,
+                    lineHeight: '22px',
+                  },
+                }}
+                data-testid="stock-condition-segmented"
+                value={conditionFilter}
+                onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
+                data={[
+                  { value: 'all', label: 'Все' },
+                  { value: 'new', label: 'Новые' },
+                  { value: 'used', label: 'Б/У' },
+                ]}
+              />
+
+              {zeroStockProducts.length > 0 && (
                 <Button
                   type="button"
                   size="sm"
                   h={36}
                   px={12}
-                  variant="light"
-                  color="red"
-                  style={{ flexShrink: 0 }}
-                  leftSection={<RotateCcw size={14} />}
-                  data-testid="stock-reset-filters-btn"
-                  onClick={handleResetFilters}
-                >
-                  Сбросить
-                </Button>
-              ))}
-          </Group>
-
-          <Collapse in={turnoverOpen}>
-            <Group
-              gap={6}
-              wrap="wrap"
-              align="center"
-              pt={2}
-              pb={2}
-              data-testid="stock-turnover-collapse-panel"
-            >
-              <Text size="xs" fw={600} c="dimmed">
-                Контроль оборачиваемости:
-              </Text>
-
-              <Button
-                type="button"
-                size="compact-xs"
-                radius="xl"
-                variant={ageFilter === 'all' ? 'filled' : 'default'}
-                color={ageFilter === 'all' ? 'dark' : 'gray'}
-                onClick={() => setAgeFilter('all')}
-              >
-                Все сроки
-              </Button>
-
-              <Button
-                type="button"
-                size="compact-xs"
-                radius="xl"
-                color="orange"
-                variant={ageFilter === 'aging_30' ? 'filled' : 'light'}
-                leftSection={<Clock size={12} />}
-                data-testid="stock-age-30-btn"
-                rightSection={
-                  <Badge
-                    size="xs"
-                    circle={deadStockCounts.aging30Count < 10}
-                    color={ageFilter === 'aging_30' ? 'dark' : 'orange'}
-                    variant={ageFilter === 'aging_30' ? 'white' : 'filled'}
-                    className="tabular-nums"
-                  >
-                    {deadStockCounts.aging30Count}
-                  </Badge>
-                }
-                onClick={() =>
-                  setAgeFilter((prev) => (prev === 'aging_30' ? 'all' : 'aging_30'))
-                }
-              >
-                Залежавшиеся (30+ дн.)
-              </Button>
-
-              <Button
-                type="button"
-                size="compact-xs"
-                radius="xl"
-                color="red"
-                variant={ageFilter === 'dead_60' ? 'filled' : 'light'}
-                leftSection={<AlertTriangle size={12} />}
-                data-testid="stock-age-60-btn"
-                rightSection={
-                  <Badge
-                    size="xs"
-                    circle={deadStockCounts.dead60Count < 10}
-                    color={ageFilter === 'dead_60' ? 'dark' : 'red'}
-                    variant={ageFilter === 'dead_60' ? 'white' : 'filled'}
-                    className="tabular-nums"
-                  >
-                    {deadStockCounts.dead60Count}
-                  </Badge>
-                }
-                onClick={() =>
-                  setAgeFilter((prev) => (prev === 'dead_60' ? 'all' : 'dead_60'))
-                }
-              >
-                Критично (60+ дн.)
-              </Button>
-
-              {zeroStockProducts.length > 0 && (
-                <Button
-                  type="button"
-                  size="compact-xs"
-                  radius="xl"
-                  color="blue"
-                  variant={showZeroCatalog ? 'filled' : 'light'}
+                  radius="md"
+                  color={showZeroCatalog ? 'blue' : 'gray'}
+                  variant={showZeroCatalog ? 'light' : 'default'}
+                  style={{
+                    flexShrink: 0,
+                    borderColor: showZeroCatalog ? '#93C5FD' : '#CBD5E1',
+                  }}
                   data-testid="stock-zero-catalog-btn"
                   rightSection={
                     <Badge
                       size="xs"
-                      color={showZeroCatalog ? 'dark' : 'blue'}
-                      variant={showZeroCatalog ? 'white' : 'filled'}
+                      radius="xl"
+                      color="blue"
+                      variant={showZeroCatalog ? 'filled' : 'light'}
                       className="tabular-nums"
                     >
                       {zeroStockProducts.length}
@@ -2366,65 +2786,244 @@ export function StockScreen({
                   В каталоге 0 шт.
                 </Button>
               )}
+
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  size="sm"
+                  h={36}
+                  px={12}
+                  radius="md"
+                  variant="light"
+                  color="red"
+                  style={{ flexShrink: 0 }}
+                  leftSection={<RotateCcw size={14} />}
+                  data-testid="stock-reset-filters-btn"
+                  onClick={handleResetFilters}
+                >
+                  Сбросить
+                </Button>
+              )}
             </Group>
-          </Collapse>
 
-          {/* Строка 2 — Горизонтальное скролл-меню категорий склада */}
-          {categoryPillItems.length > 1 && (
-            <HorizontalPillBar
-              items={categoryPillItems}
-              value={categoryFilter}
-              onChange={(val) => setCategoryFilter(val || 'all')}
-              ariaLabel="Фильтр по категории"
-              data-testid="stock-category-pills"
-              pillTestIdPrefix="stock-category-pill"
-            />
-          )}
+            {/* Десктоп строка 2 (36px): Сетка выпадающих списков с живыми счётчиками */}
+            <Box
+              data-testid="stock-filter-dropdowns-row"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: showWarehousePills
+                  ? 'repeat(4, minmax(0, 1fr))'
+                  : 'repeat(3, minmax(0, 1fr))',
+                gap: 8,
+                alignItems: 'center',
+              }}
+            >
+              <SafeSelect
+                size="sm"
+                aria-label="Фильтр по категории"
+                data-testid="stock-category-select"
+                placeholder="Все категории"
+                searchable
+                allowDeselect={false}
+                nothingFoundMessage="Категория не найдена"
+                className="tabular-nums"
+                comboboxProps={{ withinPortal: true, zIndex: 400 }}
+                leftSection={
+                  <Layers
+                    size={15}
+                    color={activePrimaryCategoryValue !== 'all' ? '#2563EB' : '#64748B'}
+                  />
+                }
+                styles={{
+                  input: getDesktopFilterInputStyle(activePrimaryCategoryValue !== 'all', 'blue'),
+                }}
+                value={activePrimaryCategoryValue}
+                onChange={(val) => setCategoryFilter(val || 'all')}
+                data={categorySelectData}
+                renderOption={({ option, checked }) => {
+                  const meta = categorySelectMetaMap.get(option.value);
+                  return (
+                    <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                      <Text size="xs" fw={checked ? 700 : 500} lineClamp={1} style={{ flex: 1 }}>
+                        {meta?.plainTitle ?? option.label}
+                      </Text>
+                      <Group gap={6} wrap="nowrap">
+                        <Badge
+                          size="xs"
+                          radius="xl"
+                          variant={checked ? 'filled' : 'light'}
+                          color="blue"
+                          className="tabular-nums"
+                        >
+                          {meta?.count ?? 0}
+                        </Badge>
+                        {checked && <Check size={13} color="#2563EB" />}
+                      </Group>
+                    </Group>
+                  );
+                }}
+              />
 
-          {/* Строка 3 — Переключатель Все | Новые | Б/У и пилюли статуса наличия */}
-          <Group
-            gap={8}
-            align="center"
-            wrap={isMobile ? 'wrap' : 'nowrap'}
-            data-testid="stock-condition-status-row"
-          >
-            <SegmentedControl
-              size="xs"
-              radius="xl"
-              styles={{ root: { height: 33, flexShrink: 0 } }}
-              data-testid="stock-condition-segmented"
-              value={conditionFilter}
-              onChange={(val) => setConditionFilter(val as 'all' | 'new' | 'used')}
-              data={[
-                { value: 'all', label: 'Все' },
-                { value: 'new', label: 'Новые' },
-                { value: 'used', label: 'Б/У' },
-              ]}
-            />
+              <SafeSelect
+                size="sm"
+                aria-label="Фильтр по статусу устройства"
+                data-testid="stock-status-select"
+                allowDeselect={false}
+                className="tabular-nums"
+                comboboxProps={{ withinPortal: true, zIndex: 400 }}
+                leftSection={
+                  <Box
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 999,
+                      backgroundColor: statusDotColorByValue[statusFilter] ?? '#10B981',
+                    }}
+                  />
+                }
+                styles={{
+                  input: getDesktopFilterInputStyle(statusFilter !== 'in_stock', 'blue'),
+                }}
+                value={statusFilter}
+                onChange={(val) => setStatusFilter((val || 'in_stock') as typeof statusFilter)}
+                data={statusSelectData}
+                renderOption={({ option, checked }) => {
+                  const meta = statusSelectMetaMap.get(option.value);
+                  return (
+                    <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                      <Group gap={7} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+                        <Box
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 999,
+                            flexShrink: 0,
+                            backgroundColor: meta?.dotColor ?? '#64748B',
+                          }}
+                        />
+                        <Text size="xs" fw={checked ? 700 : 500} lineClamp={1}>
+                          {meta?.plainTitle ?? option.label}
+                        </Text>
+                      </Group>
+                      <Group gap={6} wrap="nowrap">
+                        <Badge
+                          size="xs"
+                          radius="xl"
+                          variant={checked ? 'filled' : 'light'}
+                          color={meta?.badgeColor ?? 'gray'}
+                          className="tabular-nums"
+                        >
+                          {meta?.count ?? 0}
+                        </Badge>
+                        {checked && <Check size={13} color="#2563EB" />}
+                      </Group>
+                    </Group>
+                  );
+                }}
+              />
 
-            <HorizontalPillBar
-              items={statusPillItems}
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(val || 'all')}
-              ariaLabel="Фильтр по статусу устройства"
-              data-testid="stock-status-pills"
-              pillTestIdPrefix="stock-status-pill"
-              style={{ flex: isMobile ? '1 1 100%' : '1 1 0%', minWidth: 0 }}
-            />
-          </Group>
+              {showWarehousePills && (
+                <SafeSelect
+                  size="sm"
+                  aria-label="Фильтр по точке или складу"
+                  data-testid="stock-warehouse-select"
+                  allowDeselect={false}
+                  className="tabular-nums"
+                  comboboxProps={{ withinPortal: true, zIndex: 400 }}
+                  leftSection={
+                    <MapPin size={15} color={warehouseFilter !== 'all' ? '#2563EB' : '#64748B'} />
+                  }
+                  styles={{
+                    input: getDesktopFilterInputStyle(warehouseFilter !== 'all', 'blue'),
+                  }}
+                  value={warehouseFilter}
+                  onChange={(val) => setWarehouseFilter(val || 'all')}
+                  data={warehouseSelectData}
+                  renderOption={({ option, checked }) => {
+                    const meta = warehouseSelectMetaMap.get(option.value);
+                    return (
+                      <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                        <Text size="xs" fw={checked ? 700 : 500} lineClamp={1} style={{ flex: 1 }}>
+                          {meta?.plainTitle ?? option.label}
+                        </Text>
+                        <Group gap={6} wrap="nowrap">
+                          <Badge
+                            size="xs"
+                            radius="xl"
+                            variant={checked ? 'filled' : 'light'}
+                            color="blue"
+                            className="tabular-nums"
+                          >
+                            {meta?.count ?? 0}
+                          </Badge>
+                          {checked && <Check size={13} color="#2563EB" />}
+                        </Group>
+                      </Group>
+                    );
+                  }}
+                />
+              )}
 
-          {/* Полоса точек/складов (показывается только если точек/активных складов больше 1) */}
-          {showWarehousePills && (
-            <HorizontalPillBar
-              items={warehousePillItems}
-              value={warehouseFilter}
-              onChange={(val) => setWarehouseFilter(val || 'all')}
-              ariaLabel="Фильтр по точке или складу"
-              data-testid="stock-warehouse-pills"
-              pillTestIdPrefix="stock-warehouse-pill"
-            />
-          )}
-        </Stack>
+              <SafeSelect
+                size="sm"
+                aria-label="Контроль оборачиваемости"
+                data-testid="stock-age-select"
+                allowDeselect={false}
+                className="tabular-nums"
+                comboboxProps={{ withinPortal: true, zIndex: 400 }}
+                leftSection={
+                  <Clock
+                    size={15}
+                    color={
+                      ageFilter === 'dead_60'
+                        ? '#DC2626'
+                        : ageFilter === 'aging_30'
+                          ? '#EA580C'
+                          : '#64748B'
+                    }
+                  />
+                }
+                styles={{
+                  input: getDesktopFilterInputStyle(
+                    ageFilter !== 'all',
+                    ageFilter === 'dead_60'
+                      ? 'red'
+                      : ageFilter === 'aging_30'
+                        ? 'orange'
+                        : 'blue',
+                  ),
+                }}
+                value={ageFilter}
+                onChange={(val) => setAgeFilter((val || 'all') as typeof ageFilter)}
+                data={ageSelectData}
+                renderOption={({ option, checked }) => {
+                  const meta = ageSelectMetaMap.get(option.value);
+                  return (
+                    <Group justify="space-between" gap="xs" wrap="nowrap" w="100%">
+                      <Text size="xs" fw={checked ? 700 : 500} lineClamp={1} style={{ flex: 1 }}>
+                        {meta?.plainTitle ?? option.label}
+                      </Text>
+                      <Group gap={6} wrap="nowrap">
+                        {meta?.count !== undefined && (
+                          <Badge
+                            size="xs"
+                            radius="xl"
+                            variant={checked ? 'filled' : 'light'}
+                            color={meta.badgeColor}
+                            className="tabular-nums"
+                          >
+                            {meta.count}
+                          </Badge>
+                        )}
+                        {checked && <Check size={13} color="#2563EB" />}
+                      </Group>
+                    </Group>
+                  );
+                }}
+              />
+            </Box>
+          </Stack>
+        )}
       </Paper>
 
       {/* Карточки из каталога без остатка (0 шт.) — находятся поиском или по чипу «В каталоге 0 шт.» */}

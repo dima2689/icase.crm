@@ -335,45 +335,49 @@ describe('HorizontalPillBar и компактная панель фильтро�
     expect(screen.getByTestId('demo-pill-cat-iphone').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('Склад (/stock): переключение пилюль категорий и статуса наличия обновляет активный фильтр без единого выпадающего Select и скрывает полосу точек при 1 точке', () => {
+  it('Склад (/stock, ПК): компактные 2 строки с выпадающими списками (Категория, Статус, Оборачиваемость) и скрытием селектора точек при 1 складе', async () => {
     renderWithProviders(
       <StockScreen staff={OWNER_STAFF} currentStore={STORE_SOYUZ} onSendToPos={vi.fn()} />,
     );
 
     const filterPanel = screen.getByTestId('stock-compact-filter-panel');
-    expect(filterPanel.querySelectorAll('.mantine-Select-input')).toHaveLength(0);
+    expect(filterPanel).toBeTruthy();
 
-    // При одной точке полоса точек не рендерится и не занимает лишнюю строку
-    expect(screen.queryByTestId('stock-warehouse-pills')).toBeNull();
+    // На десктопе пилюли категорий не занимают отдельные полосы — вместо них ровная строка выпадающих списков
+    expect(screen.queryByTestId('stock-category-pills')).toBeNull();
+    // При одной точке селектор точек не рендерится
+    expect(screen.queryByTestId('stock-warehouse-select')).toBeNull();
 
-    // По умолчанию активны категория «Все» и статус «В наличии»
-    expect(screen.getByTestId('stock-category-pill-all').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('stock-status-pill-in_stock').getAttribute('aria-pressed')).toBe('true');
+    const catInput = screen.getByTestId('stock-category-select') as HTMLInputElement;
+    const statusInput = screen.getByTestId('stock-status-select') as HTMLInputElement;
+    const ageInput = screen.getByTestId('stock-age-select') as HTMLInputElement;
+
+    expect(catInput.value).toContain('Все категории');
+    expect(statusInput.value).toContain('В наличии');
+    expect(ageInput.value).toContain('Оборачиваемость: все');
     expect(screen.getByText(/Apple iPhone 16 Pro 256GB Natural Titanium/i)).toBeTruthy();
     expect(screen.getByText(/Адаптер питания Apple 20W USB-C/i)).toBeTruthy();
 
-    // 1 тап по пилюле категории «Аксессуары»
-    fireEvent.click(screen.getByTestId('stock-category-pill-cat-acc'));
-    expect(screen.getByTestId('stock-category-pill-cat-acc').getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    // Выбираем категорию «Аксессуары» из выпадающего списка
+    fireEvent.click(catInput);
+    fireEvent.click(await screen.findByRole('option', { name: /Аксессуары/i }));
+    expect(catInput.value).toContain('Аксессуары');
     expect(screen.queryByText(/Apple iPhone 16 Pro 256GB Natural Titanium/i)).toBeNull();
     expect(screen.getByText(/Адаптер питания Apple 20W USB-C/i)).toBeTruthy();
 
-    // Возвращаем «Все» категории и переключаем статус наличия на «Резерв»
-    fireEvent.click(screen.getByTestId('stock-category-pill-all'));
-    fireEvent.click(screen.getByTestId('stock-status-pill-reserved'));
-    expect(screen.getByTestId('stock-status-pill-reserved').getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    // Возвращаем «Все категории» и переключаем статус на «Резерв»
+    fireEvent.click(catInput);
+    fireEvent.click(await screen.findByRole('option', { name: /Все категории/i }));
+    fireEvent.click(statusInput);
+    fireEvent.click(await screen.findByRole('option', { name: /Резерв/i }));
+    expect(statusInput.value).toContain('Резерв');
     expect(screen.getByText(/Apple iPhone 15 128GB Black/i)).toBeTruthy();
     expect(screen.queryByText(/Адаптер питания Apple 20W USB-C/i)).toBeNull();
   });
 
-  it('Узкий мобильный экран 375×812: кнопка «Экспорт» и короткий плейсхолдер без обрезки, а блок «Контроль оборачиваемости» свёрнут по умолчанию, раскрывается по клику и показывает бейдж активного фильтра', () => {
+  it('Узкий мобильный экран 375×812: горизонтальное скролл-меню категорий видно сразу, а остальные фильтры спрятаны в кнопку «Фильтры» с бейджем счётчика', async () => {
     setMockViewport(375, 812);
 
-    // Добавляем вторую точку, чтобы убедиться, что при >1 точек появляется полоса точек
     mockVisibleLocationsList = [
       ...mockVisibleLocationsList,
       {
@@ -405,39 +409,41 @@ describe('HorizontalPillBar и компактная панель фильтро�
       <StockScreen staff={OWNER_STAFF} currentStore={STORE_SOYUZ} onSendToPos={vi.fn()} />,
     );
 
-    // 1. Адаптивная кнопка «Экспорт» вместо «Выгрузка / Импорт» и короткий плейсхолдер поиска
     const exportBtn = screen.getByTestId('stock-export-import-menu-btn');
     expect(exportBtn.textContent?.trim()).toBe('Экспорт');
-    const searchInput = screen.getByPlaceholderText('Поиск: модель, SKU, IMEI...');
-    expect(searchInput).toBeTruthy();
+    expect(screen.getByPlaceholderText('Поиск: модель, IMEI…')).toBeTruthy();
 
-    // При 2 точках отображается полоса точек («Все точки», «ТЦ Союз», «ТЦ ЦУМ»)
-    const whBar = screen.getByTestId('stock-warehouse-pills');
-    expect(within(whBar).getByText('Все точки')).toBeTruthy();
-    expect(within(whBar).getByText('ТЦ Союз')).toBeTruthy();
-    expect(within(whBar).getByText('ТЦ ЦУМ')).toBeTruthy();
+    // Горизонтальное скролл-меню категорий отображается на мобильном сразу
+    expect(screen.getByTestId('stock-category-pills')).toBeTruthy();
+    expect(screen.getByTestId('stock-category-pill-all').getAttribute('aria-pressed')).toBe('true');
 
-    // 2. Блок «Контроль оборачиваемости» свёрнут по умолчанию (aria-expanded="false") и без бейджа
-    const turnoverToggle = screen.getByTestId('stock-turnover-toggle-btn');
-    expect(turnoverToggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByTestId('stock-turnover-active-badge')).toBeNull();
+    // Кнопка «Фильтры» свёрнута по умолчанию (aria-expanded="false") и без бейджа
+    const filtersToggle = screen.getByTestId('stock-mobile-filters-toggle-btn');
+    expect(filtersToggle.textContent).toContain('Фильтры');
+    expect(filtersToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('stock-mobile-filters-badge')).toBeNull();
 
-    // Раскрываем блок оборачиваемости
-    fireEvent.click(turnoverToggle);
-    expect(turnoverToggle.getAttribute('aria-expanded')).toBe('true');
+    // Раскрываем панель «Фильтры» — внутри доступны Точка / склад, Статус и Оборачиваемость
+    fireEvent.click(filtersToggle);
+    expect(filtersToggle.getAttribute('aria-expanded')).toBe('true');
 
-    // Включаем фильтр «Залежавшиеся (30+ дн.)» — появляется цветной бейдж-счётчик активного фильтра
-    fireEvent.click(screen.getByTestId('stock-age-30-btn'));
-    const activeBadge = screen.getByTestId('stock-turnover-active-badge');
-    expect(activeBadge.textContent).toBe('1');
+    const whSelect = screen.getByTestId('stock-warehouse-select') as HTMLInputElement;
+    expect(whSelect.value).toContain('Все точки');
 
-    // Сворачиваем блок обратно — бейдж активного фильтра остаётся на кнопке
-    fireEvent.click(turnoverToggle);
-    expect(turnoverToggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByTestId('stock-turnover-active-badge').textContent).toBe('1');
+    const ageSelect = screen.getByTestId('stock-age-select') as HTMLInputElement;
+    fireEvent.click(ageSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /Залежавшиеся/i }));
+
+    // Появляется числовой бейдж активных скрытых фильтров на кнопке «Фильтры»
+    expect(screen.getByTestId('stock-mobile-filters-badge').textContent).toBe('1');
+
+    // Сворачиваем блок обратно — бейдж остаётся видимым на кнопке «Фильтры»
+    fireEvent.click(filtersToggle);
+    expect(filtersToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('stock-mobile-filters-badge').textContent).toBe('1');
   });
 
-  it('Склад (/stock): скрывает пустые 0-категории в пилюлях по умолчанию и раскрывает их при включении «В каталоге 0 шт.»', () => {
+  it('Склад (/stock): скрывает пустые 0-категории по умолчанию и раскрывает их в списке при включении «В каталоге 0 шт.»', async () => {
     mockStockPayload = {
       ...mockStockPayload,
       categories: [
@@ -466,18 +472,20 @@ describe('HorizontalPillBar и компактная панель фильтро�
       <StockScreen staff={OWNER_STAFF} currentStore={STORE_SOYUZ} onSendToPos={vi.fn()} />,
     );
 
-    // По умолчанию (В каталоге 0 шт. выключен) пустая категория Mac Studio (0 шт.) скрыта из полосы пилюль
-    expect(screen.getByTestId('stock-category-pill-cat-iphone')).toBeTruthy();
-    expect(screen.getByTestId('stock-category-pill-cat-acc')).toBeTruthy();
-    expect(screen.queryByTestId('stock-category-pill-cat-empty-mac')).toBeNull();
+    const catInput = screen.getByTestId('stock-category-select');
+    fireEvent.click(catInput);
+    expect(await screen.findByRole('option', { name: /iPhone/i })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /Аксессуары/i })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /Mac Studio/i })).toBeNull();
 
-    // Раскрываем «Контроль оборачиваемости» и включаем «В каталоге 0 шт.» -> нулевая категория появляется
-    fireEvent.click(screen.getByTestId('stock-turnover-toggle-btn'));
+    // Включаем «В каталоге 0 шт.» -> нулевая категория Mac Studio появляется в выпадающем списке
     fireEvent.click(screen.getByTestId('stock-zero-catalog-btn'));
-    expect(screen.getByTestId('stock-category-pill-cat-empty-mac')).toBeTruthy();
+    fireEvent.click(catInput);
+    expect(await screen.findByRole('option', { name: /Mac Studio/i })).toBeTruthy();
 
     // Выключаем «В каталоге 0 шт.» обратно -> пустая 0-категория снова скрывается
     fireEvent.click(screen.getByTestId('stock-zero-catalog-btn'));
-    expect(screen.queryByTestId('stock-category-pill-cat-empty-mac')).toBeNull();
+    fireEvent.click(catInput);
+    expect(screen.queryByRole('option', { name: /Mac Studio/i })).toBeNull();
   });
 });
