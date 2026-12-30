@@ -460,6 +460,9 @@ export interface ReceiveStockLineInput {
   purchasePrice: number;
   retailPrice: number;
   photoPaths?: string[];
+  expectedUnitId?: string | null;
+  expectedUnitStatus?: string | null;
+  expectedSaleItemId?: string | number | null;
 }
 
 export interface ReceiveStockInput {

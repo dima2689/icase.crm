@@ -18,6 +18,7 @@ import { useDuplicatePosTabGuard } from '../../utils/tabSyncChannel';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ActionIcon,
   Alert,
@@ -163,6 +164,7 @@ import {
   type ExistingCartSerialRef,
 } from '../../features/pos/PosSerialInputModal';
 import {
+  normalizeSerialComparisonKey,
   shouldPromptSerialForItem,
   splitPosSerialOrImei,
   usePosSerialPromptConfig,
@@ -406,6 +408,7 @@ export function PosScreen({
   const lastDraftSignatureRef = useRef<string>('');
 
   const { online } = useCrmNetworkStatus();
+  const queryClient = useQueryClient();
   const settingsQuery = useShopSettings();
   const stockQuery = usePosCatalog(currentStore?.id ?? null, currentStore?.cashWh ?? null, canViewCostPrice);
   const createSaleMutation = useCreateSale(staff);
@@ -1310,6 +1313,23 @@ export function PosScreen({
       return true;
     }
 
+    const scannedSerialKey = normalizeSerialComparisonKey(trimmed);
+    if (scannedSerialKey.length >= 4) {
+      const alreadyInCart = existingCartSerials.find(
+        (entry) => normalizeSerialComparisonKey(entry.code) === scannedSerialKey,
+      );
+      if (alreadyInCart) {
+        playScanError();
+        notifications.show({
+          color: 'orange',
+          title: 'Экземпляр уже в чеке',
+          message: `Код «${trimmed}» уже привязан к позиции «${alreadyInCart.itemName}» в текущем чеке`,
+        });
+        setSearchQuery('');
+        return true;
+      }
+    }
+
     if (canReceiveStock) {
       playScanWarning();
       notifications.show({
@@ -1876,7 +1896,10 @@ export function PosScreen({
     }
   };
 
-  const onValidSubmit = async (values: SaleFormValues) => {
+  const onValidSubmit = async (
+    values: SaleFormValues,
+    freshCatalogOverride?: CatalogItem[],
+  ) => {
     if (createSaleMutation.isPending) return;
     if (!online) {
       notifications.show({
@@ -1935,8 +1958,9 @@ export function PosScreen({
         customerPhone: values.customerPhone,
         customerName: values.customerName,
         items: values.items.map((it) => {
+          const catalogSource = freshCatalogOverride ?? stockQuery.data ?? [];
           const catItem = !it.isCustom && it.productId
-            ? (stockQuery.data ?? []).find((c) => c.productId === it.productId)
+            ? catalogSource.find((c) => c.productId === it.productId)
             : undefined;
           const catUnit = it.unitId
             ? catItem?.units.find((u) => u.id === it.unitId)
@@ -2126,11 +2150,19 @@ export function PosScreen({
     };
   };
 
+  const syncPosCatalogCache = (freshCatalog: CatalogItem[]) => {
+    if (!currentStore?.id || !currentStore?.cashWh) return;
+    queryClient.setQueryData(
+      ['posCatalog', currentStore.id, currentStore.cashWh, canViewCostPrice],
+      freshCatalog,
+    );
+  };
+
   const handleQuickReceivedAddToCart = (payload: PosQuickReceivedCartPayload) => {
+    syncPosCatalogCache(payload.freshCatalog);
     setQuickReceiveOpen(false);
     setQuickReceiveSeed(null);
     setSearchQuery('');
-    void stockQuery.refetch();
 
     if (payload.unit) {
       addUnitToReceipt(payload.catalogItem, payload.unit);
@@ -2153,13 +2185,14 @@ export function PosScreen({
   const handleQuickReceivedInstantSale = async (
     payload: PosQuickReceivedInstantSalePayload,
   ): Promise<void> => {
+    syncPosCatalogCache(payload.freshCatalog);
     const newLine = buildSaleLineFromQuickReceived(payload);
     const prevVals = getValues();
     const nextPhone = payload.customerPhone.trim() || prevVals.customerPhone;
     const nextName = payload.customerName.trim() || prevVals.customerName;
 
     // Сразу фиксируем оприходованный товар в корзине и закрываем окно приёмки,
-    // чтобы даже при сетевом сбое оплаты исключить повторную приёмку одного и того же устройства
+    // чтобы даже при сетевом сбое или ошибке заполнения других полей чека исключить повторную приёмку
     append(newLine);
     setValue('paymentMode', payload.paymentMethod, { shouldDirty: true, shouldValidate: true });
     if (nextPhone !== prevVals.customerPhone) {
@@ -2173,9 +2206,8 @@ export function PosScreen({
     setQuickReceiveSeed(null);
     setSearchQuery('');
     requestIdRef.current = createOperationId();
-    void stockQuery.refetch();
 
-    const instantSaleValues: SaleFormValues = {
+    const candidateValues: SaleFormValues = {
       ...prevVals,
       items: [...prevVals.items, newLine],
       paymentMode: payload.paymentMethod,
@@ -2183,7 +2215,24 @@ export function PosScreen({
       customerName: nextName,
     };
 
-    await onValidSubmit(instantSaleValues);
+    const parsed = SaleFormSchema.safeParse(candidateValues);
+    if (!parsed.success) {
+      const firstIssue =
+        parsed.error.issues[0]?.message ||
+        'Товар принят и добавлен в чек — проверьте параметры корзины и нажмите «Оформить продажу»';
+      if (isBelowDesktop) {
+        setMobileCartOpen(true);
+      }
+      notifications.show({
+        color: 'orange',
+        title: `Приход ${payload.docNum} проведён · товар в чеке`,
+        message: firstIssue,
+      });
+      void trigger();
+      return;
+    }
+
+    await onValidSubmit(parsed.data, payload.freshCatalog);
   };
 
     const onInvalidSubmit = (formErrors: FieldErrors<SaleFormValues>) => {
@@ -2242,7 +2291,7 @@ export function PosScreen({
 
   const submitForm = () => {
     if (createSaleMutation.isPending || completedReceipt) return;
-    void handleSubmit(onValidSubmit, onInvalidSubmit)();
+    void handleSubmit((vals) => onValidSubmit(vals), onInvalidSubmit)();
   };
 
   const handleParkCurrentCart = () => {
@@ -2502,7 +2551,7 @@ export function PosScreen({
 
   const renderReceiptContent = (inDrawer: boolean) => (
     <form
-      onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+      onSubmit={handleSubmit((vals) => onValidSubmit(vals), onInvalidSubmit)}
       className="pos-receipt-form"
     >
       {/* 0. Горизонтальная панель отложенных чеков над шапкой чека */}
@@ -4407,6 +4456,7 @@ export function PosScreen({
           requireShift={requireShift}
           onRequestOpenShift={onRequestOpenShift}
           catalogItems={catalogItems}
+          existingCartSerials={existingCartSerials}
           existingCartItemsCount={totalItemCount}
           existingCartNetKopeks={totals.totalKopeks}
           isSplitModeActive={watchedPaymentMode === 'split'}

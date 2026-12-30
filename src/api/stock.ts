@@ -994,6 +994,16 @@ export async function receiveStockByImei(
         cost: costRub,
         price: retailRub,
       };
+      if (line.expectedUnitId !== undefined) {
+        unitPayload.expected_unit = line.expectedUnitId;
+      }
+      if (line.expectedUnitStatus !== undefined) {
+        unitPayload.expected_status = line.expectedUnitStatus;
+      }
+      if (line.expectedSaleItemId !== undefined) {
+        unitPayload.expected_sale =
+          line.expectedSaleItemId != null ? String(line.expectedSaleItemId) : null;
+      }
       const unitAttrs: Record<string, unknown> = {};
       if (line.condition === 'used' && linePhotos.length > 0) {
         unitAttrs.photos = linePhotos;

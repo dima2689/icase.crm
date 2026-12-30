@@ -453,6 +453,7 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
     expect(postedDoc.lines[0].sale_price).toBe(91990);
     const receivedUnits = postedDoc.lines[0].new_units as Array<Record<string, unknown>>;
     expect(receivedUnits[0].imei).toBe(UNRECEIVED_VALID_IMEI);
+    expect(receivedUnits[0].expected_unit).toBeNull();
 
     // Проверяем: 2) сразу же проведён чек продажи create_pos_sale_once с реальным созданным unit_id!
     const saleCall = dbState.createdSales[0];
@@ -491,7 +492,8 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
 
     // Открывается окно быстрой приёмки с уже предзаполненной моделью и розничной ценой 69 990 ₽
     const modelInput = (await screen.findByTestId('pos-quick-receive-model-input')) as HTMLInputElement;
-    expect(modelInput.value).toBe('Apple iPhone 16 128GB Black');
+    expect(modelInput.value).toBe('Apple iPhone 16');
+    expect(screen.getAllByText('Apple iPhone 16 128GB Black').length).toBeGreaterThanOrEqual(1);
 
     // RBAC: у продавца (seller) поле закупочной цены и расчётная маржа полностью отсутствуют в DOM
     expect(screen.queryByTestId('pos-quick-receive-cost-price')).toBeNull();
@@ -508,8 +510,18 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
     });
     expect(dbState.savedStockDocs[0].lines[0].cost).toBe(0);
 
-    // Устройство появилось в активном чеке кассы с привязанным IMEI
+    // Устройство появилось в активном чеке кассы с привязанным IMEI, а модалка закрылась
     expect(await screen.findByText(/В чеке: 1/)).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByTestId('pos-quick-receive-code-input')).toBeNull();
+    });
+
+    // Анти-дубль в активном чеке: повторный скан того же IMEI в поле поиска кассы НЕ открывает повторную приёмку
+    const searchInput = screen.getByPlaceholderText('Модель, штрихкод или IMEI…');
+    fireEvent.change(searchInput, { target: { value: UNRECEIVED_VALID_IMEI } });
+    fireEvent.keyDown(searchInput, { key: 'Enter', code: 'Enter' });
+    expect(screen.queryByTestId('pos-quick-receive-code-input')).toBeNull();
+    expect(await screen.findByText(/Экземпляр уже в чеке/i)).toBeTruthy();
   });
 
   it('3. ImeiPickerModal предлагает в 1 клик принять и продать IMEI, если отсканированного экземпляра нет среди остатков', () => {
@@ -645,5 +657,81 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
     expect(dbState.savedStockDocs[0].head.wh_from).toBe('wh-main-warehouse');
     expect(dbState.savedStockDocs[0].head.wh_to).toBe('wh-soyuz-retail');
     expect(await screen.findByText(/В чеке: 1/)).toBeTruthy();
+  });
+
+  it('5. Анти-костыль инварианты: смена чипсов памяти/цвета не склеивает старую память с новой, а повторный приём проданного IMEI передаёт expected_unit / expected_status / expected_sale (миграция 0065)', async () => {
+    const SOLD_IMEI = '350185491112228';
+    dbState.units.push({
+      id: 'unit-prev-sold-99',
+      product_id: 'prod-16-zero',
+      imei: SOLD_IMEI,
+      imei2: '',
+      serial_no: 'SN-SOLD/99,A',
+      warehouse_id: '',
+      status: 'sold',
+      sale_item_id: 4812,
+      condition: 'Новый',
+      battery_health: null,
+      price: 69990,
+      cost: 58500,
+      created_at: '2026-10-01T12:00:00Z',
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MantineProvider theme={crmTheme}>
+          <Notifications />
+          <PermissionsProvider staff={OWNER_STAFF}>
+            <PosScreen
+              staff={OWNER_STAFF}
+              currentStore={TEST_STORE}
+              currentShift={OPEN_SHIFT}
+              onRequestOpenShift={() => {}}
+            />
+          </PermissionsProvider>
+        </MantineProvider>
+      </QueryClientProvider>,
+    );
+
+    // Кликаем карточку «Apple iPhone 16 128GB Black» (0 шт.), но меняем чипс памяти на 256GB и цвет на White
+    const cardTitle = await screen.findByText('Apple iPhone 16 128GB Black');
+    fireEvent.click(cardTitle);
+
+    await screen.findByTestId('pos-quick-receive-model-input');
+    fireEvent.click(screen.getByRole('button', { name: '256GB' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Белый' }));
+
+    // Проверяем, что карточка сформировалась чисто («Apple iPhone 16 256GB Белый»), без «128GB Black 256GB Белый»
+    expect(await screen.findByText('Apple iPhone 16 256GB Белый')).toBeTruthy();
+    expect(screen.queryByText(/128GB Black 256GB/i)).toBeNull();
+
+    // Вводим ранее проданный IMEI — появляется плашка повторного приёма из миграции 0065
+    const codeInput = screen.getByTestId('pos-quick-receive-code-input');
+    fireEvent.change(codeInput, { target: { value: SOLD_IMEI } });
+
+    const confirmCheckbox = await screen.findByTestId('pos-quick-receive-confirm-sold-checkbox');
+
+    // Без подтверждения галочкой случайный повторный приём проданного телефона заблокирован
+    fireEvent.click(screen.getByTestId('pos-quick-receive-add-cart-btn'));
+    expect(await screen.findByTestId('pos-quick-receive-error')).toBeTruthy();
+    expect(dbState.savedStockDocs).toHaveLength(0);
+
+    // Отмечаем подтверждение повторного приёма и проводим приёмку в чек
+    fireEvent.click(confirmCheckbox);
+    fireEvent.click(screen.getByTestId('pos-quick-receive-add-cart-btn'));
+
+    await waitFor(() => {
+      expect(dbState.savedStockDocs).toHaveLength(1);
+    });
+
+    // Создана новая чистая карточка «Apple iPhone 16 256GB Белый», а в new_units переданы строгие поля миграции 0065
+    const createdVariant = dbState.products.find((pr) => pr.name === 'Apple iPhone 16 256GB Белый');
+    expect(createdVariant).toBeTruthy();
+
+    const unitJson = (dbState.savedStockDocs[0].lines[0].new_units as Array<Record<string, unknown>>)[0];
+    expect(unitJson.expected_unit).toBe('unit-prev-sold-99');
+    expect(unitJson.expected_status).toBe('sold');
+    expect(unitJson.expected_sale).toBe('4812');
   });
 });

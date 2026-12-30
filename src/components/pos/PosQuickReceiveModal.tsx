@@ -5,6 +5,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   Collapse,
   Divider,
   Group,
@@ -29,6 +30,7 @@ import {
   CreditCard,
   PackagePlus,
   QrCode,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
   User,
@@ -66,6 +68,7 @@ import {
   SafeSelect,
 } from '../../core/ui';
 import { ReceivingMarketPriceAdvisor } from '../../features/market/ReceivingMarketPriceAdvisor';
+import type { ExistingCartSerialRef } from '../../features/pos/PosSerialInputModal';
 import type { QuickPreorderInitialModel } from '../../features/preorders/QuickPreorderModal';
 import {
   matchDynamicCategoryForDevice,
@@ -80,7 +83,10 @@ import {
   findMarketBenchmarkForReceiving,
   useMarketPricesQuery,
 } from '../../services/marketPricesService';
-import { cleanScannedSerialOrImei } from '../../services/posSerialPromptConfig';
+import {
+  cleanScannedSerialOrImei,
+  normalizeSerialComparisonKey,
+} from '../../services/posSerialPromptConfig';
 import { queryServerDeviceLookup } from '../../services/stock/serverDeviceLookup';
 import {
   areColorsEquivalent,
@@ -101,6 +107,7 @@ import {
 } from '../../utils/barcodeClassifier';
 import {
   cleanImeiDigits,
+  extractPhone10,
   formatMoney,
   fromKopeks,
   toKopeks,
@@ -120,6 +127,7 @@ export interface PosQuickReceivedCartPayload {
   productId: string;
   unit: ProductUnit | null;
   catalogItem: CatalogItem;
+  freshCatalog: CatalogItem[];
   qty: number;
   retailPrice: number;
   cost: number | null;
@@ -142,6 +150,7 @@ interface ExistingUnitLookupMatch {
   imei2: string;
   serialNo: string;
   status: StockStatusKey;
+  saleItemId: string | null;
   warehouseId: string;
   warehouseName: string;
   price: number | null;
@@ -158,6 +167,7 @@ export interface PosQuickReceiveModalProps {
   requireShift: boolean;
   onRequestOpenShift: () => void;
   catalogItems: CatalogItem[];
+  existingCartSerials?: ExistingCartSerialRef[];
   existingCartItemsCount: number;
   /** Сумма уже лежащих в чеке товаров (за вычетом скидок, Trade-In и предоплаты) в копейках */
   existingCartNetKopeks: number;
@@ -187,6 +197,68 @@ const DEFAULT_COLOR_CHIPS = [
   'Starlight',
 ] as const;
 
+function escapeRegExpLiteral(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function quotePostgrestLiteral(raw: string): string {
+  const safe = raw.replace(/[\u0000-\u001f"\\]/g, '').trim();
+  return `"${safe}"`;
+}
+
+/**
+ * Выделяет чистое базовое имя семейства модели без дублирующихся хвостов памяти и цвета,
+ * чтобы при переключении чипсов памяти/цвета никогда не склеивались названия вида «iPhone 16 128GB Black 256GB White».
+ */
+function stripTrailingStorageAndColor(
+  rawName: string,
+  storageToStrip?: string,
+  colorToStrip?: string,
+): string {
+  let text = rawName.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  if (colorToStrip?.trim()) {
+    const colRx = new RegExp(
+      `(?<![a-zа-яё0-9])${escapeRegExpLiteral(colorToStrip.trim())}(?![a-zа-яё0-9])`,
+      'giu',
+    );
+    text = text.replace(colRx, ' ');
+  }
+
+  if (storageToStrip?.trim()) {
+    const stRx = new RegExp(
+      `(?<![a-zа-яё0-9])${escapeRegExpLiteral(storageToStrip.trim())}(?![a-zа-яё0-9])`,
+      'giu',
+    );
+    text = text.replace(stRx, ' ');
+  }
+
+  text = text
+    .replace(/(?<![a-zа-яё0-9])(64|128|256|512|1024|2048)\s*(gb|гб)(?![a-zа-яё0-9])/giu, ' ')
+    .replace(/(?<![a-zа-яё0-9])(1|2|4)\s*(tb|тб)(?![a-zа-яё0-9])/giu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return text || rawName.trim();
+}
+
+function extractCleanSeedModelBase(catItem: CatalogItem, storage: string, color: string): string {
+  const rawModelField = (catItem.model ?? '').replace(/\s+/g, ' ').trim();
+  const rawBrand = (catItem.brand ?? '').replace(/\s+/g, ' ').trim();
+  if (rawModelField && !extractStorageFromText(rawModelField)) {
+    if (
+      rawBrand &&
+      catItem.name.toLowerCase().startsWith(rawBrand.toLowerCase()) &&
+      !rawModelField.toLowerCase().startsWith(rawBrand.toLowerCase())
+    ) {
+      return stripTrailingStorageAndColor(`${rawBrand} ${rawModelField}`, storage, color);
+    }
+    return stripTrailingStorageAndColor(rawModelField, storage, color);
+  }
+  return stripTrailingStorageAndColor(catItem.name, storage, color);
+}
+
 export function PosQuickReceiveModal({
   opened,
   onClose,
@@ -196,6 +268,7 @@ export function PosQuickReceiveModal({
   requireShift,
   onRequestOpenShift,
   catalogItems,
+  existingCartSerials = [],
   existingCartItemsCount,
   existingCartNetKopeks,
   isSplitModeActive = false,
@@ -225,6 +298,7 @@ export function PosQuickReceiveModal({
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const priceInputRef = useRef<HTMLInputElement | null>(null);
   const receiveOpIdRef = useRef<string>(createOperationId());
+  const lastCheckedCodeRef = useRef<string>('');
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [trackingMode, setTrackingMode] = useState<'serial' | 'quantity'>('serial');
@@ -255,11 +329,13 @@ export function PosQuickReceiveModal({
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
 
-  const [submittingMode, setSubmittingMode] = useState<'cart' | 'sell' | 'transfer' | null>(null);
+  const [submittingMode, setSubmittingMode] = useState<
+    'cart' | 'sell' | 'transfer-cart' | 'transfer-sell' | null
+  >(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [existingUnitMatch, setExistingUnitMatch] = useState<ExistingUnitLookupMatch | null>(null);
+  const [confirmedSoldReentry, setConfirmedSoldReentry] = useState(false);
 
-  // Категории: берём из stockList или мгновенно собираем из POS-каталога до загрузки stockList
   const effectiveCategories = useMemo<CategoryRecord[]>(() => {
     if (stockListQuery.data?.categories && stockListQuery.data.categories.length > 0) {
       return stockListQuery.data.categories;
@@ -285,7 +361,10 @@ export function PosQuickReceiveModal({
       return stockListQuery.data.products;
     }
     return catalogItems
-      .filter((c): c is CatalogItem & { productId: string } => c.kind === 'product' && Boolean(c.productId))
+      .filter(
+        (c): c is CatalogItem & { productId: string } =>
+          c.kind === 'product' && Boolean(c.productId),
+      )
       .map((c) => ({
         id: c.productId,
         name: c.name,
@@ -350,6 +429,7 @@ export function PosQuickReceiveModal({
 
       setEidRejected(false);
       setFormError(null);
+      setConfirmedSoldReentry(false);
 
       const resolved = resolveDeviceFromScan(normalized, {
         categories: effectiveCategories,
@@ -379,7 +459,15 @@ export function PosQuickReceiveModal({
           setSelectedProductId(resolved.modelId);
         }
         if (resolved.modelName) {
-          setModelName(resolved.modelName);
+          setModelName(
+            resolved.trackingType !== 'quantity'
+              ? stripTrailingStorageAndColor(
+                  resolved.modelName,
+                  resolved.storage,
+                  resolved.color,
+                )
+              : resolved.modelName,
+          );
         }
         if (resolved.categoryId) {
           setCategoryId(resolved.categoryId);
@@ -394,7 +482,9 @@ export function PosQuickReceiveModal({
           setSimType(resolved.simType);
         }
         if (resolved.retailPrice && resolved.retailPrice > 0) {
-          setRetailPrice((prev) => (prev === '' || Number(prev) <= 0 ? resolved.retailPrice! : prev));
+          setRetailPrice((prev) =>
+            prev === '' || Number(prev) <= 0 ? resolved.retailPrice! : prev,
+          );
         }
         if (canViewCostPrice && resolved.purchasePrice && resolved.purchasePrice > 0) {
           setPurchasePrice((prev) =>
@@ -405,12 +495,16 @@ export function PosQuickReceiveModal({
         return;
       }
 
-      // Дополнительный серверный справочник TAC/EAN (best-effort)
       try {
         const serverHint = await queryServerDeviceLookup(normalized);
         if (serverHint?.modelName) {
           setRecognitionBadge('Распознано по IMEI/TAC');
-          setModelName((prev) => prev.trim() || serverHint.modelName || '');
+          const cleanServerBase = stripTrailingStorageAndColor(
+            serverHint.modelName,
+            serverHint.storage || undefined,
+            serverHint.color || undefined,
+          );
+          setModelName((prev) => prev.trim() || cleanServerBase);
           if (serverHint.storage) setStorage((prev) => prev || serverHint.storage || '');
           if (serverHint.color) setColor((prev) => prev || serverHint.color || '');
           const matchedCat = matchDynamicCategoryForDevice({
@@ -444,16 +538,20 @@ export function PosQuickReceiveModal({
       setSubmittingMode(null);
       setFormError(null);
       setExistingUnitMatch(null);
+      setConfirmedSoldReentry(false);
+      lastCheckedCodeRef.current = '';
       return;
     }
 
     void preloadGsmaTacDatabase();
     receiveOpIdRef.current = createOperationId();
+    lastCheckedCodeRef.current = '';
 
     setEidRejected(false);
     setRecognitionBadge(null);
     setFormError(null);
     setExistingUnitMatch(null);
+    setConfirmedSoldReentry(false);
     setSubmittingMode(null);
     setQuantity(1);
     setBatteryHealth(92);
@@ -481,14 +579,17 @@ export function PosQuickReceiveModal({
       const serialTracked =
         catItem.trackSerial ||
         (!isAccessoryOrSparePartName(catItem.name) && catItem.filterGroup !== 'accessories');
+      const baseTitle = serialTracked
+        ? extractCleanSeedModelBase(catItem, inferredStorage, inferredColor)
+        : catItem.name;
 
       setSelectedProductId(catItem.productId);
       setCondition(isUsedCard ? 'used' : 'new');
       setTrackingMode(serialTracked ? 'serial' : 'quantity');
-      setModelName(catItem.name);
+      setModelName(baseTitle);
       setCategoryId(catItem.categoryId || null);
-      setStorage(inferredStorage);
-      setColor(inferredColor);
+      setStorage(serialTracked ? inferredStorage : '');
+      setColor(serialTracked ? inferredColor : '');
       setBoxEan(catItem.barcode || '');
       setRetailPrice(catItem.price > 0 ? catItem.price : '');
       setPurchasePrice(
@@ -509,7 +610,9 @@ export function PosQuickReceiveModal({
       void applySmartCodeResolution(incomingScan);
     } else if (incomingQuery) {
       const looksLikePureCode =
-        incomingQuery.length >= 6 && !/\s/.test(incomingQuery) && /^[\dA-Za-z-]+$/.test(incomingQuery);
+        incomingQuery.length >= 6 &&
+        !/\s/.test(incomingQuery) &&
+        /^[\dA-Za-z-]+$/.test(incomingQuery);
       setSelectedProductId(null);
       setCondition('new');
 
@@ -525,8 +628,11 @@ export function PosQuickReceiveModal({
         void applySmartCodeResolution(incomingQuery);
       } else {
         const isAcc = isAccessoryOrSparePartName(incomingQuery);
-        const st = extractStorageFromText(incomingQuery) || '';
-        const col = extractColorFromText(incomingQuery) || '';
+        const st = isAcc ? '' : extractStorageFromText(incomingQuery) || '';
+        const col = isAcc ? '' : extractColorFromText(incomingQuery) || '';
+        const baseClean = isAcc
+          ? incomingQuery
+          : stripTrailingStorageAndColor(incomingQuery, st, col);
         const matchedCat = matchDynamicCategoryForDevice({
           brand: inferBrandFromModelName(incomingQuery),
           modelName: incomingQuery,
@@ -534,7 +640,7 @@ export function PosQuickReceiveModal({
           categories: effectiveCategories,
         });
         setTrackingMode(isAcc ? 'quantity' : 'serial');
-        setModelName(incomingQuery);
+        setModelName(baseClean);
         setCategoryId(matchedCat);
         setStorage(st);
         setColor(col);
@@ -571,7 +677,7 @@ export function PosQuickReceiveModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, seed]);
 
-  // Автоподбор категории при ручном вводе названия модели
+  // Автоподбор категории при вводе модели
   useEffect(() => {
     if (!opened || categoryId || !modelName.trim() || effectiveCategories.length === 0) return;
     const matched = matchDynamicCategoryForDevice({
@@ -585,12 +691,19 @@ export function PosQuickReceiveModal({
     }
   }, [opened, categoryId, modelName, condition, effectiveCategories]);
 
-  // Автоподтягивание карточки и цены при выборе модификации (модель + память + цвет)
+  const canonicalPreviewTitle = useMemo(() => {
+    const trimmed = modelName.trim();
+    if (!trimmed) return '';
+    return trackingMode === 'serial'
+      ? composeCanonicalDeviceProductName(trimmed, storage, color)
+      : trimmed;
+  }, [modelName, storage, color, trackingMode]);
+
+  // Автоподтягивание карточки и цены при выборе модификации (модель + память + цвет),
+  // а при смене памяти/цвета на отсутствующую модификацию — честный сброс чужого selectedProductId
   useEffect(() => {
     if (!opened || !modelName.trim() || trackingMode !== 'serial') return;
-    const canonicalTarget = composeCanonicalDeviceProductName(modelName, storage, color)
-      .trim()
-      .toLowerCase();
+    const canonicalTarget = canonicalPreviewTitle.trim().toLowerCase();
     if (!canonicalTarget) return;
 
     const exactVariant = effectiveProducts.find((p) => {
@@ -601,22 +714,40 @@ export function PosQuickReceiveModal({
       const pCol = p.color?.trim() || extractColorFromText(p.name) || '';
       if (storage && pMem.toUpperCase() !== storage.toUpperCase()) return false;
       if (color && pCol && !areColorsEquivalent(pCol, color)) return false;
-      const baseClean = composeCanonicalDeviceProductName(modelName, storage, '').trim().toLowerCase();
+      if (color && !pCol && !pNameLow.includes(color.trim().toLowerCase())) return false;
+      const baseClean = composeCanonicalDeviceProductName(modelName, storage, '')
+        .trim()
+        .toLowerCase();
       return Boolean(storage && baseClean && pNameLow.includes(baseClean));
     });
 
     if (exactVariant) {
-      setSelectedProductId(exactVariant.id);
+      if (selectedProductId !== exactVariant.id) {
+        setSelectedProductId(exactVariant.id);
+        if (exactVariant.price > 0) {
+          setRetailPrice(exactVariant.price);
+        }
+        if (canViewCostPrice && exactVariant.cost != null && exactVariant.cost > 0) {
+          setPurchasePrice(exactVariant.cost);
+        }
+      }
       if (exactVariant.categoryId && !categoryId) {
         setCategoryId(exactVariant.categoryId);
       }
-      if (exactVariant.price > 0) {
-        setRetailPrice((prev) => (prev === '' || Number(prev) <= 0 ? exactVariant.price : prev));
-      }
-      if (canViewCostPrice && exactVariant.cost != null && exactVariant.cost > 0) {
-        setPurchasePrice((prev) =>
-          prev === '' || Number(prev) <= 0 ? exactVariant.cost! : prev,
-        );
+    } else if (selectedProductId) {
+      const currentSelected = effectiveProducts.find((p) => p.id === selectedProductId);
+      if (currentSelected) {
+        const curMem =
+          extractStorageFromText(currentSelected.memory) ||
+          extractStorageFromText(currentSelected.name) ||
+          '';
+        const curCol =
+          currentSelected.color?.trim() || extractColorFromText(currentSelected.name) || '';
+        const memMismatch = Boolean(storage && curMem.toUpperCase() !== storage.toUpperCase());
+        const colMismatch = Boolean(color && curCol && !areColorsEquivalent(curCol, color));
+        if (memMismatch || colMismatch) {
+          setSelectedProductId(null);
+        }
       }
     }
   }, [
@@ -625,88 +756,168 @@ export function PosQuickReceiveModal({
     storage,
     color,
     trackingMode,
+    canonicalPreviewTitle,
     effectiveProducts,
+    selectedProductId,
     categoryId,
     canViewCostPrice,
   ]);
 
   const cleanCode = useMemo(() => cleanScannedSerialOrImei(rawCode), [rawCode]);
-  const [debouncedCleanCode] = useDebouncedValue(cleanCode, 220);
+  const [debouncedCleanCode] = useDebouncedValue(cleanCode, 200);
 
-  // Живая проверка: не числится ли уже этот IMEI / S/N в базе units (на этом или соседнем складе)
+  const duplicateInActiveCart = useMemo(() => {
+    if (trackingMode !== 'serial' || cleanCode.length < 4) return null;
+    const targetKey = normalizeSerialComparisonKey(cleanCode);
+    if (targetKey.length < 4) return null;
+    return (
+      existingCartSerials.find(
+        (entry) => normalizeSerialComparisonKey(entry.code) === targetKey,
+      ) ?? null
+    );
+  }, [trackingMode, cleanCode, existingCartSerials]);
+
+  /**
+   * Детерминированная проверка кода в БД `units` + `local_sold_devices` (с безопасным экранированием PostgREST).
+   * Вызывается как по debounce при вводе, так и синхронно перед отправкой формы, исключая гонку быстрого сканера.
+   */
+  const lookupExistingUnitByCode = useCallback(
+    async (targetCleanCode: string): Promise<ExistingUnitLookupMatch | null> => {
+      if (targetCleanCode.length < 5) {
+        lastCheckedCodeRef.current = targetCleanCode;
+        return null;
+      }
+
+      const digits = cleanImeiDigits(targetCleanCode);
+      const is15 = /^\d{15}$/.test(digits);
+      const snUpper = targetCleanCode.replace(/\s+/g, '').toUpperCase();
+      const safeWildcardEscaped = snUpper.replace(/[%_]/g, '');
+
+      try {
+        const filterExpr = is15
+          ? `imei.eq.${quotePostgrestLiteral(digits)},imei2.eq.${quotePostgrestLiteral(digits)},serial_no.eq.${quotePostgrestLiteral(snUpper)}`
+          : `serial_no.ilike.${quotePostgrestLiteral(safeWildcardEscaped)},imei.eq.${quotePostgrestLiteral(snUpper)}`;
+
+        const { data: unitRows } = await supabase
+          .from('units')
+          .select(
+            'id,product_id,imei,imei2,serial_no,status,sale_item_id,warehouse_id,price,condition,battery_health',
+          )
+          .or(filterExpr)
+          .in('status', ['in_stock', 'reserved', 'in_repair', 'in_transit', 'sold'])
+          .limit(5);
+
+        let pickedRow: Record<string, unknown> | null = null;
+        if (Array.isArray(unitRows) && unitRows.length > 0) {
+          const typedRows = unitRows as Array<Record<string, unknown>>;
+          pickedRow =
+            typedRows.find((r) => String(r.status ?? '') !== 'sold') ?? typedRows[0] ?? null;
+        }
+
+        // Для роли продавца проданные устройства скрыты из прямого SELECT units (warehouse_id IS NULL),
+        // поэтому дополнительно проверяем безопасную RPC local_sold_devices() (миграция 0059)
+        if (!pickedRow) {
+          try {
+            const { data: localSold } = await supabase.rpc('local_sold_devices');
+            if (Array.isArray(localSold) && localSold.length > 0) {
+              const matchedSold = (localSold as Array<Record<string, unknown>>).find((r) => {
+                const rImei = cleanImeiDigits(String(r.imei ?? ''));
+                const rImei2 = cleanImeiDigits(String(r.imei2 ?? ''));
+                const rSn = String(r.serial_no ?? '').trim().toUpperCase();
+                return (
+                  (is15 && (rImei === digits || rImei2 === digits)) ||
+                  (rSn && rSn === snUpper) ||
+                  areSerialOrImeiCodesEquivalent(targetCleanCode, String(r.imei ?? '')) ||
+                  areSerialOrImeiCodesEquivalent(targetCleanCode, String(r.serial_no ?? ''))
+                );
+              });
+              if (matchedSold) {
+                pickedRow = {
+                  ...matchedSold,
+                  status: 'sold',
+                  warehouse_id: '',
+                  price: null,
+                  condition: 'Б/у отличное',
+                  battery_health: null,
+                };
+              }
+            }
+          } catch {
+            // ignore if RPC unavailable
+          }
+        }
+
+        lastCheckedCodeRef.current = targetCleanCode;
+        if (!pickedRow) return null;
+
+        const whId = String(pickedRow.warehouse_id ?? '');
+        const prodId = String(pickedRow.product_id ?? '');
+        const statusVal = String(pickedRow.status ?? 'in_stock') as StockStatusKey;
+        const knownWh =
+          statusVal === 'sold'
+            ? 'Продано ранее'
+            : stockListQuery.data?.warehouses.find((w) => w.id === whId)?.name ||
+              (whId === currentStore?.cashWh ? currentStore.name : 'Другой склад');
+        const knownProd =
+          effectiveProducts.find((p) => p.id === prodId)?.name ||
+          canonicalPreviewTitle ||
+          'Устройство';
+
+        return {
+          id: String(pickedRow.id ?? ''),
+          productId: prodId,
+          productName: knownProd,
+          imei: String(pickedRow.imei ?? ''),
+          imei2: String(pickedRow.imei2 ?? ''),
+          serialNo: String(pickedRow.serial_no ?? ''),
+          status: statusVal,
+          saleItemId:
+            pickedRow.sale_item_id != null && String(pickedRow.sale_item_id) !== ''
+              ? String(pickedRow.sale_item_id)
+              : null,
+          warehouseId: whId,
+          warehouseName: knownWh,
+          price:
+            pickedRow.price != null && Number(pickedRow.price) > 0
+              ? Number(pickedRow.price)
+              : null,
+          condition: String(pickedRow.condition ?? 'Новый'),
+          batteryHealth:
+            pickedRow.battery_health != null ? Number(pickedRow.battery_health) : null,
+        };
+      } catch {
+        lastCheckedCodeRef.current = targetCleanCode;
+        return null;
+      }
+    },
+    [
+      stockListQuery.data?.warehouses,
+      currentStore?.cashWh,
+      currentStore?.name,
+      effectiveProducts,
+      canonicalPreviewTitle,
+    ],
+  );
+
   useEffect(() => {
     if (!opened || trackingMode !== 'serial' || debouncedCleanCode.length < 5) {
       setExistingUnitMatch(null);
+      setConfirmedSoldReentry(false);
       return;
     }
 
     let cancelled = false;
-    const digits = cleanImeiDigits(debouncedCleanCode);
-    const isImei15 = /^\d{15}$/.test(digits);
-    const snUpper = debouncedCleanCode.replace(/\s+/g, '').toUpperCase();
-
-    void (async () => {
-      try {
-        const filterExpr = isImei15
-          ? `imei.eq.${digits},imei2.eq.${digits},serial_no.ilike.${snUpper}`
-          : `serial_no.ilike.${snUpper},imei.eq.${snUpper}`;
-
-        const { data: unitRows } = await supabase
-          .from('units')
-          .select('id,product_id,imei,imei2,serial_no,status,warehouse_id,price,condition,battery_health')
-          .or(filterExpr)
-          .in('status', ['in_stock', 'reserved', 'in_repair', 'in_transit'])
-          .limit(3);
-
-        if (cancelled) return;
-        if (!Array.isArray(unitRows) || unitRows.length === 0) {
-          setExistingUnitMatch(null);
-          return;
-        }
-
-        const hit = unitRows[0] as Record<string, unknown>;
-        const whId = String(hit.warehouse_id ?? '');
-        const prodId = String(hit.product_id ?? '');
-        const knownWh =
-          stockListQuery.data?.warehouses.find((w) => w.id === whId)?.name ||
-          (whId === currentStore?.cashWh ? currentStore.name : 'Другой склад');
-        const knownProd =
-          effectiveProducts.find((p) => p.id === prodId)?.name || modelName || 'Устройство';
-
-        setExistingUnitMatch({
-          id: String(hit.id ?? ''),
-          productId: prodId,
-          productName: knownProd,
-          imei: String(hit.imei ?? ''),
-          imei2: String(hit.imei2 ?? ''),
-          serialNo: String(hit.serial_no ?? ''),
-          status: String(hit.status ?? 'in_stock') as StockStatusKey,
-          warehouseId: whId,
-          warehouseName: knownWh,
-          price: hit.price != null && Number(hit.price) > 0 ? Number(hit.price) : null,
-          condition: String(hit.condition ?? 'Новый'),
-          batteryHealth: hit.battery_health != null ? Number(hit.battery_health) : null,
-        });
-      } catch {
-        if (!cancelled) {
-          setExistingUnitMatch(null);
-        }
+    void lookupExistingUnitByCode(debouncedCleanCode).then((found) => {
+      if (!cancelled) {
+        setExistingUnitMatch(found);
+        setConfirmedSoldReentry(false);
       }
-    })();
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [
-    opened,
-    trackingMode,
-    debouncedCleanCode,
-    stockListQuery.data?.warehouses,
-    currentStore?.cashWh,
-    currentStore?.name,
-    effectiveProducts,
-    modelName,
-  ]);
+  }, [opened, trackingMode, debouncedCleanCode, lookupExistingUnitByCode]);
 
   useBarcodeScanner({
     enabled: opened && !cameraOpen && submittingMode === null,
@@ -754,7 +965,6 @@ export function PosQuickReceiveModal({
     return effectiveProducts.find((p) => p.id === selectedProductId) ?? null;
   }, [trackingMode, selectedProductId, effectiveProducts]);
 
-  // Для продавца (!canManageStock) у существующего несерийного товара розничная цена в БД фиксирована (скидка проводится отдельно в чеке)
   const isSellerExistingQtyPriceLocked =
     !canManageStock &&
     trackingMode === 'quantity' &&
@@ -765,7 +975,8 @@ export function PosQuickReceiveModal({
     ? matchedExistingQtyProduct.price
     : Math.max(0, Number(retailPrice) || 0);
   const effectivePurchasePriceNum = canViewCostPrice ? Math.max(0, Number(purchasePrice) || 0) : 0;
-  const effectiveQty = trackingMode === 'serial' ? 1 : Math.max(1, Math.trunc(Number(quantity) || 1));
+  const effectiveQty =
+    trackingMode === 'serial' ? 1 : Math.max(1, Math.trunc(Number(quantity) || 1));
 
   const liveMarginRub =
     canViewCostPrice && effectiveRetailPriceNum > 0 && effectivePurchasePriceNum > 0
@@ -782,36 +993,74 @@ export function PosQuickReceiveModal({
     Math.max(0, existingCartNetKopeks + toKopeks(effectiveRetailPriceNum) * effectiveQty),
   );
 
+  const canInstantSell =
+    !isSplitModeActive && Boolean(currentStore?.cashWh) && (!requireShift || Boolean(currentShift));
+
+  const handleSelectStorageChip = (nextStorage: string) => {
+    setModelName((prev) => stripTrailingStorageAndColor(prev, storage, undefined));
+    setStorage(nextStorage);
+  };
+
+  const handleSelectColorChip = (nextColor: string) => {
+    setModelName((prev) => stripTrailingStorageAndColor(prev, undefined, color));
+    setColor(nextColor);
+  };
+
   const handleSelectExistingTemplate = (prodId: string | null) => {
     setSelectedProductId(prodId);
     if (!prodId) return;
     const found = effectiveProducts.find((p) => p.id === prodId);
     if (!found) return;
-    setModelName(found.name);
-    if (found.categoryId) setCategoryId(found.categoryId);
     const st = found.memory || extractStorageFromText(found.name) || '';
     const col = found.color || extractColorFromText(found.name) || '';
-    if (st) setStorage(st);
-    if (col) setColor(col);
     setTrackingMode(found.trackSerial ? 'serial' : 'quantity');
+    setModelName(
+      found.trackSerial ? stripTrailingStorageAndColor(found.name, st, col) : found.name,
+    );
+    if (found.categoryId) setCategoryId(found.categoryId);
+    setStorage(found.trackSerial ? st : '');
+    setColor(found.trackSerial ? col : '');
     if (found.price > 0) setRetailPrice(found.price);
     if (canViewCostPrice && found.cost != null && found.cost > 0) {
       setPurchasePrice(found.cost);
     }
   };
 
-  // Сценарий А: Экземпляр уже числится на другом складе -> Переместить на кассу и добавить в чек
-  const handleTransferExistingUnitToPos = async () => {
+  const validateCustomerPhoneBeforeSale = (): boolean => {
+    const trimmedPhone = customerPhone.trim();
+    if (!trimmedPhone) return true;
+    const digits10 = extractPhone10(trimmedPhone);
+    if (digits10.length > 0 && digits10.length !== 10) {
+      setClientSectionOpen(true);
+      setFormError(
+        'Введите полный номер телефона покупателя (10 цифр после +7) либо очистите поле телефона',
+      );
+      return false;
+    }
+    return true;
+  };
+
+  // Сценарий А: Экземпляр уже числится на складе кассы или другом складе сети -> Переместить и в чек / сразу продать
+  const handleTransferExistingUnitToPos = async (targetAction: 'cart' | 'sell') => {
     if (!existingUnitMatch || !currentStore?.cashWh || submittingMode !== null) return;
+    if (targetAction === 'sell' && !validateCustomerPhoneBeforeSale()) return;
+    if (targetAction === 'sell' && requireShift && !currentShift) {
+      setFormError('Кассовая смена закрыта — откройте смену либо добавьте товар в чек');
+      onRequestOpenShift();
+      return;
+    }
+
     setFormError(null);
-    setSubmittingMode('transfer');
+    setSubmittingMode(targetAction === 'sell' ? 'transfer-sell' : 'transfer-cart');
 
     try {
-      if (
-        existingUnitMatch.warehouseId &&
-        existingUnitMatch.warehouseId !== currentStore.cashWh
-      ) {
-        await transferStockMutation.mutateAsync({
+      const wasTransferred =
+        Boolean(existingUnitMatch.warehouseId) &&
+        existingUnitMatch.warehouseId !== currentStore.cashWh;
+
+      let transferDocNum = 'СКЛАД';
+      if (wasTransferred) {
+        const trRes = await transferStockMutation.mutateAsync({
           requestId: createOperationId(),
           fromWarehouseId: existingUnitMatch.warehouseId,
           toWarehouseId: currentStore.cashWh,
@@ -827,6 +1076,7 @@ export function PosQuickReceiveModal({
             },
           ],
         });
+        transferDocNum = trRes.docNum || 'ПМ';
       }
 
       const freshCatalog = await fetchPointCatalogAndStock(
@@ -837,7 +1087,7 @@ export function PosQuickReceiveModal({
       const catItem = freshCatalog.find(
         (c) => c.kind === 'product' && c.productId === existingUnitMatch.productId,
       );
-      const foundUnit =
+      const foundUnit: ProductUnit =
         catItem?.units.find((u) => u.id === existingUnitMatch.id) ?? {
           id: existingUnitMatch.id,
           productId: existingUnitMatch.productId,
@@ -845,7 +1095,7 @@ export function PosQuickReceiveModal({
           imei2: existingUnitMatch.imei2,
           serialNo: existingUnitMatch.serialNo,
           warehouseId: currentStore.cashWh,
-          status: 'in_stock' as const,
+          status: 'in_stock',
           condition: existingUnitMatch.condition,
           batteryHealth: existingUnitMatch.batteryHealth,
           kit: '',
@@ -855,14 +1105,20 @@ export function PosQuickReceiveModal({
           price: existingUnitMatch.price ?? catItem?.price ?? effectiveRetailPriceNum,
           photoPaths: [],
           originRef: '',
-          lastRef: '',
+          lastRef: transferDocNum,
           createdAt: new Date().toISOString(),
         };
+
+      const resolvedPrice = foundUnit.price ?? catItem?.price ?? effectiveRetailPriceNum;
+      if (!resolvedPrice || resolvedPrice <= 0) {
+        setFormError('У экземпляра не задана розничная цена — укажите цену в карточке склада');
+        return;
+      }
 
       const resolvedCatItem: CatalogItem = catItem ?? {
         key: `product:${existingUnitMatch.productId}`,
         kind: 'product',
-        filterGroup: 'new',
+        filterGroup: existingUnitMatch.condition.toLowerCase().startsWith('б/у') ? 'used' : 'new',
         productId: existingUnitMatch.productId,
         serviceId: null,
         name: existingUnitMatch.productName,
@@ -875,33 +1131,48 @@ export function PosQuickReceiveModal({
         categoryId: categoryId || '',
         parentCategoryId: '',
         categoryName: 'Устройства',
-        conditionLabel: existingUnitMatch.condition.toLowerCase().startsWith('б/у') ? 'Б/У' : 'Новый',
+        conditionLabel: existingUnitMatch.condition.toLowerCase().startsWith('б/у')
+          ? 'Б/У'
+          : 'Новый',
         rawCondition: existingUnitMatch.condition,
         batteryHealth: existingUnitMatch.batteryHealth,
         trackSerial: true,
         availableQty: 1,
-        price: foundUnit.price ?? effectiveRetailPriceNum,
-        cost: null,
+        price: resolvedPrice,
+        cost: foundUnit.cost ?? null,
         units: [foundUnit],
         imeis: [foundUnit.imei || foundUnit.serialNo].filter(Boolean),
         imeisText: foundUnit.imei || foundUnit.serialNo,
       };
 
-      onCompletedAddToCart({
-        docNum:
-          existingUnitMatch.warehouseId === currentStore.cashWh ? 'СКЛАД' : 'ПЕРЕМЕЩЕНИЕ',
+      const payload: PosQuickReceivedCartPayload = {
+        docNum: transferDocNum,
         productId: existingUnitMatch.productId,
         unit: foundUnit,
         catalogItem: resolvedCatItem,
+        freshCatalog,
         qty: 1,
-        retailPrice: foundUnit.price ?? resolvedCatItem.price,
+        retailPrice: resolvedPrice,
         cost: foundUnit.cost ?? resolvedCatItem.cost ?? null,
         imei: /^\d{15}$/.test(foundUnit.imei) ? foundUnit.imei : '',
         serialNo: !/^\d{15}$/.test(foundUnit.imei) ? foundUnit.serialNo || foundUnit.imei : '',
         trackSerial: true,
-      });
+      };
+
+      if (targetAction === 'sell') {
+        await onCompletedInstantSale({
+          ...payload,
+          paymentMethod,
+          customerPhone,
+          customerName,
+        });
+      } else {
+        onCompletedAddToCart(payload);
+      }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Не удалось переместить экземпляр на кассу');
+      setFormError(
+        err instanceof Error ? err.message : 'Не удалось переместить экземпляр на кассу',
+      );
     } finally {
       setSubmittingMode(null);
     }
@@ -914,6 +1185,10 @@ export function PosQuickReceiveModal({
 
     if (!currentStore?.cashWh) {
       setFormError('Для выбранной торговой точки не назначен склад кассы');
+      return;
+    }
+
+    if (targetAction === 'sell' && !validateCustomerPhoneBeforeSale()) {
       return;
     }
 
@@ -930,6 +1205,7 @@ export function PosQuickReceiveModal({
       return;
     }
 
+    let verifiedExistingUnit = existingUnitMatch;
     if (trackingMode === 'serial') {
       if (cleanCode.length < 4) {
         setFormError('Отсканируйте или введите IMEI (15 цифр) либо серийный номер S/N');
@@ -941,15 +1217,38 @@ export function PosQuickReceiveModal({
         return;
       }
       if (isImeiLuhnInvalid) {
-        setFormError('Ошибка контрольной суммы 15-значного IMEI (алгоритм Луна) — проверьте цифры');
+        setFormError(
+          'Ошибка контрольной суммы 15-значного IMEI (алгоритм Луна) — проверьте цифры',
+        );
         codeInputRef.current?.focus();
         return;
       }
-      if (existingUnitMatch) {
+      if (duplicateInActiveCart) {
         setFormError(
-          `Экземпляр ${cleanCode} уже числится в базе (${existingUnitMatch.warehouseName}). Используйте кнопку выше.`,
+          `Код ${cleanCode} уже находится в текущем чеке («${duplicateInActiveCart.itemName}»)`,
         );
         return;
+      }
+
+      // Синхронная допроверка БД, если пользователь нажал кнопку быстрее 200 мс после аппаратного скана
+      if (lastCheckedCodeRef.current !== cleanCode) {
+        verifiedExistingUnit = await lookupExistingUnitByCode(cleanCode);
+        setExistingUnitMatch(verifiedExistingUnit);
+      }
+
+      if (verifiedExistingUnit) {
+        if (verifiedExistingUnit.status !== 'sold') {
+          setFormError(
+            `Экземпляр ${cleanCode} уже числится в базе (${verifiedExistingUnit.warehouseName}). Используйте кнопку действия в плашке выше.`,
+          );
+          return;
+        }
+        if (!confirmedSoldReentry) {
+          setFormError(
+            'Это устройство ранее уже продавалось — отметьте галочку подтверждения повторного приёма выше',
+          );
+          return;
+        }
       }
     }
 
@@ -974,6 +1273,11 @@ export function PosQuickReceiveModal({
     const resolvedTrackingType: 'imei' | 'serial' | 'quantity' =
       trackingMode === 'quantity' ? 'quantity' : isImei15 ? 'imei' : 'serial';
 
+    const cleanBaseModel =
+      trackingMode === 'serial'
+        ? stripTrailingStorageAndColor(trimmedModel, storage, color)
+        : trimmedModel;
+
     try {
       const receiveResult = await executeIdempotentOperation(
         currentReceiveOpId,
@@ -986,7 +1290,7 @@ export function PosQuickReceiveModal({
             comment: 'Быстрая приёмка из кассы POS',
             lines: [
               {
-                modelName: trimmedModel,
+                modelName: cleanBaseModel,
                 productId: selectedProductId,
                 categoryId,
                 trackingType: resolvedTrackingType,
@@ -1005,23 +1309,33 @@ export function PosQuickReceiveModal({
                 boxMpn: boxMpn.trim() || undefined,
                 purchasePrice: canViewCostPrice ? effectivePurchasePriceNum : 0,
                 retailPrice: effectiveRetailPriceNum,
+                ...(trackingMode === 'serial'
+                  ? verifiedExistingUnit && verifiedExistingUnit.status === 'sold'
+                    ? {
+                        expectedUnitId: verifiedExistingUnit.id,
+                        expectedUnitStatus: 'sold',
+                        expectedSaleItemId: verifiedExistingUnit.saleItemId,
+                      }
+                    : {
+                        expectedUnitId: null,
+                      }
+                  : {}),
               },
             ],
           }),
         { kind: 'pos_quick_receive', onDuplicate: 'return-cached' },
       );
 
-      // Генерируем новый ключ для следующих операций
       receiveOpIdRef.current = createOperationId();
 
       const resolvedProductId =
         receiveResult.productIds?.[0] || selectedProductId || '';
 
-      // Сохраняем выученные подсказки TAC / EAN для будущих мгновенных сканов
       const canonicalDisplayTitle =
         trackingMode === 'serial'
-          ? composeCanonicalDeviceProductName(trimmedModel, storage, color)
-          : trimmedModel;
+          ? composeCanonicalDeviceProductName(cleanBaseModel, storage, color)
+          : cleanBaseModel;
+
       try {
         persistSmartLearnedDevice({
           imei: resolvedTrackingType === 'imei' ? cleanCode : undefined,
@@ -1053,8 +1367,8 @@ export function PosQuickReceiveModal({
         // non-critical local learning cache
       }
 
-      // Получаем свежий каталог кассы и точный созданный unit_id из БД
-      const freshCatalog = await fetchPointCatalogAndStock(
+      // Единственный свежий запрос каталога кассы после приёмки (передаётся в PosScreen без повторного refetch)
+      let freshCatalog = await fetchPointCatalogAndStock(
         currentStore.id,
         currentStore.cashWh,
         canViewCostPrice,
@@ -1131,12 +1445,13 @@ export function PosQuickReceiveModal({
         matchedCatItem = {
           key: `product:${resolvedProductId}`,
           kind: 'product',
-          filterGroup: condition === 'used' ? 'used' : trackingMode === 'serial' ? 'new' : 'accessories',
+          filterGroup:
+            condition === 'used' ? 'used' : trackingMode === 'serial' ? 'new' : 'accessories',
           productId: resolvedProductId,
           serviceId: null,
           name: canonicalDisplayTitle,
           brand: inferBrandFromModelName(canonicalDisplayTitle) || '',
-          model: trimmedModel,
+          model: cleanBaseModel,
           memory: storage,
           color,
           sku: '',
@@ -1157,6 +1472,7 @@ export function PosQuickReceiveModal({
           imeis: createdUnit ? [createdUnit.imei || createdUnit.serialNo].filter(Boolean) : [],
           imeisText: createdUnit ? createdUnit.imei || createdUnit.serialNo : '',
         };
+        freshCatalog = [matchedCatItem, ...freshCatalog];
       }
 
       const cartPayload: PosQuickReceivedCartPayload = {
@@ -1164,6 +1480,7 @@ export function PosQuickReceiveModal({
         productId: resolvedProductId,
         unit: createdUnit,
         catalogItem: matchedCatItem,
+        freshCatalog,
         qty: effectiveQty,
         retailPrice: effectiveRetailPriceNum,
         cost: canViewCostPrice ? effectivePurchasePriceNum : null,
@@ -1172,8 +1489,8 @@ export function PosQuickReceiveModal({
         trackSerial: trackingMode === 'serial',
       };
 
-      // Если триггер БД автоматически поставил экземпляр в резерв под ожидавший предзаказ (status='reserved'),
-      // передаём его в штатный обработчик резервов корзины вместо прямого списания без подтверждения.
+      // Если триггер БД units_preorder автоматически поставил новый экземпляр в резерв под ожидавший предзаказ,
+      // передаём его в штатный диалог резервов корзины вместо прямого списания без ведома кассира
       if (targetAction === 'sell' && createdUnit?.status === 'reserved') {
         notifications.show({
           color: 'yellow',
@@ -1208,9 +1525,6 @@ export function PosQuickReceiveModal({
     e.preventDefault();
     void executeQuickReceive('cart');
   };
-
-  const canInstantSell =
-    !isSplitModeActive && Boolean(currentStore?.cashWh) && (!requireShift || Boolean(currentShift));
 
   return (
     <>
@@ -1252,16 +1566,16 @@ export function PosQuickReceiveModal({
                 onClick={() => {
                   onClose();
                   onOpenPreorderFallback({
-                    model: modelName.trim()
+                    model: canonicalPreviewTitle
                       ? {
                           productId: selectedProductId,
-                          name: modelName.trim(),
+                          name: canonicalPreviewTitle,
                           memory: storage || undefined,
                           color: color || undefined,
                           price: effectiveRetailPriceNum > 0 ? effectiveRetailPriceNum : undefined,
                         }
                       : null,
-                    query: !modelName.trim() ? rawCode : undefined,
+                    query: !canonicalPreviewTitle ? rawCode : undefined,
                     price: effectiveRetailPriceNum > 0 ? effectiveRetailPriceNum : undefined,
                   });
                 }}
@@ -1329,7 +1643,11 @@ export function PosQuickReceiveModal({
                           size="xs"
                           variant="light"
                           color={
-                            isImeiLuhnInvalid ? 'orange' : isImei15 ? 'teal' : 'blue'
+                            duplicateInActiveCart || isImeiLuhnInvalid
+                              ? 'orange'
+                              : isImei15
+                                ? 'teal'
+                                : 'blue'
                           }
                           className="tabular-nums"
                         >
@@ -1362,6 +1680,7 @@ export function PosQuickReceiveModal({
                           return;
                         }
                         setEidRejected(false);
+                        setConfirmedSoldReentry(false);
                         setRawCode(val);
                       }}
                       onBlur={() => {
@@ -1411,8 +1730,23 @@ export function PosQuickReceiveModal({
                     </Alert>
                   )}
 
-                  {/* Баннер, если этот IMEI уже числится на складе кассы или на соседнем складе */}
-                  {existingUnitMatch && (
+                  {duplicateInActiveCart && (
+                    <Alert
+                      color="orange"
+                      variant="light"
+                      py={6}
+                      px="sm"
+                      icon={<AlertTriangle size={15} />}
+                      data-testid="pos-quick-receive-cart-dup-alert"
+                    >
+                      <Text size="xs" fw={600}>
+                        Код <span className="mono-imei">{cleanCode}</span> уже добавлен в текущий чек («{duplicateInActiveCart.itemName}»).
+                      </Text>
+                    </Alert>
+                  )}
+
+                  {/* Баннер, если этот IMEI уже числится на складе или ранее продавался (миграция 0065) */}
+                  {existingUnitMatch && !duplicateInActiveCart && (
                     <Alert
                       color={
                         existingUnitMatch.status === 'in_stock'
@@ -1426,35 +1760,88 @@ export function PosQuickReceiveModal({
                       px="sm"
                       data-testid="pos-quick-receive-existing-unit-alert"
                     >
-                      <Stack gap={6}>
-                        <Text size="xs" fw={700}>
-                          {existingUnitMatch.warehouseId === currentStore?.cashWh
-                            ? `Экземпляр «${existingUnitMatch.productName}» уже числится на складе этой кассы`
-                            : `Экземпляр «${existingUnitMatch.productName}» уже числится на складе «${existingUnitMatch.warehouseName}»`}
-                        </Text>
-                        {existingUnitMatch.status === 'in_stock' &&
-                          (existingUnitMatch.warehouseId === currentStore?.cashWh ||
-                            canTransferStock) && (
-                            <Group gap="xs">
+                      {existingUnitMatch.status === 'sold' ? (
+                        <Stack gap={6}>
+                          <Group justify="space-between" align="center" gap="xs" wrap="wrap">
+                            <Text size="xs" fw={700}>
+                              Устройство «{existingUnitMatch.productName}» ранее уже продавалось в магазине
+                            </Text>
+                            {condition !== 'used' && (
                               <Button
                                 type="button"
-                                size="xs"
-                                color={
-                                  existingUnitMatch.warehouseId === currentStore?.cashWh
-                                    ? 'teal'
-                                    : 'blue'
-                                }
-                                loading={submittingMode === 'transfer'}
-                                leftSection={<ArrowRightLeft size={14} />}
-                                onClick={() => void handleTransferExistingUnitToPos()}
+                                size="compact-xs"
+                                variant="light"
+                                color="orange"
+                                leftSection={<RotateCcw size={12} />}
+                                onClick={() => setCondition('used')}
                               >
-                                {existingUnitMatch.warehouseId === currentStore?.cashWh
-                                  ? 'Добавить найденный экземпляр в чек'
-                                  : 'Переместить на эту кассу и добавить в чек'}
+                                Переключить в Б/У
                               </Button>
-                            </Group>
-                          )}
-                      </Stack>
+                            )}
+                          </Group>
+                          <Checkbox
+                            size="xs"
+                            color="orange"
+                            data-testid="pos-quick-receive-confirm-sold-checkbox"
+                            checked={confirmedSoldReentry}
+                            onChange={(e) => setConfirmedSoldReentry(e.currentTarget.checked)}
+                            label="Подтверждаю повторный приём устройства на склад для продажи (выкуп Б/У или возврат)"
+                          />
+                        </Stack>
+                      ) : (
+                        <Stack gap={6}>
+                          <Text size="xs" fw={700}>
+                            {existingUnitMatch.warehouseId === currentStore?.cashWh
+                              ? `Экземпляр «${existingUnitMatch.productName}» уже числится на складе этой кассы`
+                              : `Экземпляр «${existingUnitMatch.productName}» уже числится на складе «${existingUnitMatch.warehouseName}»`}
+                          </Text>
+                          {existingUnitMatch.status === 'in_stock' &&
+                            (existingUnitMatch.warehouseId === currentStore?.cashWh ||
+                              canTransferStock) && (
+                              <Group gap="xs" wrap="wrap">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={canInstantSell ? 'light' : 'filled'}
+                                  color={
+                                    existingUnitMatch.warehouseId === currentStore?.cashWh
+                                      ? 'teal'
+                                      : 'blue'
+                                  }
+                                  loading={submittingMode === 'transfer-cart'}
+                                  disabled={
+                                    submittingMode !== null && submittingMode !== 'transfer-cart'
+                                  }
+                                  leftSection={<ArrowRightLeft size={14} />}
+                                  onClick={() => void handleTransferExistingUnitToPos('cart')}
+                                >
+                                  {existingUnitMatch.warehouseId === currentStore?.cashWh
+                                    ? 'Добавить найденный экземпляр в чек'
+                                    : 'Переместить на эту кассу и добавить в чек'}
+                                </Button>
+
+                                {canInstantSell && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="filled"
+                                    color="teal"
+                                    loading={submittingMode === 'transfer-sell'}
+                                    disabled={
+                                      submittingMode !== null && submittingMode !== 'transfer-sell'
+                                    }
+                                    leftSection={<Check size={14} />}
+                                    onClick={() => void handleTransferExistingUnitToPos('sell')}
+                                  >
+                                    {existingUnitMatch.warehouseId === currentStore?.cashWh
+                                      ? 'Сразу пробить в чек'
+                                      : 'Переместить и сразу пробить'}
+                                  </Button>
+                                )}
+                              </Group>
+                            )}
+                        </Stack>
+                      )}
                     </Alert>
                   )}
                 </Stack>
@@ -1480,19 +1867,28 @@ export function PosQuickReceiveModal({
 
             {/* 3. Модель, справочник и категория */}
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-              <TextInput
-                ref={modelInputRef}
-                data-testid="pos-quick-receive-model-input"
-                label="Название модели / товара *"
-                placeholder="Например: Apple iPhone 16 Pro"
-                value={modelName}
-                onChange={(e) => {
-                  setModelName(e.currentTarget.value);
-                  if (selectedProductId) {
-                    setSelectedProductId(null);
-                  }
-                }}
-              />
+              <Box>
+                <TextInput
+                  ref={modelInputRef}
+                  data-testid="pos-quick-receive-model-input"
+                  label="Название модели / товара *"
+                  placeholder="Например: Apple iPhone 16 Pro"
+                  value={modelName}
+                  onChange={(e) => {
+                    setModelName(e.currentTarget.value);
+                    if (selectedProductId) {
+                      setSelectedProductId(null);
+                    }
+                  }}
+                />
+                {trackingMode === 'serial' &&
+                  canonicalPreviewTitle &&
+                  canonicalPreviewTitle !== modelName.trim() && (
+                    <Text size="11px" c="dimmed" mt={3} lineClamp={1}>
+                      Карточка: <b>{canonicalPreviewTitle}</b>
+                    </Text>
+                  )}
+              </Box>
 
               <SafeSelect
                 label="Категория"
@@ -1532,7 +1928,7 @@ export function PosQuickReceiveModal({
                         variant="subtle"
                         color="gray"
                         aria-label="Сбросить память"
-                        onClick={() => setStorage('')}
+                        onClick={() => handleSelectStorageChip('')}
                       >
                         ×
                       </ActionIcon>
@@ -1550,7 +1946,7 @@ export function PosQuickReceiveModal({
                           variant={active ? 'filled' : 'default'}
                           color={active ? 'teal' : 'gray'}
                           className="tabular-nums"
-                          onClick={() => setStorage(active ? '' : st)}
+                          onClick={() => handleSelectStorageChip(active ? '' : st)}
                         >
                           {st}
                         </Button>
@@ -1565,7 +1961,7 @@ export function PosQuickReceiveModal({
                     label="Цвет"
                     placeholder="Например: Natural Titanium"
                     value={color}
-                    onChange={(e) => setColor(e.currentTarget.value)}
+                    onChange={(e) => handleSelectColorChip(e.currentTarget.value)}
                   />
                   <SafeSelect
                     size="xs"
@@ -1590,7 +1986,7 @@ export function PosQuickReceiveModal({
                           radius="xl"
                           variant={active ? 'light' : 'subtle'}
                           color={active ? 'blue' : 'gray'}
-                          onClick={() => setColor(active ? '' : col)}
+                          onClick={() => handleSelectColorChip(active ? '' : col)}
                         >
                           {col}
                         </Button>
@@ -1612,9 +2008,7 @@ export function PosQuickReceiveModal({
                   allowDecimal={false}
                   suffix="%"
                   value={batteryHealth}
-                  onChange={(val) =>
-                    setBatteryHealth(val == null ? '' : Number(val))
-                  }
+                  onChange={(val) => setBatteryHealth(val == null ? '' : Number(val))}
                 />
                 <TextInput
                   size="xs"
@@ -1641,10 +2035,10 @@ export function PosQuickReceiveModal({
                     placeholder="0"
                     min={0}
                     disabled={isSellerExistingQtyPriceLocked}
-                    value={isSellerExistingQtyPriceLocked ? matchedExistingQtyProduct.price : retailPrice}
-                    onChange={(val) =>
-                      setRetailPrice(val == null ? '' : Number(val))
+                    value={
+                      isSellerExistingQtyPriceLocked ? matchedExistingQtyProduct.price : retailPrice
                     }
+                    onChange={(val) => setRetailPrice(val == null ? '' : Number(val))}
                   />
 
                   {canViewCostPrice && (
@@ -1654,9 +2048,7 @@ export function PosQuickReceiveModal({
                       placeholder="0"
                       min={0}
                       value={purchasePrice}
-                      onChange={(val) =>
-                        setPurchasePrice(val == null ? '' : Number(val))
-                      }
+                      onChange={(val) => setPurchasePrice(val == null ? '' : Number(val))}
                     />
                   )}
 
@@ -1701,7 +2093,7 @@ export function PosQuickReceiveModal({
                     currentRetailPrice={effectiveRetailPriceNum}
                     onApplyPurchasePrice={(p) => setPurchasePrice(p)}
                     onApplyRetailPrice={(p) => setRetailPrice(p)}
-                    onSelectSiblingStorage={(st) => setStorage(st)}
+                    onSelectSiblingStorage={(st) => handleSelectStorageChip(st)}
                   />
                 )}
               </Stack>
@@ -1795,7 +2187,7 @@ export function PosQuickReceiveModal({
 
                 {existingCartItemsCount > 0 && (
                   <Text size="11px" c="dimmed" className="tabular-nums">
-                    В текущем чеке уже {existingCartItemsCount} поз. — при нажатии «Принять и пробить чек» они войдут в общий чек ({formatMoney(projectedCheckoutTotalRub)}).
+                    В текущем чеке уже {existingCartItemsCount} поз. — при нажатии «Принять и пробить» они войдут в общий чек ({formatMoney(projectedCheckoutTotalRub)}).
                   </Text>
                 )}
 
@@ -1835,7 +2227,7 @@ export function PosQuickReceiveModal({
 
             <Divider />
 
-            {/* 7. Кнопки действий: «Принять и в чек» (для допродаж/сплита/Trade-In) + «Принять и сразу пробить чек» */}
+            {/* 7. Кнопки действий: «Принять и в чек» + «Принять и пробить» */}
             <Box className={isMobile ? 'crm-modal-sticky-footer' : undefined}>
               <Group justify="space-between" align="center" gap="xs" wrap="wrap">
                 <Button
@@ -1848,7 +2240,12 @@ export function PosQuickReceiveModal({
                   Отмена
                 </Button>
 
-                <Group gap="xs" wrap="wrap" style={{ flex: isMobile ? 1 : undefined }} justify="flex-end">
+                <Group
+                  gap="xs"
+                  wrap="wrap"
+                  style={{ flex: isMobile ? 1 : undefined }}
+                  justify="flex-end"
+                >
                   <Button
                     type="submit"
                     variant="light"
@@ -1856,7 +2253,10 @@ export function PosQuickReceiveModal({
                     size="sm"
                     data-testid="pos-quick-receive-add-cart-btn"
                     loading={submittingMode === 'cart'}
-                    disabled={submittingMode !== null && submittingMode !== 'cart'}
+                    disabled={
+                      Boolean(duplicateInActiveCart) ||
+                      (submittingMode !== null && submittingMode !== 'cart')
+                    }
                     leftSection={<PackagePlus size={16} />}
                   >
                     Принять и в чек
@@ -1870,7 +2270,9 @@ export function PosQuickReceiveModal({
                     data-testid="pos-quick-receive-instant-sell-btn"
                     loading={submittingMode === 'sell'}
                     disabled={
-                      !canInstantSell || (submittingMode !== null && submittingMode !== 'sell')
+                      !canInstantSell ||
+                      Boolean(duplicateInActiveCart) ||
+                      (submittingMode !== null && submittingMode !== 'sell')
                     }
                     leftSection={<Check size={16} />}
                     className="tabular-nums"
