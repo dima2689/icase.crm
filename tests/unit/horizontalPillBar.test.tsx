@@ -352,7 +352,7 @@ describe('HorizontalPillBar и компактная панель фильтро�
     const statusInput = screen.getByTestId('stock-status-select') as HTMLInputElement;
     const ageInput = screen.getByTestId('stock-age-select') as HTMLInputElement;
 
-    expect(catInput.value).toContain('Все категории');
+    expect(catInput.value).toBe('Все категории');
     expect(statusInput.value).toContain('В наличии');
     expect(ageInput.value).toContain('Оборачиваемость: все');
     expect(screen.getByText(/Apple iPhone 16 Pro 256GB Natural Titanium/i)).toBeTruthy();
@@ -361,7 +361,7 @@ describe('HorizontalPillBar и компактная панель фильтро�
     // Выбираем категорию «Аксессуары» из выпадающего списка
     fireEvent.click(catInput);
     fireEvent.click(await screen.findByRole('option', { name: /Аксессуары/i }));
-    expect(catInput.value).toContain('Аксессуары');
+    expect(catInput.value).toBe('Аксессуары (5)');
     expect(screen.queryByText(/Apple iPhone 16 Pro 256GB Natural Titanium/i)).toBeNull();
     expect(screen.getByText(/Адаптер питания Apple 20W USB-C/i)).toBeTruthy();
 
@@ -428,7 +428,13 @@ describe('HorizontalPillBar и компактная панель фильтро�
     expect(filtersToggle.getAttribute('aria-expanded')).toBe('true');
 
     const whSelect = screen.getByTestId('stock-warehouse-select') as HTMLInputElement;
-    expect(whSelect.value).toContain('Все точки');
+    expect(whSelect.value).toBe('Все точки');
+    fireEvent.click(whSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /ТЦ Союз/i }));
+    expect(whSelect.value).toBe('ТЦ Союз (6)');
+    fireEvent.click(whSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /^Все точки$/i }));
+    expect(whSelect.value).toBe('Все точки');
 
     const ageSelect = screen.getByTestId('stock-age-select') as HTMLInputElement;
     fireEvent.click(ageSelect);

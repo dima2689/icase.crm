@@ -953,9 +953,13 @@ export function StockScreen({
   const categorySelectData = useMemo(
     () =>
       categoryPillItems.map((item) => {
-        const title = String(item.value) === 'all' ? 'Все категории' : String(item.label ?? '');
+        const val = String(item.value);
+        if (val === 'all') {
+          return { value: 'all', label: 'Все категории' };
+        }
+        const title = String(item.label ?? '');
         return {
-          value: String(item.value),
+          value: val,
           label: `${title} (${item.count ?? 0})`,
         };
       }),
@@ -1026,10 +1030,16 @@ export function StockScreen({
 
   const warehouseSelectData = useMemo(
     () =>
-      warehousePillItems.map((item) => ({
-        value: String(item.value),
-        label: `${String(item.label ?? '')} (${item.count ?? 0})`,
-      })),
+      warehousePillItems.map((item) => {
+        const val = String(item.value);
+        if (val === 'all') {
+          return { value: 'all', label: 'Все точки' };
+        }
+        return {
+          value: val,
+          label: `${String(item.label ?? '')} (${item.count ?? 0})`,
+        };
+      }),
     [warehousePillItems],
   );
 
@@ -2547,15 +2557,17 @@ export function StockScreen({
                                 {meta?.plainTitle ?? option.label}
                               </Text>
                               <Group gap={6} wrap="nowrap">
-                                <Badge
-                                  size="xs"
-                                  radius="xl"
-                                  variant={checked ? 'filled' : 'light'}
-                                  color="blue"
-                                  className="tabular-nums"
-                                >
-                                  {meta?.count ?? 0}
-                                </Badge>
+                                {option.value !== 'all' && (
+                                  <Badge
+                                    size="xs"
+                                    radius="xl"
+                                    variant={checked ? 'filled' : 'light'}
+                                    color="blue"
+                                    className="tabular-nums"
+                                  >
+                                    {meta?.count ?? 0}
+                                  </Badge>
+                                )}
                                 {checked && <Check size={13} color="#2563EB" />}
                               </Group>
                             </Group>
@@ -2848,15 +2860,17 @@ export function StockScreen({
                         {meta?.plainTitle ?? option.label}
                       </Text>
                       <Group gap={6} wrap="nowrap">
-                        <Badge
-                          size="xs"
-                          radius="xl"
-                          variant={checked ? 'filled' : 'light'}
-                          color="blue"
-                          className="tabular-nums"
-                        >
-                          {meta?.count ?? 0}
-                        </Badge>
+                        {option.value !== 'all' && (
+                          <Badge
+                            size="xs"
+                            radius="xl"
+                            variant={checked ? 'filled' : 'light'}
+                            color="blue"
+                            className="tabular-nums"
+                          >
+                            {meta?.count ?? 0}
+                          </Badge>
+                        )}
                         {checked && <Check size={13} color="#2563EB" />}
                       </Group>
                     </Group>
@@ -2947,15 +2961,17 @@ export function StockScreen({
                           {meta?.plainTitle ?? option.label}
                         </Text>
                         <Group gap={6} wrap="nowrap">
-                          <Badge
-                            size="xs"
-                            radius="xl"
-                            variant={checked ? 'filled' : 'light'}
-                            color="blue"
-                            className="tabular-nums"
-                          >
-                            {meta?.count ?? 0}
-                          </Badge>
+                          {option.value !== 'all' && (
+                            <Badge
+                              size="xs"
+                              radius="xl"
+                              variant={checked ? 'filled' : 'light'}
+                              color="blue"
+                              className="tabular-nums"
+                            >
+                              {meta?.count ?? 0}
+                            </Badge>
+                          )}
                           {checked && <Check size={13} color="#2563EB" />}
                         </Group>
                       </Group>
