@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { CreatableSelect, SafeModal } from '../../core/ui';
+import { getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig } from '../../core/config';
 import {
   Box,
   Button,
   Group,
   NumberInput,
   Paper,
+  SimpleGrid,
   Stack,
   Switch,
   Text,
@@ -13,8 +15,8 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import { PackagePlus } from 'lucide-react';
-import { inferProductCatalogAttributes, useCreateProduct } from '../../api/stock';
+import { PackagePlus, Search } from 'lucide-react';
+import { inferProductCatalogAttributes, useCreateCatalogCategory, useCreateProduct } from '../../api/stock';
 import type {
   CategoryRecord,
   ReceivingTrackingType,
@@ -89,7 +91,10 @@ export function QuickCreateModelModal({
   const { isMobile } = useResponsive();
   const queryClient = useQueryClient();
   const createProductMutation = useCreateProduct(staff);
+  const createCategoryMutation = useCreateCatalogCategory();
+  const { config: moduleConfig, addOption: addModuleOption } = useModuleConfig();
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const [localCategories, setLocalCategories] = useState<CategoryRecord[]>([]);
 
   const [name, setName] = useState(initialName);
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -104,9 +109,26 @@ export function QuickCreateModelModal({
   const [manualSerialTouched, setManualSerialTouched] = useState(false);
   const [nameError, setNameError] = useState('');
 
+  const mergedCategories = useMemo(() => {
+    const map = new Map<string, CategoryRecord>();
+    for (const c of categories) map.set(String(c.id), c);
+    for (const c of localCategories) map.set(String(c.id), c);
+    return Array.from(map.values());
+  }, [categories, localCategories]);
+
   const categoryOptions = useMemo(
-    () => buildUniqueSelectOptions(categories, (c) => c.id, (c) => c.name),
-    [categories],
+    () => buildUniqueSelectOptions(mergedCategories, (c) => c.id, (c) => c.name),
+    [mergedCategories],
+  );
+
+  const brandOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.repairs.dictionaries.brands),
+        brand ? [brand] : undefined,
+      ),
+    [moduleConfig.stock.dictionaries.brands, moduleConfig.repairs.dictionaries.brands, brand],
   );
   const categoryIdSet = useMemo(
     () => new Set(categoryOptions.map((o) => o.value)),
@@ -300,37 +322,81 @@ export function QuickCreateModelModal({
             error={nameError}
           />
 
-          <SafeSelect
-            label="Категория"
-            placeholder="Выберите категорию"
-            size="sm"
-            searchable
-            clearable
-            data-testid="quick-create-model-category"
-            comboboxProps={{ withinPortal: true, zIndex: 1100 }}
-            value={safeCategoryValue}
-            onChange={(val) => {
-              const nextCat = val ? String(val) : null;
-              setManualCategoryTouched(true);
-              setCategoryId(nextCat);
-              if (!manualSerialTouched) {
-                setTrackSerial(isDefaultSerializedDevice(name, nextCat, categories, trackSerial));
-              }
-            }}
-            data={categoryOptions}
-          />
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+            <CreatableSelect
+              label="Категория"
+              aria-label="Категория"
+              placeholder="Поиск или новая категория…"
+              size="sm"
+              clearable
+              withinPortal
+              zIndex={1100}
+              leftSection={<Search size={14} color="#64748B" />}
+              data-testid="quick-create-model-category"
+              value={safeCategoryValue}
+              onChange={(val) => {
+                const nextCat = val ? String(val) : null;
+                setManualCategoryTouched(true);
+                setCategoryId(nextCat);
+                if (!manualSerialTouched) {
+                  setTrackSerial(
+                    isDefaultSerializedDevice(name, nextCat, mergedCategories, trackSerial),
+                  );
+                }
+              }}
+              onCreateOption={async (newCatName) => {
+                try {
+                  const created = await createCategoryMutation.mutateAsync({
+                    name: newCatName,
+                    isDevice: trackSerial,
+                  });
+                  setLocalCategories((prev) => [...prev, created]);
+                  setManualCategoryTouched(true);
+                  setCategoryId(String(created.id));
+                  notifications.show({
+                    color: 'teal',
+                    title: 'Категория добавлена',
+                    message: `Создана категория «${created.name}»`,
+                  });
+                  return String(created.id);
+                } catch (err) {
+                  notifications.show({
+                    color: 'red',
+                    title: 'Не удалось создать категорию',
+                    message: err instanceof Error ? err.message : 'Проверьте доступ',
+                  });
+                  return null;
+                }
+              }}
+              creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
+              data={categoryOptions}
+            />
 
-          <TextInput
-            label="Бренд"
-            placeholder="Например: Apple, Samsung, Xiaomi"
-            size="sm"
-            data-testid="quick-create-model-brand"
-            value={brand}
-            onChange={(e) => {
-              setManualBrandTouched(true);
-              setBrand(e.currentTarget.value);
-            }}
-          />
+            <CreatableSelect
+              label="Бренд"
+              aria-label="Бренд"
+              placeholder="Поиск или новый бренд…"
+              size="sm"
+              clearable
+              withinPortal
+              zIndex={1100}
+              leftSection={<Search size={14} color="#64748B" />}
+              data-testid="quick-create-model-brand"
+              value={brand || null}
+              onChange={(val) => {
+                setManualBrandTouched(true);
+                setBrand(val ? String(val) : '');
+              }}
+              onCreateOption={(newBrand) => {
+                addModuleOption('stock', 'brands', newBrand);
+                addModuleOption('repairs', 'brands', newBrand);
+                setManualBrandTouched(true);
+                setBrand(newBrand);
+              }}
+              creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
+              data={brandOptions}
+            />
+          </SimpleGrid>
 
           <NumberInput
             label="Базовая розничная цена (₽)"

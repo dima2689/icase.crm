@@ -1,6 +1,6 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
-import { appendCustomFieldsToText, getVisibleDictionaryLabels, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
+import { appendCustomFieldsToText, detectKnownBrandFromText, getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import { CreatableSelect, DynamicCustomFields } from '../../core/ui';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
 import {
@@ -81,6 +81,7 @@ import {
   Printer,
   RotateCcw,
   ScanBarcode,
+  Search,
   Sparkles,
   Tag,
   Trash2,
@@ -91,7 +92,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../api/client';
 import { usePreorders, useTogglePreorderReady } from '../../api/preorders';
-import { useReceiveStock, useSetStockUnitStatus, useUploadDevicePhoto } from '../../api/stock';
+import { useCreateCatalogCategory, useReceiveStock, useSetStockUnitStatus, useUploadDevicePhoto } from '../../api/stock';
 import {
   STOCK_STATUS_LABELS,
   type CategoryRecord,
@@ -352,7 +353,7 @@ export function BulkReceivingModal({
   currentStore = null,
   defaultWarehouseId,
   warehouses: rawWarehousesProp,
-  categories,
+  categories: rawCategoriesProp,
   suppliers,
   existingProducts,
   existingRows = [],
@@ -439,6 +440,14 @@ export function BulkReceivingModal({
   const [printingLabels, setPrintingLabels] = useState(false);
 
   const [localProducts, setLocalProducts] = useState<CatalogProduct[]>([]);
+  const [localCategories, setLocalCategories] = useState<CategoryRecord[]>([]);
+  const [selectedBrand, setSelectedBrand] = useState<string>('');
+  const categories = useMemo(() => {
+    const map = new Map<string, CategoryRecord>();
+    for (const c of rawCategoriesProp) map.set(String(c.id), c);
+    for (const c of localCategories) map.set(String(c.id), c);
+    return Array.from(map.values());
+  }, [rawCategoriesProp, localCategories]);
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatusState | null>(null);
   const [smartBoxInput, setSmartBoxInput] = useState('');
@@ -475,6 +484,7 @@ export function BulkReceivingModal({
     [rawWarehousesProp, visibleLocations, archivedIdsSet, allPointIdsSet],
   );
   const receiveMutation = useReceiveStock(staff);
+  const createCategoryMutation = useCreateCatalogCategory();
   const uploadPhotoMutation = useUploadDevicePhoto();
   const setUnitStatusMutation = useSetStockUnitStatus();
   const togglePreorderReadyMutation = useTogglePreorderReady();
@@ -549,6 +559,22 @@ export function BulkReceivingModal({
   const productById = useMemo(
     () => new Map<string, CatalogProduct>(allProducts.map((p) => [String(p.id), p])),
     [allProducts],
+  );
+
+  const brandSelectOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(stockCfg.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.repairs.dictionaries.brands),
+        allProducts.map((pr) => pr.brand),
+        selectedBrand ? [selectedBrand] : undefined,
+      ),
+    [
+      stockCfg.dictionaries.brands,
+      moduleConfig.repairs.dictionaries.brands,
+      allProducts,
+      selectedBrand,
+    ],
   );
 
   const categoryMap = useMemo(
@@ -860,17 +886,26 @@ export function BulkReceivingModal({
   );
 
   const comboboxFilteredProducts = useMemo(() => {
+    const brandLower = selectedBrand.trim().toLowerCase();
+    const pool = brandLower
+      ? filteredModelProducts.filter((p) => {
+          const hay = `${p.brand ?? ''} ${p.name}`.toLowerCase();
+          return hay.includes(brandLower);
+        })
+      : filteredModelProducts;
+    const effectivePool = pool.length > 0 ? pool : filteredModelProducts;
+
     const q = watchedModelName.trim().toLowerCase();
     if (!q) {
-      return filteredModelProducts.slice(0, 35);
+      return effectivePool.slice(0, 35);
     }
     const tokens = q.split(/\s+/).filter(Boolean);
-    const matched = filteredModelProducts.filter((p) => {
+    const matched = effectivePool.filter((p) => {
       const hay = `${p.name} ${p.brand ?? ''} ${p.model ?? ''} ${p.barcode ?? ''}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
     return matched.slice(0, 35);
-  }, [filteredModelProducts, watchedModelName]);
+  }, [filteredModelProducts, watchedModelName, selectedBrand]);
 
   /**
    * Автозаполнение полей React Hook Form из карточки товара каталога + памяти последних приёмок.
@@ -917,6 +952,8 @@ export function BulkReceivingModal({
 
       setValue('modelId', String(prodId), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
       setValue('modelName', product.name, { shouldValidate: true, shouldDirty: true, shouldTouch: true });
+      const prodBrand = ((product.brand && product.brand !== 'Смартфон' ? product.brand : '') || detectKnownBrandFromText(product.name, brandSelectOptions) || '').trim();
+      if (prodBrand) setSelectedBrand(prodBrand);
       if (resolvedCatId) {
         setValue('categoryId', String(resolvedCatId), { shouldValidate: true, shouldDirty: true, shouldTouch: true });
       }
@@ -2125,6 +2162,7 @@ export function BulkReceivingModal({
       modelName: canonicalModelName,
       productId: resolvedProductId,
       categoryId: resolvedCategoryId,
+      brand: selectedBrand.trim() || detectKnownBrandFromText(canonicalModelName, brandSelectOptions) || undefined,
       trackingType: parsed.trackingType,
       serialOrImei: cleanCode,
       quantity: isAccessoryLine ? parsed.quantity : 1,
@@ -2641,6 +2679,7 @@ export function BulkReceivingModal({
       modelName: canonicalBatchModelName,
       productId: resolvedProductId,
       categoryId: resolvedCategoryId,
+      brand: selectedBrand.trim() || detectKnownBrandFromText(canonicalBatchModelName, brandSelectOptions) || undefined,
       trackingType: item.submitTrackingType,
       serialOrImei: item.code,
       quantity: 1,
@@ -2766,6 +2805,7 @@ export function BulkReceivingModal({
     setValue('modelId', '', { shouldValidate: false });
     setValue('modelName', '', { shouldValidate: false });
     setValue('categoryId', '', { shouldValidate: false });
+    setSelectedBrand('');
     setValue('storage', '', { shouldValidate: false });
     setValue('color', '', { shouldValidate: false });
     setValue('simType', '', { shouldValidate: false });
@@ -3508,6 +3548,7 @@ export function BulkReceivingModal({
     });
     modelLockedByUserRef.current = false;
     lastAutofilledCodeRef.current = '';
+    setSelectedBrand('');
     setBatchStreamMode(false);
     setBatchQueue([]);
     setInvoiceLines([]);
@@ -3817,7 +3858,7 @@ export function BulkReceivingModal({
       setCreateModalState({
         opened: true,
         initialName: candidateName,
-        initialBrand: tacBrand,
+        initialBrand: selectedBrand.trim() || tacBrand || detectKnownBrandFromText(candidateName, brandSelectOptions) || null,
         initialSerialEnabled: serialDefault,
       });
     },
@@ -4685,22 +4726,31 @@ export function BulkReceivingModal({
                         />
                       </Group>
 
-                      {/* Ряд 1: Категория + Модель (единая высота заголовков h={24} без вертикальной ступеньки) */}
-                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                      {/* Ряд 1: Категория + Бренд + Модель (поиск и добавление в 1 клик, единая высота заголовков h={24} без ступеньки) */}
+                      <Box
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: isMobile ? '1fr' : '1fr 0.85fr 1.35fr',
+                          gap: 10,
+                          alignItems: 'start',
+                        }}
+                      >
                         <Box>
                           <Group h={24} mb={4} align="center" justify="space-between" wrap="nowrap">
                             <Text size="xs" fw={600} c="#334155" lh={1}>
                               Категория
                             </Text>
                           </Group>
-                          <SafeSelect
+                          <CreatableSelect
                             ref={categorySelectInputRef}
                             size="sm"
                             aria-label="Категория"
-                            placeholder="Выберите категорию"
-                            searchable
+                            data-testid="receive-category-select"
+                            placeholder="Поиск или новая…"
                             clearable
-                            comboboxProps={{ withinPortal: true, zIndex: 1000 }}
+                            withinPortal
+                            zIndex={1000}
+                            leftSection={<Search size={14} color="#64748B" />}
                             value={safeCategoryValue}
                             styles={
                               autoAddMissingKeys.includes('category')
@@ -4728,7 +4778,75 @@ export function BulkReceivingModal({
                                 );
                               }
                             }}
+                            onCreateOption={async (newCatName) => {
+                              try {
+                                const created = await createCategoryMutation.mutateAsync({
+                                  name: newCatName,
+                                  isDevice: watchedTrackingType !== 'quantity',
+                                  isUsed:
+                                    watchedTrackingType !== 'quantity' &&
+                                    watchedCondition === 'used',
+                                });
+                                setLocalCategories((prev) => [...prev, created]);
+                                setValue('categoryId', String(created.id), {
+                                  shouldValidate: true,
+                                  shouldDirty: true,
+                                });
+                                setAutoAddMissingKeys((prev) =>
+                                  prev.filter((k) => k !== 'category'),
+                                );
+                                setAutoAddMissingFields((prev) =>
+                                  prev.filter((f) => f !== 'Категория'),
+                                );
+                                notifications.show({
+                                  color: 'teal',
+                                  title: 'Категория добавлена',
+                                  message: `Создана категория «${created.name}»`,
+                                });
+                                return String(created.id);
+                              } catch (err) {
+                                notifications.show({
+                                  color: 'red',
+                                  title: 'Не удалось создать категорию',
+                                  message:
+                                    err instanceof Error ? err.message : 'Проверьте права доступа',
+                                });
+                                return null;
+                              }
+                            }}
+                            creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
                             data={categorySelectOptions}
+                          />
+                        </Box>
+
+                        <Box>
+                          <Group h={24} mb={4} align="center" justify="space-between" wrap="nowrap">
+                            <Text size="xs" fw={600} c="#334155" lh={1}>
+                              Бренд
+                            </Text>
+                          </Group>
+                          <CreatableSelect
+                            size="sm"
+                            aria-label={
+                              createModalState.opened
+                                ? 'Производитель позиции приёмки'
+                                : 'Бренд'
+                            }
+                            data-testid="receive-brand-select"
+                            placeholder="Поиск или новый…"
+                            clearable
+                            withinPortal
+                            zIndex={1000}
+                            leftSection={<Search size={14} color="#64748B" />}
+                            value={selectedBrand || null}
+                            onChange={(val) => setSelectedBrand(val ? String(val) : '')}
+                            onCreateOption={(newBrand) => {
+                              addModuleOption('stock', 'brands', newBrand);
+                              addModuleOption('repairs', 'brands', newBrand);
+                              setSelectedBrand(newBrand);
+                            }}
+                            creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
+                            data={brandSelectOptions}
                           />
                         </Box>
 
@@ -4798,6 +4916,8 @@ export function BulkReceivingModal({
                                     shouldValidate: true,
                                     shouldDirty: true,
                                   });
+                                  const detBrand = detectKnownBrandFromText(nextText, brandSelectOptions);
+                                  if (detBrand && !selectedBrand) setSelectedBrand(detBrand);
                                   applySmartPresetFromModelText(nextText);
                                   modelCombobox.openDropdown();
                                   modelCombobox.updateSelectedOptionIndex();
@@ -4935,7 +5055,7 @@ export function BulkReceivingModal({
                             </Text>
                           )}
                         </Box>
-                      </SimpleGrid>
+                      </Box>
 
                       {/* Ряд 2: Компактная строка характеристик Память + Цвет + SIM / eSIM */}
                       {watchedTrackingType !== 'quantity' && (
@@ -6621,6 +6741,7 @@ export function BulkReceivingModal({
         onCreated={(createdProduct, selectedTracking) => {
           modelLockedByUserRef.current = true;
           lastAutofilledCodeRef.current = '';
+          if (createdProduct.brand?.trim()) setSelectedBrand(createdProduct.brand.trim());
           const createdIdStr = String(createdProduct.id);
           const createdCatStr = createdProduct.categoryId
             ? String(createdProduct.categoryId)

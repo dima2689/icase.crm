@@ -1,6 +1,7 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { useEffect, useMemo, useState } from 'react';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { CreatableSelect, SafeModal } from '../../core/ui';
+import { getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig } from '../../core/config';
 import {
   Alert,
   Badge,
@@ -22,8 +23,8 @@ import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { AlertCircle, BatteryCharging, Globe, Pencil, Save } from 'lucide-react';
-import { useUpdateStockItem } from '../../api/stock';
+import { AlertCircle, BatteryCharging, Globe, Pencil, Save, Search } from 'lucide-react';
+import { useCreateCatalogCategory, useUpdateStockItem } from '../../api/stock';
 import type { CategoryRecord, StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -63,6 +64,7 @@ export const EditStockItemSchema = z
       .union([z.string(), z.number()])
       .nullable()
       .transform((v) => (v === null || String(v).trim() === '' ? null : String(v))),
+    brand: z.string().optional(),
     sku: z.string().optional(),
     imei: z.string().optional(),
     serialNo: z.string().optional(),
@@ -177,6 +179,9 @@ export function EditStockItemModal({
   const canEditCatalog = perms.canEditStock || perms.canManageStock || perms.isOwnerOrAdmin;
   const canEditPhotos = canEditCatalog || perms.canReceiveStock;
   const updateMutation = useUpdateStockItem(staff);
+  const createCategoryMutation = useCreateCatalogCategory();
+  const { config: moduleConfig, addOption: addModuleOption } = useModuleConfig();
+  const [localCategories, setLocalCategories] = useState<CategoryRecord[]>([]);
   const [autoSyncSitePhotos, setAutoSyncSitePhotos] = useState<boolean>(() => {
     const wpCfg = loadWpMediaConfig();
     return isWpMediaConfigured(wpCfg) && wpCfg.autoSyncUsedPhotos;
@@ -186,14 +191,25 @@ export function EditStockItemModal({
   const categoryOptions = useMemo(() => {
     const seen = new Set<string>();
     const list: Array<{ value: string; label: string }> = [];
-    for (const c of categories) {
+    for (const c of [...categories, ...localCategories]) {
       const val = String(c.id);
       if (!val || seen.has(val)) continue;
       seen.add(val);
       list.push({ value: val, label: c.name });
     }
     return list;
-  }, [categories]);
+  }, [categories, localCategories]);
+
+  const brandOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.repairs.dictionaries.brands),
+        allRows.map((r) => r.brand),
+        row?.brand ? [row.brand] : undefined,
+      ),
+    [moduleConfig.stock.dictionaries.brands, moduleConfig.repairs.dictionaries.brands, allRows, row?.brand],
+  );
 
   const {
     control,
@@ -208,6 +224,7 @@ export function EditStockItemModal({
     defaultValues: {
       model: '',
       categoryId: null,
+      brand: '',
       sku: '',
       imei: '',
       serialNo: '',
@@ -231,6 +248,7 @@ export function EditStockItemModal({
     reset({
       model: row.model,
       categoryId: row.categoryId ? String(row.categoryId) : null,
+      brand: row.brand || '',
       sku: row.sku || '',
       imei: row.imei || '',
       serialNo: row.isSerialized ? row.serialNo || '' : '',
@@ -314,6 +332,7 @@ export function EditStockItemModal({
         row,
         model: values.model,
         categoryId: values.categoryId,
+        brand: values.brand,
         sku: values.sku,
         imei: canEditProtected ? values.imei : undefined,
         serialNo: canEditProtected ? values.serialNo : undefined,
@@ -452,29 +471,79 @@ export function EditStockItemModal({
               <Text size="xs" fw={700} tt="uppercase" c="dimmed">
                 1. Основное
               </Text>
-              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                <TextInput
-                  label="Название / Модель"
-                  required
-                  size={isMobile ? 'md' : 'sm'}
-                  placeholder="Например: iPhone 16 Pro 256GB"
-                  {...register('model')}
-                  error={errors.model?.message}
-                />
+              <TextInput
+                label="Название / Модель"
+                required
+                size={isMobile ? 'md' : 'sm'}
+                placeholder="Например: iPhone 16 Pro 256GB"
+                {...register('model')}
+                error={errors.model?.message}
+              />
 
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                 <Controller
                   control={control}
                   name="categoryId"
                   render={({ field }) => (
-                    <SafeSelect
+                    <CreatableSelect
                       label="Категория"
+                      aria-label="Категория"
                       size={isMobile ? 'md' : 'sm'}
+                      leftSection={<Search size={14} color="#64748B" />}
                       data={categoryOptions}
                       value={field.value ? String(field.value) : null}
                       onChange={(val) => field.onChange(val ? String(val) : null)}
-                      searchable
+                      onCreateOption={async (newCatName) => {
+                        try {
+                          const created = await createCategoryMutation.mutateAsync({
+                            name: newCatName,
+                            isDevice: Boolean(row?.isSerialized),
+                            isUsed: watchedCondition === 'Б/У',
+                          });
+                          setLocalCategories((prev) => [...prev, created]);
+                          field.onChange(String(created.id));
+                          notifications.show({
+                            color: 'teal',
+                            title: 'Категория добавлена',
+                            message: `Создана категория «${created.name}»`,
+                          });
+                          return String(created.id);
+                        } catch (err) {
+                          notifications.show({
+                            color: 'red',
+                            title: 'Не удалось создать категорию',
+                            message: err instanceof Error ? err.message : 'Проверьте доступ',
+                          });
+                          return null;
+                        }
+                      }}
+                      creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
                       clearable
-                      placeholder="Выберите категорию"
+                      placeholder="Поиск или новая категория…"
+                    />
+                  )}
+                />
+
+                <Controller
+                  control={control}
+                  name="brand"
+                  render={({ field }) => (
+                    <CreatableSelect
+                      label="Бренд"
+                      aria-label="Бренд"
+                      size={isMobile ? 'md' : 'sm'}
+                      leftSection={<Search size={14} color="#64748B" />}
+                      data={brandOptions}
+                      value={field.value ? String(field.value) : null}
+                      onChange={(val) => field.onChange(val ? String(val) : '')}
+                      onCreateOption={(newBrand) => {
+                        addModuleOption('stock', 'brands', newBrand);
+                        addModuleOption('repairs', 'brands', newBrand);
+                        field.onChange(newBrand);
+                      }}
+                      creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
+                      clearable
+                      placeholder="Поиск или новый бренд…"
                     />
                   )}
                 />

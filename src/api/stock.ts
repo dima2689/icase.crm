@@ -25,7 +25,8 @@ import {
 import {
   canViewCost,
   type CategoryRecord,
-  type CreateProductInput,
+  type CreateCatalogCategoryInput,
+  CreateProductInput,
   type ImeiHistoryDetails,
   type ImeiTimelineEvent,
   type ReceiveStockInput,
@@ -689,6 +690,136 @@ async function uploadCompressedDevicePhoto(file: File): Promise<UploadedDevicePh
   return uploadCompressedPhotoToBucket(file, DOC_PHOTOS_BUCKET);
 }
 
+export function inferCatalogCategoryFlags(
+  rawName: string,
+  hintIsDevice?: boolean,
+  hintIsUsed?: boolean,
+): { isDevice: boolean; isUsed: boolean } {
+  const lower = rawName.trim().toLowerCase();
+  const detectedUsed =
+    hintIsUsed === true ||
+    /(?<![a-zа-яё0-9])(?:б\/у|бу|used|trade-in|трейд-ин|витрин)/iu.test(lower);
+
+  const isAccessoryLike =
+    /(?<![a-zа-яё0-9])(?:чехол|чехл|стекл|пленк|плёнк|кабел|адаптер|бло[кч]|заряд|ремеш|аксесс|держател|переходник|запчаст|диспле|аккумулятор|шлейф)/iu.test(
+      lower,
+    );
+
+  const isDeviceLike =
+    detectedUsed ||
+    (!isAccessoryLike &&
+      (hintIsDevice === true ||
+        /(?<![a-zа-яё0-9])(?:iphone|ipad|macbook|imac|apple watch|airpods|смартфон|телефон|планшет|ноутбук|часы|наушник|приставк|консол|пылесос|стайлер|фен|колонк|акустик|фото|камер|очки|гарнитур|самокат|dyson|samsung|xiaomi|garmin|playstation|xbox|steam deck|nintendo)/iu.test(
+          lower,
+        )));
+
+  return {
+    isDevice: Boolean(isDeviceLike),
+    isUsed: Boolean(detectedUsed),
+  };
+}
+
+export async function createCatalogCategory(
+  input: CreateCatalogCategoryInput,
+): Promise<CategoryRecord> {
+  const cleanName = normalizeCatalogCategoryLabel(input.name) || input.name.replace(/\s+/g, ' ').trim();
+  if (!cleanName) {
+    throw new Error('Укажите название категории');
+  }
+  const flags = inferCatalogCategoryFlags(cleanName, input.isDevice, input.isUsed);
+
+  // 1. Основной путь: защищённая RPC ensure_catalog_category (доступна owner, manager, storekeeper и seller при приёмке)
+  const rpcRes = await supabase.rpc('ensure_catalog_category', {
+    p_name: cleanName,
+    p_is_device: flags.isDevice,
+    p_is_used: flags.isUsed,
+  });
+
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+    const row = rpcRes.data as Record<string, unknown>;
+    if (row.id) {
+      return {
+        id: String(row.id),
+        name: normalizeCatalogCategoryLabel(String(row.name ?? cleanName)) || cleanName,
+        parentId: row.parent_id ? String(row.parent_id) : null,
+        isDevice: Boolean(row.is_device ?? flags.isDevice),
+        isUsed: Boolean(row.is_used ?? flags.isUsed),
+      };
+    }
+  }
+
+  // Если ошибка не про отсутствие функции (например, нарушение прав 42501) — проверим фолбэк по существующим категориям
+  const existingRes = await supabase
+    .from('categories')
+    .select('id,name,parent_id,is_device,is_used')
+    .ilike('name', cleanName)
+    .limit(1);
+
+  if (!existingRes.error && Array.isArray(existingRes.data) && existingRes.data.length > 0) {
+    const found = existingRes.data[0] as Record<string, unknown>;
+    return {
+      id: String(found.id),
+      name: normalizeCatalogCategoryLabel(String(found.name ?? cleanName)) || cleanName,
+      parentId: found.parent_id ? String(found.parent_id) : null,
+      isDevice: Boolean(found.is_device),
+      isUsed: Boolean(found.is_used),
+    };
+  }
+
+  const insRes = await supabase
+    .from('categories')
+    .insert({
+      name: cleanName,
+      parent_id: null,
+      is_device: flags.isDevice,
+      is_used: flags.isUsed,
+    })
+    .select('id,name,parent_id,is_device,is_used')
+    .single();
+
+  if (insRes.error) {
+    if (rpcRes.error && !/ensure_catalog_category|PGRST202|42883/i.test(String(rpcRes.error.message ?? ''))) {
+      throw mapBackendError(rpcRes.error, 'categories');
+    }
+    throw mapBackendError(insRes.error, 'categories');
+  }
+
+  const created = insRes.data as Record<string, unknown>;
+  return {
+    id: String(created.id),
+    name: normalizeCatalogCategoryLabel(String(created.name ?? cleanName)) || cleanName,
+    parentId: created.parent_id ? String(created.parent_id) : null,
+    isDevice: Boolean(created.is_device ?? flags.isDevice),
+    isUsed: Boolean(created.is_used ?? flags.isUsed),
+  };
+}
+
+export function useCreateCatalogCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateCatalogCategoryInput) => createCatalogCategory(input),
+    onSuccess: (createdCat) => {
+      const mergeIntoStockCache = (oldData: unknown): unknown => {
+        if (!oldData || typeof oldData !== 'object') return oldData;
+        const typed = oldData as StockListResponse;
+        if (!Array.isArray(typed.categories)) return oldData;
+        if (typed.categories.some((c) => String(c.id) === String(createdCat.id))) {
+          return oldData;
+        }
+        return {
+          ...typed,
+          categories: [...typed.categories, createdCat],
+        };
+      };
+      queryClient.setQueriesData({ queryKey: ['stock'] }, mergeIntoStockCache);
+      queryClient.setQueriesData({ queryKey: ['stockList'] }, mergeIntoStockCache);
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
+      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+    },
+  });
+}
+
 export async function createProductInCatalog(
   input: CreateProductInput,
   staff: StaffProfile,
@@ -752,6 +883,7 @@ async function resolveOrCreateProduct(line: {
   modelName: string;
   productId?: string | null;
   categoryId?: string | null;
+  brand?: string;
   trackingType: 'imei' | 'serial' | 'quantity';
   serialOrImei?: string;
   condition: 'new' | 'used';
@@ -896,10 +1028,11 @@ async function resolveOrCreateProduct(line: {
   }
 
   const parsedAttrs = inferProductCatalogAttributes(cleanName, line.storage, line.color);
+  const resolvedBrand = line.brand?.trim() || parsedAttrs.brand;
   const insertPayload: Record<string, unknown> = {
     name: cleanName,
     category_id: line.categoryId || null,
-    brand: parsedAttrs.brand,
+    brand: resolvedBrand,
     model: parsedAttrs.model,
     memory: parsedAttrs.memory,
     color: parsedAttrs.color,
@@ -1299,6 +1432,7 @@ export interface UpdateStockItemInput {
   row: StockRow;
   model: string;
   categoryId: string | null;
+  brand?: string;
   sku?: string;
   imei?: string;
   serialNo?: string;
@@ -1450,8 +1584,12 @@ export async function updateStockItem(
     name: cleanName,
     price: nextPrice,
   };
-  if (canWriteProdCol('brand') && parsedAttrs.brand) {
-    productPatch.brand = parsedAttrs.brand;
+  if (canWriteProdCol('brand')) {
+    if (input.brand !== undefined) {
+      productPatch.brand = input.brand.trim() || parsedAttrs.brand || null;
+    } else if (parsedAttrs.brand) {
+      productPatch.brand = parsedAttrs.brand;
+    }
   }
   if (canWriteProdCol('model') && parsedAttrs.model) {
     productPatch.model = parsedAttrs.model;

@@ -35,6 +35,7 @@ import {
   Plus,
   Printer,
   Save,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -67,17 +68,19 @@ import {
   appendCustomFieldsToText,
   extractCustomFieldsFromText,
   getVisibleDictionaryItems,
+  detectKnownBrandFromText,
   getVisibleDictionaryLabels,
+  mergeBrandOptions,
   useModuleConfig,
   type CustomFieldValuesMap,
 } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags';
 import {
+  CreatableSelect,
   DynamicCustomFields,
   MoneyInput,
   SafeModal,
   SafeMultiSelect,
-  SafeSelect,
 } from '../../core/ui';
 import {
   learnRepairTacFromSavedOrder,
@@ -144,62 +147,87 @@ import {
 
 const MAX_REPAIR_PHOTOS = 5;
 
-const BRAND_FILTER_OPTIONS = [
-  { value: 'all', label: 'Все бренды' },
-  { value: 'Apple', label: 'Apple' },
-  { value: 'Samsung', label: 'Samsung' },
-  { value: 'Xiaomi', label: 'Xiaomi / Redmi / Poco' },
-  { value: 'Dyson', label: 'Dyson' },
-  { value: 'Honor', label: 'Honor / Huawei' },
-  { value: 'Realme', label: 'Realme / OnePlus' },
-  { value: 'Other', label: 'Ноутбуки / Другое' },
-] as const;
-
-const DEVICE_CATALOG_BY_BRAND: ReadonlyArray<{ brand: string; model: string }> = [
-  { brand: 'Apple', model: 'Apple iPhone 16 Pro Max' },
-  { brand: 'Apple', model: 'Apple iPhone 16 Pro' },
-  { brand: 'Apple', model: 'Apple iPhone 16 Plus' },
-  { brand: 'Apple', model: 'Apple iPhone 16' },
-  { brand: 'Apple', model: 'Apple iPhone 16e' },
-  { brand: 'Apple', model: 'Apple iPhone 15 Pro Max' },
-  { brand: 'Apple', model: 'Apple iPhone 15 Pro' },
-  { brand: 'Apple', model: 'Apple iPhone 15 Plus' },
-  { brand: 'Apple', model: 'Apple iPhone 15' },
-  { brand: 'Apple', model: 'Apple iPhone 14 Pro Max' },
-  { brand: 'Apple', model: 'Apple iPhone 14 Pro' },
-  { brand: 'Apple', model: 'Apple iPhone 14' },
-  { brand: 'Apple', model: 'Apple iPhone 13 Pro Max' },
-  { brand: 'Apple', model: 'Apple iPhone 13 Pro' },
-  { brand: 'Apple', model: 'Apple iPhone 13' },
-  { brand: 'Apple', model: 'Apple iPhone 12 Pro' },
-  { brand: 'Apple', model: 'Apple iPhone 12' },
-  { brand: 'Apple', model: 'Apple iPhone 11' },
-  { brand: 'Apple', model: 'Apple iPad Pro 11"' },
-  { brand: 'Apple', model: 'Apple iPad Air' },
-  { brand: 'Apple', model: 'Apple MacBook Air M2' },
-  { brand: 'Apple', model: 'Apple MacBook Pro 14"' },
-  { brand: 'Apple', model: 'Apple Watch Series 9' },
-  { brand: 'Apple', model: 'Apple AirPods Pro 2' },
-  { brand: 'Samsung', model: 'Samsung Galaxy S25 Ultra' },
-  { brand: 'Samsung', model: 'Samsung Galaxy S24 Ultra' },
-  { brand: 'Samsung', model: 'Samsung Galaxy S24' },
-  { brand: 'Samsung', model: 'Samsung Galaxy S23 Ultra' },
-  { brand: 'Samsung', model: 'Samsung Galaxy A55' },
-  { brand: 'Samsung', model: 'Samsung Galaxy A35' },
-  { brand: 'Samsung', model: 'Samsung Galaxy Z Flip 6' },
-  { brand: 'Xiaomi', model: 'Xiaomi 14T Pro' },
-  { brand: 'Xiaomi', model: 'Redmi Note 13 Pro' },
-  { brand: 'Xiaomi', model: 'Poco X6 Pro' },
-  { brand: 'Dyson', model: 'Dyson Airwrap HS05' },
-  { brand: 'Dyson', model: 'Dyson Supersonic HD07' },
-  { brand: 'Dyson', model: 'Dyson V15 Detect' },
-  { brand: 'Honor', model: 'Honor 200 Pro' },
-  { brand: 'Honor', model: 'Huawei Pura 70' },
-  { brand: 'Realme', model: 'Realme 12 Pro+' },
-  { brand: 'Realme', model: 'OnePlus 12' },
-  { brand: 'Other', model: 'Ноутбук ASUS / Lenovo' },
-  { brand: 'Other', model: 'Sony PlayStation 5 (DualSense)' },
+const DEVICE_CATALOG_BY_BRAND: ReadonlyArray<{
+  brand: string;
+  category: string;
+  model: string;
+}> = [
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 16 Pro Max' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 16 Pro' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 16 Plus' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 16' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 16e' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 15 Pro Max' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 15 Pro' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 15 Plus' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 15' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 14 Pro Max' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 14 Pro' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 14' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 13 Pro Max' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 13 Pro' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 13' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 12 Pro' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 12' },
+  { brand: 'Apple', category: 'Смартфоны', model: 'Apple iPhone 11' },
+  { brand: 'Apple', category: 'Планшеты', model: 'Apple iPad Pro 11"' },
+  { brand: 'Apple', category: 'Планшеты', model: 'Apple iPad Air' },
+  { brand: 'Apple', category: 'Ноутбуки', model: 'Apple MacBook Air M2' },
+  { brand: 'Apple', category: 'Ноутбуки', model: 'Apple MacBook Pro 14"' },
+  { brand: 'Apple', category: 'Смарт-часы', model: 'Apple Watch Series 9' },
+  { brand: 'Apple', category: 'Наушники', model: 'Apple AirPods Pro 2' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy S25 Ultra' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy S24 Ultra' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy S24' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy S23 Ultra' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy A55' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy A35' },
+  { brand: 'Samsung', category: 'Смартфоны', model: 'Samsung Galaxy Z Flip 6' },
+  { brand: 'Xiaomi', category: 'Смартфоны', model: 'Xiaomi 14T Pro' },
+  { brand: 'Redmi', category: 'Смартфоны', model: 'Redmi Note 13 Pro' },
+  { brand: 'Poco', category: 'Смартфоны', model: 'Poco X6 Pro' },
+  { brand: 'Dyson', category: 'Фены и стайлеры', model: 'Dyson Airwrap HS05' },
+  { brand: 'Dyson', category: 'Фены и стайлеры', model: 'Dyson Supersonic HD07' },
+  { brand: 'Dyson', category: 'Пылесосы', model: 'Dyson V15 Detect' },
+  { brand: 'Honor', category: 'Смартфоны', model: 'Honor 200 Pro' },
+  { brand: 'Huawei', category: 'Смартфоны', model: 'Huawei Pura 70' },
+  { brand: 'Realme', category: 'Смартфоны', model: 'Realme 12 Pro+' },
+  { brand: 'OnePlus', category: 'Смартфоны', model: 'OnePlus 12' },
+  { brand: 'Google', category: 'Смартфоны', model: 'Google Pixel 9 Pro' },
+  { brand: 'ASUS', category: 'Ноутбуки', model: 'ASUS Vivobook / ROG' },
+  { brand: 'Sony', category: 'Игровые приставки', model: 'Sony PlayStation 5 (DualSense)' },
 ];
+
+function inferRepairCategoryFromDevice(deviceText: string): string | null {
+  const lower = deviceText.trim().toLowerCase();
+  if (!lower) return null;
+  if (/(?<![a-zа-яё0-9])(?:ipad|tab|планшет|matepad)/iu.test(lower)) return 'Планшеты';
+  if (/(?<![a-zа-яё0-9])(?:macbook|vivobook|thinkpad|ideapad|ноутбук|imac)/iu.test(lower)) {
+    return 'Ноутбуки';
+  }
+  if (/(?<![a-zа-яё0-9])(?:watch|часы|garmin|whoop)/iu.test(lower)) return 'Смарт-часы';
+  if (/(?<![a-zа-яё0-9])(?:airpods|buds|наушник)/iu.test(lower)) return 'Наушники';
+  if (/(?<![a-zа-яё0-9])(?:airwrap|supersonic|airstrait|corrale|фен|стайлер)/iu.test(lower)) {
+    return 'Фены и стайлеры';
+  }
+  if (/(?<![a-zа-яё0-9])(?:v15|v12|v11|detect|пылесос|roborock|dreame)/iu.test(lower)) {
+    return 'Пылесосы';
+  }
+  if (/(?<![a-zа-яё0-9])(?:playstation|ps5|ps4|dualsense|xbox|nintendo|switch|steam deck|приставк)/iu.test(lower)) {
+    return 'Игровые приставки';
+  }
+  if (/(?<![a-zа-яё0-9])(?:jbl|homepod|колонк|динамик)/iu.test(lower)) {
+    return 'Колонки и аудио';
+  }
+  if (
+    /(?<![a-zа-яё0-9])(?:iphone|galaxy|xiaomi|redmi|poco|pixel|honor|huawei|realme|oneplus|nothing|смартфон|телефон)/iu.test(
+      lower,
+    )
+  ) {
+    return 'Смартфоны';
+  }
+  return null;
+}
 
 const DEFAULT_VALUES: CreateRepairFormValues = {
   customerPhone: '',
@@ -263,7 +291,8 @@ export function CreateRepairModal({
 
   const isEditMode = Boolean(editingRepair);
 
-  const [selectedBrand, setSelectedBrand] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [photos, setPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [selectedKitChips, setSelectedKitChips] = useState<RepairKitChip[]>([
     'Только устройство',
@@ -312,6 +341,25 @@ export function CreateRepairModal({
   const createRepairMutation = useCreateRepair(staff);
   const updateRepairIntakeMutation = useUpdateRepairIntake();
   const uploadPhotoMutation = useUploadRepairPhoto();
+
+  const repairBrandOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(repairsCfg.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.brands),
+        selectedBrand ? [selectedBrand] : undefined,
+      ),
+    [repairsCfg.dictionaries.brands, moduleConfig.stock.dictionaries.brands, selectedBrand],
+  );
+
+  const repairCategoryOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(repairsCfg.dictionaries.deviceCategories),
+        selectedCategory ? [selectedCategory] : undefined,
+      ),
+    [repairsCfg.dictionaries.deviceCategories, selectedCategory],
+  );
 
   const visibleFaultChips = useMemo(
     () => getVisibleDictionaryLabels(repairsCfg.dictionaries.faultChips),
@@ -485,7 +533,11 @@ export function CreateRepairModal({
     setCameraOpen(false);
     setPrintingReceipt(false);
     setServerModelHint(null);
-    setSelectedBrand('all');
+    const seedDevice = (editingRepair?.device || initialWarrantyDraft?.device || '').trim();
+    const seedBrand = seedDevice ? detectKnownBrandFromText(seedDevice, repairBrandOptions) : null;
+    const seedCategory = seedDevice ? inferRepairCategoryFromDevice(seedDevice) : null;
+    setSelectedBrand(seedBrand);
+    setSelectedCategory(seedCategory);
     setPrepayMethod('cash');
     setAddingKitChip(false);
     setNewKitChipDraft('');
@@ -644,6 +696,10 @@ export function CreateRepairModal({
       if (canSetDevice && currentDevice !== rec.autoFillModel) {
         autoRecognizedDeviceRef.current = rec.autoFillModel;
         setValue('device', rec.autoFillModel, { shouldDirty: true, shouldValidate: true });
+        const detBrand = detectKnownBrandFromText(rec.autoFillModel, repairBrandOptions);
+        if (detBrand) setSelectedBrand((prev) => prev || detBrand);
+        const detCat = inferRepairCategoryFromDevice(rec.autoFillModel);
+        if (detCat) setSelectedCategory((prev) => prev || detCat);
       }
     }
 
@@ -753,6 +809,10 @@ export function CreateRepairModal({
       ) {
         autoRecognizedDeviceRef.current = serverModel;
         setValue('device', serverModel, { shouldDirty: true, shouldValidate: true });
+        const detBrand = detectKnownBrandFromText(serverModel, repairBrandOptions);
+        if (detBrand) setSelectedBrand((prev) => prev || detBrand);
+        const detCat = inferRepairCategoryFromDevice(serverModel);
+        if (detCat) setSelectedCategory((prev) => prev || detCat);
         setServerModelHint(`Модель определена по базе IMEI: ${serverModel}`);
       }
     })();
@@ -792,12 +852,23 @@ export function CreateRepairModal({
   };
 
   const filteredDeviceSuggestions = useMemo(() => {
-    const base =
-      selectedBrand === 'all'
-        ? DEVICE_CATALOG_BY_BRAND
-        : DEVICE_CATALOG_BY_BRAND.filter((item) => item.brand === selectedBrand);
-    return Array.from(new Set(base.map((item) => item.model)));
-  }, [selectedBrand]);
+    let list = DEVICE_CATALOG_BY_BRAND;
+    if (selectedBrand) {
+      const bLower = selectedBrand.trim().toLowerCase();
+      list = list.filter(
+        (item) =>
+          item.brand.toLowerCase() === bLower || item.model.toLowerCase().includes(bLower),
+      );
+    }
+    if (selectedCategory) {
+      const cLower = selectedCategory.trim().toLowerCase();
+      const byCat = list.filter((item) => item.category.toLowerCase() === cLower);
+      if (byCat.length > 0) {
+        list = byCat;
+      }
+    }
+    return Array.from(new Set(list.map((item) => item.model)));
+  }, [selectedBrand, selectedCategory]);
 
   // Единый неограниченный справочник услуг ремонта (moduleConfig + локальный каталог + прайс БД)
   const availableRepairServices = useMemo(() => {
@@ -1143,6 +1214,14 @@ export function CreateRepairModal({
       return;
     }
 
+    const rawDeviceText = values.device.trim();
+    const cleanSelectedBrand = (selectedBrand ?? '').trim();
+    const finalDevice =
+      cleanSelectedBrand &&
+      rawDeviceText &&
+      !rawDeviceText.toLowerCase().includes(cleanSelectedBrand.toLowerCase())
+        ? `${cleanSelectedBrand} ${rawDeviceText}`
+        : rawDeviceText;
     const finalImei = values.imei.trim();
     const finalKit = repairsCfg.toggles.showKit ? serializedKit : values.kit || 'Только устройство';
     const finalAppearance = serializedAppearance;
@@ -1158,7 +1237,7 @@ export function CreateRepairModal({
           customerId: editingRepair.customerId,
           customerPhone: values.customerPhone,
           customerName: values.customerName,
-          device: values.device,
+          device: finalDevice,
           imei: finalImei,
           devicePass: finalDevicePass,
           kit: finalKit,
@@ -1205,7 +1284,7 @@ export function CreateRepairModal({
           ...editingRepair,
           customerName: values.customerName.trim(),
           customerPhone: formatPhoneDisplay(values.customerPhone),
-          device: values.device.trim(),
+          device: finalDevice,
           imei: finalImei,
           devicePass: finalDevicePass,
           kit: finalKit,
@@ -1218,7 +1297,7 @@ export function CreateRepairModal({
 
         learnRepairTacFromSavedOrder({
           imei: finalImei,
-          deviceModel: values.device,
+          deviceModel: finalDevice,
         });
 
         notifications.show({
@@ -1232,7 +1311,7 @@ export function CreateRepairModal({
           point: currentStore!,
           customerPhone: values.customerPhone,
           customerName: values.customerName,
-          device: values.device,
+          device: finalDevice,
           imei: finalImei,
           devicePass: finalDevicePass,
           kit: finalKit,
@@ -1262,7 +1341,7 @@ export function CreateRepairModal({
 
         learnRepairTacFromSavedOrder({
           imei: finalImei,
-          deviceModel: values.device,
+          deviceModel: finalDevice,
         });
 
         savedRecord = created;
@@ -1539,15 +1618,40 @@ export function CreateRepairModal({
                     2. Устройство{repairsCfg.toggles.showKit ? ' и комплектация' : ''}
                   </Text>
 
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                    <SafeSelect
-                      label="Бренд / категория"
+                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                    <CreatableSelect
+                      label="Категория"
+                      aria-label="Категория ремонта"
+                      data-testid="repair-category-select"
+                      placeholder="Поиск категории…"
                       size="sm"
-                      searchable
-                      allowDeselect={false}
+                      clearable
+                      leftSection={<Search size={14} color="#64748B" />}
+                      value={selectedCategory}
+                      onChange={(val) => setSelectedCategory(val)}
+                      onCreateOption={(newCat) => {
+                        addOption('repairs', 'deviceCategories', newCat);
+                      }}
+                      creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
+                      data={repairCategoryOptions}
+                    />
+
+                    <CreatableSelect
+                      label="Бренд"
+                      aria-label="Бренд ремонта"
+                      data-testid="repair-brand-select"
+                      placeholder="Поиск бренда…"
+                      size="sm"
+                      clearable
+                      leftSection={<Search size={14} color="#64748B" />}
                       value={selectedBrand}
-                      onChange={(val) => setSelectedBrand(val || 'all')}
-                      data={[...BRAND_FILTER_OPTIONS]}
+                      onChange={(val) => setSelectedBrand(val)}
+                      onCreateOption={(newBrand) => {
+                        addOption('repairs', 'brands', newBrand);
+                        addOption('stock', 'brands', newBrand);
+                      }}
+                      creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
+                      data={repairBrandOptions}
                     />
 
                     <Controller
@@ -1560,7 +1664,17 @@ export function CreateRepairModal({
                           withAsterisk
                           data={filteredDeviceSuggestions}
                           value={field.value}
-                          onChange={field.onChange}
+                          onChange={(nextVal) => {
+                            field.onChange(nextVal);
+                            const detBrand = detectKnownBrandFromText(nextVal, repairBrandOptions);
+                            if (detBrand && !selectedBrand) {
+                              setSelectedBrand(detBrand);
+                            }
+                            const detCat = inferRepairCategoryFromDevice(nextVal);
+                            if (detCat && !selectedCategory) {
+                              setSelectedCategory(detCat);
+                            }
+                          }}
                           error={errors.device?.message}
                         />
                       )}

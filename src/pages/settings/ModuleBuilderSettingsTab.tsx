@@ -107,6 +107,18 @@ const SECTION_DESCRIPTORS: readonly SectionDescriptor[] = [
     ],
     dictionaries: [
       {
+        key: 'brands',
+        label: 'Бренды техники в ремонте',
+        description: 'Поисковый список брендов при приёме в ремонт (пополняется и прямо из формы приёмки).',
+        kind: 'plain',
+      },
+      {
+        key: 'deviceCategories',
+        label: 'Категории техники в ремонте',
+        description: 'Типы принимаемых устройств (Смартфоны, Планшеты, Ноутбуки, Стайлеры и др.).',
+        kind: 'plain',
+      },
+      {
         key: 'services',
         label: 'Услуги и работы ремонта',
         description: 'Неограниченный прайс-лист работ для приёмки и карточки ремонта.',
@@ -168,6 +180,12 @@ const SECTION_DESCRIPTORS: readonly SectionDescriptor[] = [
       },
     ],
     dictionaries: [
+      {
+        key: 'brands',
+        label: 'Бренды товаров и устройств',
+        description: 'Поисковый справочник брендов при приёмке и создании карточек моделей.',
+        kind: 'plain',
+      },
       {
         key: 'memories',
         label: 'Объёмы памяти',

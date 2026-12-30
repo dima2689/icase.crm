@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SafeModal, SafeSelect } from '../../core/ui';
+import { CreatableSelect, SafeModal } from '../../core/ui';
+import { getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig } from '../../core/config';
 import {
   Badge,
   Box,
@@ -15,8 +16,8 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { Check, Globe, PackagePlus, Sparkles } from 'lucide-react';
-import { useCreateProduct, useReceiveStock } from '../../api/stock';
+import { Check, Globe, PackagePlus, Search, Sparkles } from 'lucide-react';
+import { inferProductCatalogAttributes, useCreateCatalogCategory, useCreateProduct, useReceiveStock } from '../../api/stock';
 import type {
   CategoryRecord,
   ReceivingTrackingType,
@@ -79,8 +80,12 @@ export function QuickCreateProductModal({
   const showCost = perms.canViewCostPrice;
   const canViewMarket = perms.canViewCostPrice || perms.canViewAnalytics;
 
+  const { config: moduleConfig, addOption: addModuleOption } = useModuleConfig();
   const [name, setName] = useState(initialName);
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [brand, setBrand] = useState<string>('');
+  const [manualBrandTouched, setManualBrandTouched] = useState(false);
+  const [localCategories, setLocalCategories] = useState<CategoryRecord[]>([]);
   const [trackingType, setTrackingType] = useState<ReceivingTrackingType>(initialTrackingType);
   const [manualTrackingTouched, setManualTrackingTouched] = useState(false);
   const [manualCategoryTouched, setManualCategoryTouched] = useState(false);
@@ -108,11 +113,29 @@ export function QuickCreateProductModal({
   );
 
   const createProductMutation = useCreateProduct(staff);
+  const createCategoryMutation = useCreateCatalogCategory();
   const receiveStockMutation = useReceiveStock(staff);
 
+  const mergedCategories = useMemo(() => {
+    const map = new Map<string, CategoryRecord>();
+    for (const c of categories) map.set(String(c.id), c);
+    for (const c of localCategories) map.set(String(c.id), c);
+    return Array.from(map.values());
+  }, [categories, localCategories]);
+
   const categoryOptions = useMemo(
-    () => buildUniqueSelectOptions(categories, (c) => c.id, (c) => c.name),
-    [categories],
+    () => buildUniqueSelectOptions(mergedCategories, (c) => c.id, (c) => c.name),
+    [mergedCategories],
+  );
+
+  const brandOptions = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.repairs.dictionaries.brands),
+        brand ? [brand] : undefined,
+      ),
+    [moduleConfig.stock.dictionaries.brands, moduleConfig.repairs.dictionaries.brands, brand],
   );
   const categoryIdSet = useMemo(
     () => new Set(categoryOptions.map((o) => o.value)),
@@ -126,6 +149,9 @@ export function QuickCreateProductModal({
       setName(initialName);
       setTrackingType(inferred?.trackingType ?? initialTrackingType);
       setManualTrackingTouched(false);
+      const initParsed = inferProductCatalogAttributes(cleanInitName);
+      setBrand(initParsed.brand || '');
+      setManualBrandTouched(false);
       setManualCategoryTouched(false);
       setAutoHint(inferred?.reasonLabel ?? null);
       setPrice(initialRetailPrice > 0 ? initialRetailPrice : '');
@@ -165,7 +191,11 @@ export function QuickCreateProductModal({
     setName(nextVal);
     if (nameError) setNameError('');
 
-    const inferred = inferReceivingPresetFromName(nextVal, categories);
+    const parsedBrand = inferProductCatalogAttributes(nextVal).brand;
+    if (!manualBrandTouched && parsedBrand) {
+      setBrand(parsedBrand);
+    }
+    const inferred = inferReceivingPresetFromName(nextVal, mergedCategories);
     if (inferred) {
       setAutoHint(inferred.reasonLabel);
       if (!manualTrackingTouched) {
@@ -205,6 +235,7 @@ export function QuickCreateProductModal({
       const created = await createProductMutation.mutateAsync({
         name: trimmed,
         categoryId: categoryId ? String(categoryId) : null,
+        brand: brand.trim() || undefined,
         trackingType,
         barcode: barcode.trim() || undefined,
         price: numericPrice > 0 ? numericPrice : undefined,
@@ -317,19 +348,71 @@ export function QuickCreateProductModal({
             </Badge>
           )}
 
-          <SafeSelect
-            label="Категория"
-            placeholder="Выберите категорию"
-            searchable
-            clearable
-            comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-            value={safeCategoryValue}
-            onChange={(val) => {
-              setManualCategoryTouched(true);
-              setCategoryId(val ? String(val) : null);
-            }}
-            data={categoryOptions}
-          />
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+            <CreatableSelect
+              label="Категория"
+              aria-label="Категория"
+              placeholder="Поиск или новая категория…"
+              clearable
+              withinPortal
+              zIndex={1000}
+              leftSection={<Search size={14} color="#64748B" />}
+              value={safeCategoryValue}
+              onChange={(val) => {
+                setManualCategoryTouched(true);
+                setCategoryId(val ? String(val) : null);
+              }}
+              onCreateOption={async (newCatName) => {
+                try {
+                  const created = await createCategoryMutation.mutateAsync({
+                    name: newCatName,
+                    isDevice: trackingType !== 'quantity',
+                  });
+                  setLocalCategories((prev) => [...prev, created]);
+                  setManualCategoryTouched(true);
+                  setCategoryId(String(created.id));
+                  notifications.show({
+                    color: 'teal',
+                    title: 'Категория добавлена',
+                    message: `Создана категория «${created.name}»`,
+                  });
+                  return String(created.id);
+                } catch (err) {
+                  notifications.show({
+                    color: 'red',
+                    title: 'Не удалось создать категорию',
+                    message: err instanceof Error ? err.message : 'Проверьте доступ',
+                  });
+                  return null;
+                }
+              }}
+              creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
+              data={categoryOptions}
+            />
+
+            <CreatableSelect
+              label="Бренд"
+              aria-label="Бренд"
+              placeholder="Поиск или новый бренд…"
+              clearable
+              withinPortal
+              zIndex={1000}
+              leftSection={<Search size={14} color="#64748B" />}
+              value={brand || null}
+              onChange={(val) => {
+                setManualBrandTouched(true);
+                setBrand(val ? String(val) : '');
+              }}
+              onCreateOption={(newBrand) => {
+                addModuleOption('stock', 'brands', newBrand);
+                addModuleOption('repairs', 'brands', newBrand);
+                setManualBrandTouched(true);
+                setBrand(newBrand);
+              }}
+              creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
+              data={brandOptions}
+            />
+          </SimpleGrid>
 
           <div>
             <Text size="sm" fw={500} mb={4}>

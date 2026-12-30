@@ -48,6 +48,77 @@ export const CustomFieldDefinitionSchema = z.object({
 });
 export type CustomFieldDefinition = z.infer<typeof CustomFieldDefinitionSchema>;
 
+export const DEFAULT_REPAIR_BRAND_LABELS = [
+  'Apple',
+  'Samsung',
+  'Xiaomi',
+  'Redmi',
+  'Poco',
+  'Dyson',
+  'Honor',
+  'Huawei',
+  'Realme',
+  'OnePlus',
+  'Google',
+  'Nothing',
+  'ASUS',
+  'Lenovo',
+  'Sony',
+  'Nintendo',
+  'Garmin',
+  'JBL',
+] as const;
+
+export const DEFAULT_REPAIR_CATEGORY_LABELS = [
+  'Смартфоны',
+  'Планшеты',
+  'Ноутбуки',
+  'Смарт-часы',
+  'Наушники',
+  'Фены и стайлеры',
+  'Пылесосы',
+  'Игровые приставки',
+  'Колонки и аудио',
+  'Другая техника',
+] as const;
+
+export const DEFAULT_STOCK_BRAND_LABELS = [
+  'Apple',
+  'Samsung',
+  'Xiaomi',
+  'Redmi',
+  'Poco',
+  'Dyson',
+  'Honor',
+  'Huawei',
+  'Google',
+  'Realme',
+  'OnePlus',
+  'Nothing',
+  'Sony',
+  'ASUS',
+  'Lenovo',
+  'Garmin',
+  'JBL',
+  'Nintendo',
+  'Valve',
+  'DJI',
+  'Whoop',
+  'Pitaka',
+  'Remax',
+  'Baseus',
+  'Hoco',
+  'Ugreen',
+  'Anker',
+] as const;
+
+function buildEarlySlugOptList(prefix: string, labels: readonly string[]): DictionaryOptionItem[] {
+  return labels.map((label, idx) => ({
+    id: `${prefix}_${idx + 1}`,
+    label,
+  }));
+}
+
 export const RepairsSectionConfigSchema = z.object({
   toggles: z.object({
     showKit: z.boolean(),
@@ -57,6 +128,12 @@ export const RepairsSectionConfigSchema = z.object({
     showCustomFields: z.boolean(),
   }),
   dictionaries: z.object({
+    brands: z
+      .array(DictionaryOptionItemSchema)
+      .default(() => buildEarlySlugOptList('rbrand', DEFAULT_REPAIR_BRAND_LABELS)),
+    deviceCategories: z
+      .array(DictionaryOptionItemSchema)
+      .default(() => buildEarlySlugOptList('rcat', DEFAULT_REPAIR_CATEGORY_LABELS)),
     services: z.array(PricedDictionaryItemSchema),
     faultChips: z.array(DictionaryOptionItemSchema),
     conditionChips: z.array(DictionaryOptionItemSchema),
@@ -75,6 +152,9 @@ export const StockSectionConfigSchema = z.object({
     showCustomFields: z.boolean(),
   }),
   dictionaries: z.object({
+    brands: z
+      .array(DictionaryOptionItemSchema)
+      .default(() => buildEarlySlugOptList('sbrand', DEFAULT_STOCK_BRAND_LABELS)),
     memories: z.array(DictionaryOptionItemSchema),
     colors: z.array(DictionaryOptionItemSchema),
     simTypes: z.array(DictionaryOptionItemSchema),
@@ -173,6 +253,8 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         showCustomFields: true,
       },
       dictionaries: {
+        brands: toOptList('rbrand', DEFAULT_REPAIR_BRAND_LABELS),
+        deviceCategories: toOptList('rcat', DEFAULT_REPAIR_CATEGORY_LABELS),
         services: [
           { id: 'rep_svc_diag', label: 'Диагностика', price: 0 },
           { id: 'rep_svc_display', label: 'Замена дисплея', price: 6500 },
@@ -238,6 +320,7 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         showCustomFields: true,
       },
       dictionaries: {
+        brands: toOptList('sbrand', DEFAULT_STOCK_BRAND_LABELS),
         memories: toOptList('mem', ['64GB', '128GB', '256GB', '512GB', '1TB', '2TB']),
         colors: toOptList('col', [
           'Black',
@@ -545,6 +628,12 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
     repairs: {
       toggles: normalizeToggles(rep.toggles, def.repairs.toggles),
       dictionaries: {
+        brands: normalizeOptionArray(repDict.brands, def.repairs.dictionaries.brands, 'rbrand'),
+        deviceCategories: normalizeOptionArray(
+          repDict.deviceCategories,
+          def.repairs.dictionaries.deviceCategories,
+          'rcat',
+        ),
         services: normalizePricedArray(repDict.services, def.repairs.dictionaries.services, 'rep_svc'),
         faultChips: normalizeOptionArray(repDict.faultChips, def.repairs.dictionaries.faultChips, 'fault'),
         conditionChips: normalizeOptionArray(
@@ -568,6 +657,7 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
     stock: {
       toggles: normalizeToggles(stk.toggles, def.stock.toggles),
       dictionaries: {
+        brands: normalizeOptionArray(stkDict.brands, def.stock.dictionaries.brands, 'sbrand'),
         memories: normalizeOptionArray(stkDict.memories, def.stock.dictionaries.memories, 'mem'),
         colors: normalizeOptionArray(stkDict.colors, def.stock.dictionaries.colors, 'col'),
         simTypes: normalizeOptionArray(stkDict.simTypes, def.stock.dictionaries.simTypes, 'sim'),
@@ -699,6 +789,11 @@ export function mergeCrmModuleConfigs(
     repairs: {
       toggles: { ...a.repairs.toggles, ...b.repairs.toggles },
       dictionaries: {
+        brands: mergeByLabel(a.repairs.dictionaries.brands, b.repairs.dictionaries.brands),
+        deviceCategories: mergeByLabel(
+          a.repairs.dictionaries.deviceCategories,
+          b.repairs.dictionaries.deviceCategories,
+        ),
         services: mergeByLabel(a.repairs.dictionaries.services, b.repairs.dictionaries.services),
         faultChips: mergeByLabel(a.repairs.dictionaries.faultChips, b.repairs.dictionaries.faultChips),
         conditionChips: mergeByLabel(
@@ -719,6 +814,7 @@ export function mergeCrmModuleConfigs(
     stock: {
       toggles: { ...a.stock.toggles, ...b.stock.toggles },
       dictionaries: {
+        brands: mergeByLabel(a.stock.dictionaries.brands, b.stock.dictionaries.brands),
         memories: mergeByLabel(a.stock.dictionaries.memories, b.stock.dictionaries.memories),
         colors: mergeByLabel(a.stock.dictionaries.colors, b.stock.dictionaries.colors),
         simTypes: mergeByLabel(a.stock.dictionaries.simTypes, b.stock.dictionaries.simTypes),
@@ -1161,4 +1257,90 @@ export function useModuleConfig() {
     }),
     [config, refresh],
   );
+}
+
+/**
+ * Объединяет справочники брендов из настроек CRM и реальные бренды из карточек БД без дублей.
+ */
+export function mergeBrandOptions(
+  ...sources: ReadonlyArray<ReadonlyArray<string | null | undefined> | undefined>
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const src of sources) {
+    if (!src) continue;
+    for (const raw of src) {
+      const clean = String(raw ?? '').replace(/\s+/g, ' ').trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (lower === 'all' || lower === 'все' || lower === 'все бренды') continue;
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+const KNOWN_BRAND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(?<![a-zа-яё0-9])(?:apple|iphone|ipad|macbook|airpods|apple watch|imac|mac mini)(?![a-zа-яё0-9])/iu, 'Apple'],
+  [/(?<![a-zа-яё0-9])(?:samsung|galaxy)(?![a-zа-яё0-9])/iu, 'Samsung'],
+  [/(?<![a-zа-яё0-9])redmi(?![a-zа-яё0-9])/iu, 'Redmi'],
+  [/(?<![a-zа-яё0-9])poco(?![a-zа-яё0-9])/iu, 'Poco'],
+  [/(?<![a-zа-яё0-9])(?:xiaomi|mi)(?![a-zа-яё0-9])/iu, 'Xiaomi'],
+  [/(?<![a-zа-яё0-9])(?:dyson|airwrap|supersonic|airstrait)(?![a-zа-яё0-9])/iu, 'Dyson'],
+  [/(?<![a-zа-яё0-9])(?:google|pixel)(?![a-zа-яё0-9])/iu, 'Google'],
+  [/(?<![a-zа-яё0-9])honor(?![a-zа-яё0-9])/iu, 'Honor'],
+  [/(?<![a-zа-яё0-9])huawei(?![a-zа-яё0-9])/iu, 'Huawei'],
+  [/(?<![a-zа-яё0-9])realme(?![a-zа-яё0-9])/iu, 'Realme'],
+  [/(?<![a-zа-яё0-9])oneplus(?![a-zа-яё0-9])/iu, 'OnePlus'],
+  [/(?<![a-zа-яё0-9])(?:nothing|cmf)(?![a-zа-яё0-9])/iu, 'Nothing'],
+  [/(?<![a-zа-яё0-9])(?:sony|playstation|ps5|ps4|dualsense|xperia)(?![a-zа-яё0-9])/iu, 'Sony'],
+  [/(?<![a-zа-яё0-9])(?:asus|vivobook|zenbook|rog)(?![a-zа-яё0-9])/iu, 'ASUS'],
+  [/(?<![a-zа-яё0-9])(?:lenovo|thinkpad|ideapad)(?![a-zа-яё0-9])/iu, 'Lenovo'],
+  [/(?<![a-zа-яё0-9])(?:nintendo|switch)(?![a-zа-яё0-9])/iu, 'Nintendo'],
+  [/(?<![a-zа-яё0-9])(?:valve|steam deck)(?![a-zа-яё0-9])/iu, 'Valve'],
+  [/(?<![a-zа-яё0-9])garmin(?![a-zа-яё0-9])/iu, 'Garmin'],
+  [/(?<![a-zа-яё0-9])jbl(?![a-zа-яё0-9])/iu, 'JBL'],
+  [/(?<![a-zа-яё0-9])dji(?![a-zа-яё0-9])/iu, 'DJI'],
+  [/(?<![a-zа-яё0-9])whoop(?![a-zа-яё0-9])/iu, 'Whoop'],
+  [/(?<![a-zа-яё0-9])pitaka(?![a-zа-яё0-9])/iu, 'Pitaka'],
+  [/(?<![a-zа-яё0-9])remax(?![a-zа-яё0-9])/iu, 'Remax'],
+  [/(?<![a-zа-яё0-9])baseus(?![a-zа-яё0-9])/iu, 'Baseus'],
+  [/(?<![a-zа-яё0-9])hoco(?![a-zа-яё0-9])/iu, 'Hoco'],
+  [/(?<![a-zа-яё0-9])ugreen(?![a-zа-яё0-9])/iu, 'Ugreen'],
+  [/(?<![a-zа-яё0-9])anker(?![a-zа-яё0-9])/iu, 'Anker'],
+];
+
+/**
+ * Честно определяет бренд из текста модели (включая добавленные пользователем бренды)
+ * и возвращает `null`, если бренд неизвестен (НИКОГДА не возвращает «Смартфон»).
+ */
+export function detectKnownBrandFromText(
+  rawText: string | null | undefined,
+  knownBrands?: ReadonlyArray<string>,
+): string | null {
+  const clean = String(rawText ?? '').trim();
+  if (clean.length < 2) return null;
+
+  for (const [rx, canonical] of KNOWN_BRAND_PATTERNS) {
+    if (rx.test(clean)) return canonical;
+  }
+
+  if (knownBrands && knownBrands.length > 0) {
+    const lowerText = clean.toLowerCase();
+    for (const candidate of knownBrands) {
+      const cb = candidate.trim();
+      if (cb.length < 2) continue;
+      const lowerBrand = cb.toLowerCase();
+      if (lowerBrand === 'смартфон' || lowerBrand === 'другой') continue;
+      const escaped = lowerBrand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const boundaryRx = new RegExp(`(?<![a-zа-яё0-9])${escaped}(?![a-zа-яё0-9])`, 'iu');
+      if (boundaryRx.test(lowerText)) {
+        return cb;
+      }
+    }
+  }
+
+  return null;
 }

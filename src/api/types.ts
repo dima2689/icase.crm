@@ -429,6 +429,12 @@ export interface UploadedDevicePhoto {
 
 export type ReceivingTrackingType = 'imei' | 'serial' | 'quantity';
 
+export interface CreateCatalogCategoryInput {
+  name: string;
+  isDevice?: boolean;
+  isUsed?: boolean;
+}
+
 export interface CreateProductInput {
   name: string;
   categoryId: string | null;
@@ -443,6 +449,7 @@ export interface ReceiveStockLineInput {
   modelName: string;
   productId?: string | null;
   categoryId?: string | null;
+  brand?: string;
   trackingType: ReceivingTrackingType;
   serialOrImei: string;
   quantity: number;

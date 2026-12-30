@@ -31,6 +31,7 @@ import {
   PackagePlus,
   QrCode,
   RotateCcw,
+  Search,
   ShoppingBag,
   Sparkles,
   User,
@@ -43,10 +44,12 @@ import {
 } from '../../api/client';
 import { fetchPointCatalogAndStock } from '../../api/pos';
 import {
+  useCreateCatalogCategory,
   useReceiveStock,
   useStockList,
   useTransferStock,
 } from '../../api/stock';
+import { detectKnownBrandFromText, getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig } from '../../core/config';
 import type {
   CatalogItem,
   CategoryRecord,
@@ -62,6 +65,7 @@ import {
   executeIdempotentOperation,
 } from '../../core/api/idempotencyGuard';
 import {
+  CreatableSelect,
   MoneyInput,
   SafeModal,
   SafeNumberInput,
@@ -307,9 +311,13 @@ export function PosQuickReceiveModal({
   const [eidRejected, setEidRejected] = useState(false);
   const [recognitionBadge, setRecognitionBadge] = useState<SmartRecognitionBadgeLabel | null>(null);
 
+  const createCategoryMutation = useCreateCatalogCategory();
+  const { config: moduleConfig, addOption: addModuleOption } = useModuleConfig();
+  const [localCategories, setLocalCategories] = useState<CategoryRecord[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [modelName, setModelName] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [brand, setBrand] = useState<string>('');
   const [storage, setStorage] = useState('');
   const [color, setColor] = useState('');
   const [simType, setSimType] = useState('');
@@ -337,24 +345,30 @@ export function PosQuickReceiveModal({
   const [confirmedSoldReentry, setConfirmedSoldReentry] = useState(false);
 
   const effectiveCategories = useMemo<CategoryRecord[]>(() => {
-    if (stockListQuery.data?.categories && stockListQuery.data.categories.length > 0) {
-      return stockListQuery.data.categories;
-    }
     const map = new Map<string, CategoryRecord>();
-    for (const item of catalogItems) {
-      if (item.kind !== 'product' || !item.categoryId) continue;
-      if (!map.has(item.categoryId)) {
-        map.set(item.categoryId, {
-          id: item.categoryId,
-          name: item.categoryName || 'Товары',
-          parentId: item.parentCategoryId || null,
-          isDevice: item.filterGroup === 'new' || item.filterGroup === 'used',
-          isUsed: item.filterGroup === 'used',
-        });
+    if (stockListQuery.data?.categories && stockListQuery.data.categories.length > 0) {
+      for (const c of stockListQuery.data.categories) {
+        map.set(String(c.id), c);
+      }
+    } else {
+      for (const item of catalogItems) {
+        if (item.kind !== 'product' || !item.categoryId) continue;
+        if (!map.has(item.categoryId)) {
+          map.set(item.categoryId, {
+            id: item.categoryId,
+            name: item.categoryName || 'Товары',
+            parentId: item.parentCategoryId || null,
+            isDevice: item.filterGroup === 'new' || item.filterGroup === 'used',
+            isUsed: item.filterGroup === 'used',
+          });
+        }
       }
     }
+    for (const lc of localCategories) {
+      map.set(String(lc.id), lc);
+    }
     return Array.from(map.values());
-  }, [stockListQuery.data?.categories, catalogItems]);
+  }, [stockListQuery.data?.categories, catalogItems, localCategories]);
 
   const effectiveProducts = useMemo(() => {
     if (stockListQuery.data?.products && stockListQuery.data.products.length > 0) {
@@ -388,6 +402,22 @@ export function PosQuickReceiveModal({
         label: c.name,
       })),
     [effectiveCategories],
+  );
+
+  const brandSelectData = useMemo(
+    () =>
+      mergeBrandOptions(
+        getVisibleDictionaryLabels(moduleConfig.stock.dictionaries.brands),
+        getVisibleDictionaryLabels(moduleConfig.repairs.dictionaries.brands),
+        effectiveProducts.map((pr) => pr.brand),
+        brand ? [brand] : undefined,
+      ),
+    [
+      moduleConfig.stock.dictionaries.brands,
+      moduleConfig.repairs.dictionaries.brands,
+      effectiveProducts,
+      brand,
+    ],
   );
 
   const supplierSelectData = useMemo(
@@ -469,6 +499,9 @@ export function PosQuickReceiveModal({
               : resolved.modelName,
           );
         }
+        if (resolved.brand) {
+          setBrand(resolved.brand);
+        }
         if (resolved.categoryId) {
           setCategoryId(resolved.categoryId);
         }
@@ -505,6 +538,8 @@ export function PosQuickReceiveModal({
             serverHint.color || undefined,
           );
           setModelName((prev) => prev.trim() || cleanServerBase);
+          const srvBrand = (serverHint.brand && serverHint.brand !== 'Смартфон' ? serverHint.brand : '') || detectKnownBrandFromText(serverHint.modelName, brandSelectData) || '';
+          if (srvBrand) setBrand((prev) => prev || srvBrand);
           if (serverHint.storage) setStorage((prev) => prev || serverHint.storage || '');
           if (serverHint.color) setColor((prev) => prev || serverHint.color || '');
           const matchedCat = matchDynamicCategoryForDevice({
@@ -587,6 +622,7 @@ export function PosQuickReceiveModal({
       setCondition(isUsedCard ? 'used' : 'new');
       setTrackingMode(serialTracked ? 'serial' : 'quantity');
       setModelName(baseTitle);
+      setBrand((catItem.brand && catItem.brand !== 'Смартфон' ? catItem.brand : '') || detectKnownBrandFromText(catItem.name, brandSelectData) || '');
       setCategoryId(catItem.categoryId || null);
       setStorage(serialTracked ? inferredStorage : '');
       setColor(serialTracked ? inferredColor : '');
@@ -601,6 +637,7 @@ export function PosQuickReceiveModal({
       setCondition('new');
       setTrackingMode('serial');
       setModelName('');
+      setBrand('');
       setCategoryId(null);
       setStorage('');
       setColor('');
@@ -641,6 +678,7 @@ export function PosQuickReceiveModal({
         });
         setTrackingMode(isAcc ? 'quantity' : 'serial');
         setModelName(baseClean);
+        setBrand(detectKnownBrandFromText(incomingQuery, brandSelectData) || '');
         setCategoryId(matchedCat);
         setStorage(st);
         setColor(col);
@@ -653,6 +691,7 @@ export function PosQuickReceiveModal({
       setCondition('new');
       setTrackingMode('serial');
       setModelName('');
+      setBrand('');
       setCategoryId(null);
       setStorage('');
       setColor('');
@@ -1293,6 +1332,7 @@ export function PosQuickReceiveModal({
                 modelName: cleanBaseModel,
                 productId: selectedProductId,
                 categoryId,
+                brand: brand.trim() || detectKnownBrandFromText(cleanBaseModel, brandSelectData) || undefined,
                 trackingType: resolvedTrackingType,
                 serialOrImei: trackingMode === 'serial' ? cleanCode : boxEan,
                 imei: resolvedTrackingType === 'imei' ? cleanCode : undefined,
@@ -1341,7 +1381,7 @@ export function PosQuickReceiveModal({
           imei: resolvedTrackingType === 'imei' ? cleanCode : undefined,
           ean: boxEan || undefined,
           mpn: boxMpn || undefined,
-          brand: inferBrandFromModelName(canonicalDisplayTitle) || '',
+          brand: brand.trim() || inferBrandFromModelName(canonicalDisplayTitle) || '',
           modelId: resolvedProductId || null,
           modelName: canonicalDisplayTitle,
           categoryId,
@@ -1450,7 +1490,7 @@ export function PosQuickReceiveModal({
           productId: resolvedProductId,
           serviceId: null,
           name: canonicalDisplayTitle,
-          brand: inferBrandFromModelName(canonicalDisplayTitle) || '',
+          brand: brand.trim() || inferBrandFromModelName(canonicalDisplayTitle) || '',
           model: cleanBaseModel,
           memory: storage,
           color,
@@ -1865,41 +1905,91 @@ export function PosQuickReceiveModal({
               </SimpleGrid>
             )}
 
-            {/* 3. Модель, справочник и категория */}
+            {/* 3. Категория, Бренд и Модель (быстрый поиск и добавление в 1 клик) */}
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-              <Box>
-                <TextInput
-                  ref={modelInputRef}
-                  data-testid="pos-quick-receive-model-input"
-                  label="Название модели / товара *"
-                  placeholder="Например: Apple iPhone 16 Pro"
-                  value={modelName}
-                  onChange={(e) => {
-                    setModelName(e.currentTarget.value);
-                    if (selectedProductId) {
-                      setSelectedProductId(null);
-                    }
-                  }}
-                />
-                {trackingMode === 'serial' &&
-                  canonicalPreviewTitle &&
-                  canonicalPreviewTitle !== modelName.trim() && (
-                    <Text size="11px" c="dimmed" mt={3} lineClamp={1}>
-                      Карточка: <b>{canonicalPreviewTitle}</b>
-                    </Text>
-                  )}
-              </Box>
-
-              <SafeSelect
+              <CreatableSelect
                 label="Категория"
-                placeholder="Автоподбор или выберите…"
-                searchable
+                aria-label="Категория"
+                data-testid="pos-quick-receive-category-select"
+                placeholder="Поиск или новая категория…"
                 clearable
+                leftSection={<Search size={14} color="#64748B" />}
                 data={categorySelectData}
                 value={categoryId}
                 onChange={(val) => setCategoryId(val)}
+                onCreateOption={async (newCatName) => {
+                  try {
+                    const created = await createCategoryMutation.mutateAsync({
+                      name: newCatName,
+                      isDevice: trackingMode === 'serial',
+                      isUsed: condition === 'used',
+                    });
+                    setLocalCategories((prev) => [...prev, created]);
+                    setCategoryId(String(created.id));
+                    notifications.show({
+                      color: 'teal',
+                      title: 'Категория добавлена',
+                      message: `Создана категория «${created.name}»`,
+                    });
+                    return String(created.id);
+                  } catch (err) {
+                    notifications.show({
+                      color: 'red',
+                      title: 'Не удалось создать категорию',
+                      message: err instanceof Error ? err.message : 'Проверьте доступ',
+                    });
+                    return null;
+                  }
+                }}
+                creatableLabel={(q) => `+ Добавить новую категорию «${q}»`}
+              />
+
+              <CreatableSelect
+                label="Бренд"
+                aria-label="Бренд"
+                data-testid="pos-quick-receive-brand-select"
+                placeholder="Поиск или новый бренд…"
+                clearable
+                leftSection={<Search size={14} color="#64748B" />}
+                data={brandSelectData}
+                value={brand || null}
+                onChange={(val) => setBrand(val ? String(val) : '')}
+                onCreateOption={(newBrand) => {
+                  addModuleOption('stock', 'brands', newBrand);
+                  addModuleOption('repairs', 'brands', newBrand);
+                  setBrand(newBrand);
+                }}
+                creatableLabel={(q) => `+ Добавить новый бренд «${q}»`}
               />
             </SimpleGrid>
+
+            <Box>
+              <TextInput
+                ref={modelInputRef}
+                data-testid="pos-quick-receive-model-input"
+                label="Название модели / товара *"
+                placeholder="Например: Apple iPhone 16 Pro"
+                value={modelName}
+                onChange={(e) => {
+                  const nextText = e.currentTarget.value;
+                  setModelName(nextText);
+                  const detBrand = detectKnownBrandFromText(nextText, brandSelectData);
+                  if (detBrand && !brand) {
+                    setBrand(detBrand);
+                  }
+                  if (selectedProductId) {
+                    setSelectedProductId(null);
+                  }
+                }}
+              />
+              {trackingMode === 'serial' &&
+                canonicalPreviewTitle &&
+                canonicalPreviewTitle !== modelName.trim() && (
+                  <Text size="11px" c="dimmed" mt={3} lineClamp={1}>
+                    Карточка: <b>{canonicalPreviewTitle}</b>
+                  </Text>
+                )}
+            </Box>
 
             {productTemplateOptions.length > 0 && (
               <SafeSelect
