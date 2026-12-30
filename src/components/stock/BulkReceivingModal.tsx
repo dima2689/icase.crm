@@ -64,6 +64,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm, type FieldErrors } from 'react-hook-form';
 import {
   AlertTriangle,
+  Barcode,
   Camera,
   Check,
   CheckCircle2,
@@ -121,6 +122,7 @@ const LazyPriceTagPrintModal = lazyWithRetry(() =>
     default: m.PriceTagPrintModal,
   })),
 );
+import type { PrintTargetKind } from '../../features/printing/PriceTagPrintModal';
 import { receivedLineToPrintData } from '../../services/printing/presets';
 import { printByTemplateType } from '../../services/printing/printEngine';
 import {
@@ -217,6 +219,7 @@ type CatalogProduct = StockListResponse['products'][number];
 
 const ALL_CATEGORIES_VALUE = '__all__';
 export const RECEIVE_DRAFT_STORAGE_KEY = 'crm_draft_receive_v1';
+export const RECEIVE_PRINT_KIND_STORAGE_KEY = 'crm_receive_print_kind_v1';
 
 interface StagedInvoiceLine {
   id: string;
@@ -433,6 +436,15 @@ export function BulkReceivingModal({
   const scanFlashTimerRef = useRef<number | null>(null);
   const [autoPrintSingleRows, setAutoPrintSingleRows] = useState<StockRow[]>([]);
   const [autoPrintBatchRows, setAutoPrintBatchRows] = useState<StockRow[]>([]);
+  const [receivePrintKind, setReceivePrintKind] = useState<PrintTargetKind>(() => {
+    const saved = readPersistedState<string>(RECEIVE_PRINT_KIND_STORAGE_KEY, 'price_tag', 'local');
+    return saved === 'label' || saved === 'both' || saved === 'price_tag' ? saved : 'price_tag';
+  });
+  const [activePrintModalKind, setActivePrintModalKind] = useState<PrintTargetKind>('price_tag');
+  const handleReceivePrintKindChange = useCallback((nextKind: PrintTargetKind) => {
+    setReceivePrintKind(nextKind);
+    writePersistedState<PrintTargetKind>(RECEIVE_PRINT_KIND_STORAGE_KEY, nextKind, 'local');
+  }, []);
 
   const [manualTrackingTouched, setManualTrackingTouched] = useState(false);
   const [autoModeReason, setAutoModeReason] = useState<string | null>(null);
@@ -2528,9 +2540,10 @@ export function BulkReceivingModal({
     setUsedInspectionShowWarning(false);
     setUsedInspectionOverride(false);
 
-    // Авто-печать ценников pdfme строго на только что принятые позиции
+    // Авто-печать ценников / этикеток строго на только что принятые позиции
     if (autoPrintEnabled) {
       const printRows = buildAutoPrintStockRows(warehouseId, docNum, acceptedLines);
+      setActivePrintModalKind(receivePrintKind);
       if (printRows.length === 1) {
         setAutoPrintBatchRows([]);
         setAutoPrintSingleRows(printRows);
@@ -3406,6 +3419,178 @@ export function BulkReceivingModal({
       // ошибка печати уже отображена движком
     } finally {
       setPrintingLabels(false);
+    }
+  };
+
+  const buildSessionAcceptedStockRows = (): StockRow[] => {
+    if (sessionAccepted.length === 0) return [];
+    const whId = String(getValues('warehouseId') ?? '').trim() || String(initialWh);
+    const asLines: ReceiveStockLineInput[] = sessionAccepted.map((entry) => ({
+      modelName: entry.modelName,
+      productId: null,
+      categoryId: null,
+      trackingType: entry.trackingType,
+      serialOrImei: entry.serialOrImei,
+      quantity: entry.quantity,
+      imei: entry.trackingType === 'imei' ? entry.serialOrImei : '',
+      condition: entry.condition,
+      batteryHealth: entry.batteryHealth,
+      storage: entry.storage || undefined,
+      purchasePrice: entry.purchasePrice,
+      retailPrice: entry.retailPrice,
+    }));
+    return buildAutoPrintStockRows(whId, sessionAccepted[0]?.docNum || 'ПН', asLines);
+  };
+
+  const openReceivePrintModalForRows = (rowsToPrint: StockRow[], targetKind: PrintTargetKind) => {
+    if (rowsToPrint.length === 0) return;
+    setActivePrintModalKind(targetKind);
+    if (rowsToPrint.length === 1) {
+      setAutoPrintBatchRows([]);
+      setAutoPrintSingleRows(rowsToPrint);
+    } else {
+      setAutoPrintSingleRows([]);
+      setAutoPrintBatchRows(rowsToPrint);
+    }
+  };
+
+  const handleOpenSessionPrintModal = (overrideKind?: PrintTargetKind) => {
+    const rowsToPrint = buildSessionAcceptedStockRows();
+    if (rowsToPrint.length === 0) return;
+    openReceivePrintModalForRows(rowsToPrint, overrideKind ?? receivePrintKind);
+  };
+
+  const handleOpenManualReceivePrint = (overrideKind?: PrintTargetKind) => {
+    const targetKind = overrideKind ?? receivePrintKind;
+    const draftLines: ReceiveStockLineInput[] = invoiceLines.map((item) => item.line);
+
+    const rawModelId = String(getValues('modelId') ?? '').trim();
+    const selectedProd = rawModelId ? productById.get(rawModelId) : undefined;
+    const rawModelName =
+      String(getValues('modelName') ?? '').trim() || selectedProd?.name?.trim() || '';
+    const tracking = (getValues('trackingType') ?? 'imei') as ReceivingTrackingType;
+    const condition = (getValues('condition') ?? 'new') as 'new' | 'used';
+    const storageVal =
+      String(getValues('storage') ?? '').trim() || selectedProd?.memory?.trim() || undefined;
+    const colorVal =
+      String(getValues('color') ?? '').trim() || selectedProd?.color?.trim() || undefined;
+    const simTypeVal = String(getValues('simType') ?? '').trim() || undefined;
+    const noteVal = String(getValues('notes') ?? '').trim() || undefined;
+    const rawCat = String(getValues('categoryId') ?? '').trim();
+    const resolvedCategoryId =
+      (rawCat && categoryIdSet.has(rawCat) ? rawCat : null) ||
+      (selectedProd?.categoryId ? String(selectedProd.categoryId) : null);
+    const rawRetail = Number(getValues('retailPrice')) || 0;
+    const effectiveRetail = rawRetail > 0 ? rawRetail : (selectedProd?.price ?? 0);
+    const effectivePurchase = showCost
+      ? Math.max(0, Number(getValues('purchasePrice')) || 0)
+      : 0;
+    const rawBattery = getValues('battery');
+    const batteryHealth =
+      condition === 'used' && rawBattery !== null && rawBattery !== undefined && rawBattery !== ''
+        ? Number(rawBattery)
+        : null;
+
+    if (batchStreamMode) {
+      if (rawModelName) {
+        const canonicalTitle = !selectedProd
+          ? composeCanonicalDeviceProductName(rawModelName, storageVal, colorVal)
+          : rawModelName;
+        if (batchQueue.length > 0) {
+          for (const qItem of batchQueue) {
+            draftLines.push({
+              modelName: canonicalTitle,
+              productId: selectedProd ? String(selectedProd.id) : null,
+              categoryId: resolvedCategoryId,
+              trackingType: qItem.submitTrackingType,
+              serialOrImei: qItem.code,
+              quantity: 1,
+              imei: qItem.submitTrackingType === 'imei' ? qItem.code : '',
+              condition,
+              batteryHealth,
+              storage: storageVal,
+              color: colorVal,
+              simType: simTypeVal,
+              note: noteVal,
+              purchasePrice: effectivePurchase,
+              retailPrice: effectiveRetail,
+            });
+          }
+        } else {
+          draftLines.push({
+            modelName: canonicalTitle,
+            productId: selectedProd ? String(selectedProd.id) : null,
+            categoryId: resolvedCategoryId,
+            trackingType: tracking,
+            serialOrImei: '',
+            quantity: 1,
+            imei: '',
+            condition,
+            batteryHealth,
+            storage: storageVal,
+            color: colorVal,
+            simType: simTypeVal,
+            note: noteVal,
+            purchasePrice: effectivePurchase,
+            retailPrice: effectiveRetail,
+          });
+        }
+      }
+    } else if (rawModelName) {
+      const rawCode = String(getValues('serialOrImei') ?? '').trim();
+      const normCode =
+        tracking === 'imei'
+          ? cleanImeiDigits(rawCode)
+          : tracking === 'serial'
+            ? normalizeTrackingCode(rawCode)
+            : rawCode || selectedProd?.barcode || '';
+      const canonicalTitle =
+        !selectedProd && tracking !== 'quantity'
+          ? composeCanonicalDeviceProductName(rawModelName, storageVal, colorVal)
+          : rawModelName;
+      const qty = tracking === 'quantity' ? Math.max(1, Number(getValues('quantity')) || 1) : 1;
+
+      draftLines.push({
+        modelName: canonicalTitle,
+        productId: selectedProd ? String(selectedProd.id) : null,
+        categoryId: resolvedCategoryId,
+        trackingType: tracking,
+        serialOrImei: normCode,
+        quantity: qty,
+        imei: tracking === 'imei' ? normCode : '',
+        condition,
+        batteryHealth,
+        storage: storageVal,
+        color: colorVal,
+        simType: simTypeVal,
+        note: noteVal,
+        purchasePrice: effectivePurchase,
+        retailPrice: effectiveRetail,
+      });
+    }
+
+    if (draftLines.length > 0) {
+      const whId = String(getValues('warehouseId') ?? '').trim() || String(initialWh);
+      const printRows = buildAutoPrintStockRows(whId, 'ПРИЕМКА', draftLines);
+      openReceivePrintModalForRows(printRows, targetKind);
+      return;
+    }
+
+    if (sessionAccepted.length > 0) {
+      openReceivePrintModalForRows(buildSessionAcceptedStockRows(), targetKind);
+      return;
+    }
+
+    notifications.show({
+      color: 'orange',
+      title: 'Сначала выберите или отсканируйте товар',
+      message:
+        'Отсканируйте штрихкод / IMEI или выберите модель, чтобы открыть печать ценника или этикетки.',
+    });
+    if (modelSelectRef.current) {
+      modelSelectRef.current.focus();
+    } else {
+      smartScannerRef.current?.focus();
     }
   };
 
@@ -6192,10 +6377,9 @@ export function BulkReceivingModal({
                     </Paper>
                   )}
 
-                  {/* 4. Если режим «Одиночная» + «Новое / Аксессуар» (и нет предзаказа): карточка-сводка (мини-превью ценника) */}
+                  {/* 4. Если режим «Одиночная» + «Новое / Аксессуар»: карточка-сводка и быстрый запуск печати */}
                   {!batchStreamMode &&
-                    watchedCondition === 'new' &&
-                    matchingPreorders.length === 0 && (
+                    watchedCondition === 'new' && (
                       <Paper
                         p={isMobile ? 'sm' : 'md'}
                         radius="md"
@@ -6203,7 +6387,12 @@ export function BulkReceivingModal({
                         style={{
                           backgroundColor: '#FFFFFF',
                           border: '1px solid #E2E8F0',
-                          flex: invoiceLines.length === 0 && sessionAccepted.length === 0 ? 1 : undefined,
+                          flex:
+                            invoiceLines.length === 0 &&
+                            sessionAccepted.length === 0 &&
+                            matchingPreorders.length === 0
+                              ? 1
+                              : undefined,
                           display: 'flex',
                           flexDirection: 'column',
                           justifyContent: 'space-between',
@@ -6212,9 +6401,17 @@ export function BulkReceivingModal({
                         <Stack gap="sm">
                           <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
                             <Group gap={6} align="center" wrap="nowrap">
-                              <Tag size={15} color="#2563EB" />
+                              {receivePrintKind === 'label' ? (
+                                <Barcode size={15} color="#0D9488" />
+                              ) : (
+                                <Tag size={15} color="#2563EB" />
+                              )}
                               <Text size="xs" fw={700} tt="uppercase" c="#64748B">
-                                Предпросмотр ценника
+                                {receivePrintKind === 'label'
+                                  ? 'Предпросмотр этикетки'
+                                  : receivePrintKind === 'both'
+                                    ? 'Ценник и этикетка'
+                                    : 'Предпросмотр ценника'}
                               </Text>
                             </Group>
                             <Badge
@@ -6226,6 +6423,21 @@ export function BulkReceivingModal({
                             </Badge>
                           </Group>
 
+                          <SegmentedControl
+                            fullWidth
+                            size="xs"
+                            color="teal"
+                            radius="md"
+                            data-testid="receive-print-kind-segmented"
+                            value={receivePrintKind}
+                            onChange={(val) => handleReceivePrintKindChange(val as PrintTargetKind)}
+                            data={[
+                              { value: 'price_tag', label: 'Ценник' },
+                              { value: 'label', label: 'Этикетка' },
+                              { value: 'both', label: 'Ценник + этикетка' },
+                            ]}
+                          />
+
                           <Paper
                             p="sm"
                             radius="md"
@@ -6235,9 +6447,16 @@ export function BulkReceivingModal({
                             }}
                           >
                             <Stack gap={6}>
-                              <Text size="11px" c="dimmed" fw={600} lineClamp={1}>
-                                {selectedWarehouseDisplay}
-                              </Text>
+                              <Group justify="space-between" align="center" gap={6} wrap="nowrap">
+                                <Text size="11px" c="dimmed" fw={600} lineClamp={1} style={{ flex: 1 }}>
+                                  {selectedWarehouseDisplay}
+                                </Text>
+                                {receivePrintKind !== 'price_tag' && (
+                                  <Badge size="xs" variant="light" color="teal" className="tabular-nums">
+                                    Штрихкод 58×40
+                                  </Badge>
+                                )}
+                              </Group>
 
                               <Text
                                 size="sm"
@@ -6297,17 +6516,36 @@ export function BulkReceivingModal({
                                   </Text>
                                 </Box>
 
-                                <Text
-                                  size="lg"
-                                  fw={800}
-                                  c={watchedRetailPrice > 0 ? '#0F172A' : 'dimmed'}
-                                  className="tabular-nums"
-                                >
-                                  {watchedRetailPrice > 0 ? formatMoney(watchedRetailPrice) : '— ₽'}
-                                </Text>
+                                {receivePrintKind !== 'label' && (
+                                  <Text
+                                    size="lg"
+                                    fw={800}
+                                    c={watchedRetailPrice > 0 ? '#0F172A' : 'dimmed'}
+                                    className="tabular-nums"
+                                  >
+                                    {watchedRetailPrice > 0 ? formatMoney(watchedRetailPrice) : '— ₽'}
+                                  </Text>
+                                )}
                               </Group>
                             </Stack>
                           </Paper>
+
+                          <Button
+                            type="button"
+                            fullWidth
+                            size="sm"
+                            variant="light"
+                            color={receivePrintKind === 'label' ? 'teal' : 'blue'}
+                            leftSection={<Printer size={15} />}
+                            data-testid="receive-preview-print-btn"
+                            onClick={() => handleOpenManualReceivePrint()}
+                          >
+                            {receivePrintKind === 'label'
+                              ? 'Напечатать этикетку'
+                              : receivePrintKind === 'both'
+                                ? 'Напечатать ценник и этикетку'
+                                : 'Напечатать ценник'}
+                          </Button>
 
                           <Text size="11px" c="dimmed">
                             Скан коробки (EAN / MPN) → скан IMEI автоматически заполнит карточку в 2 касания.
@@ -6335,7 +6573,18 @@ export function BulkReceivingModal({
                             </Text>
                           </Group>
 
-                          <Group gap={6}>
+                          <Group gap={6} wrap="wrap">
+                            <Button
+                              type="button"
+                              size="compact-xs"
+                              variant="white"
+                              color="teal"
+                              leftSection={<Tag size={12} />}
+                              data-testid="receive-session-print-tags-btn"
+                              onClick={() => handleOpenSessionPrintModal()}
+                            >
+                              Ценники ({sessionAccepted.length})
+                            </Button>
                             <Button
                               type="button"
                               size="compact-xs"
@@ -6438,7 +6687,7 @@ export function BulkReceivingModal({
                     }}
                     label={
                       <Text size="xs" fw={600} c="#334155">
-                        Сразу открыть печать ценников (pdfme)
+                        Сразу открыть печать ценников
                       </Text>
                     }
                   />
@@ -6456,6 +6705,38 @@ export function BulkReceivingModal({
                         ? `Накладная: ${invoiceLines.length} поз. (${invoiceTotalUnits} шт.) • ${formatMoney(invoiceTotalRetailRub)}`
                         : `${singleLineUnits === 1 ? '1 позиция' : `${singleLineUnits} шт.`} • ${formatMoney(singleLineTotalRub)}`}
                   </Text>
+                </Group>
+
+                <Group justify="space-between" align="center" gap={6} wrap="wrap">
+                  <SegmentedControl
+                    size="xs"
+                    color="teal"
+                    radius="md"
+                    data-testid="receive-footer-print-kind"
+                    value={receivePrintKind}
+                    onChange={(val) => handleReceivePrintKindChange(val as PrintTargetKind)}
+                    data={[
+                      { value: 'price_tag', label: 'Ценник' },
+                      { value: 'label', label: 'Этикетка' },
+                      { value: 'both', label: 'Оба' },
+                    ]}
+                  />
+
+                  <Button
+                    type="button"
+                    variant="light"
+                    color={receivePrintKind === 'label' ? 'teal' : 'blue'}
+                    size="compact-xs"
+                    leftSection={<Printer size={12} />}
+                    data-testid="receive-open-print-btn"
+                    onClick={() => handleOpenManualReceivePrint()}
+                  >
+                    {receivePrintKind === 'label'
+                      ? 'Напечатать этикетку'
+                      : receivePrintKind === 'both'
+                        ? 'Ценник + этикетка'
+                        : 'Напечатать ценник'}
+                  </Button>
                 </Group>
 
                 {(!batchStreamMode || hasReceiveDraftContent) && (
@@ -6551,65 +6832,100 @@ export function BulkReceivingModal({
                 </Group>
               </Stack>
             ) : (
-              <Group justify="space-between" align="center" gap="md" wrap="nowrap">
-                <Group gap="md" align="center" wrap="wrap" style={{ minWidth: 0 }}>
-                  <Checkbox
-                    size="xs"
-                    color="teal"
-                    data-testid="receive-autoprint-checkbox"
-                    checked={autoPrintEnabled}
-                    onChange={(e) => {
-                      const next = setReceiveAutoPrintEnabled(e.currentTarget.checked);
-                      setAutoPrintEnabled(next);
-                    }}
-                    label={
-                      <Text size="xs" fw={600} c="#334155">
-                        Сразу открыть печать ценников (pdfme)
-                      </Text>
-                    }
-                  />
+              <Stack gap={8}>
+                <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+                  <Group gap="sm" align="center" wrap="wrap" style={{ minWidth: 0 }}>
+                    <Checkbox
+                      size="xs"
+                      color="teal"
+                      data-testid="receive-autoprint-checkbox"
+                      checked={autoPrintEnabled}
+                      onChange={(e) => {
+                        const next = setReceiveAutoPrintEnabled(e.currentTarget.checked);
+                        setAutoPrintEnabled(next);
+                      }}
+                      label={
+                        <Text size="xs" fw={600} c="#334155">
+                          Сразу открыть печать ценников
+                        </Text>
+                      }
+                    />
 
-                  <Badge
-                    size="md"
-                    variant="light"
-                    color={invoiceLines.length > 0 && !batchStreamMode ? 'teal' : 'gray'}
-                    className="tabular-nums"
-                    data-testid="receive-footer-summary"
-                    styles={{ root: { textTransform: 'none' } }}
-                  >
-                    {batchStreamMode
-                      ? batchTotalRetailRub > 0
-                        ? `Партия: ${batchQueue.length} шт. • ${formatMoney(batchTotalRetailRub)}`
-                        : `Партия: ${batchQueue.length} шт.`
-                      : invoiceLines.length > 0
-                        ? `Накладная: ${invoiceLines.length} поз. (${invoiceTotalUnits} шт.) • ${formatMoney(invoiceTotalRetailRub)}`
-                        : `${singleLineUnits === 1 ? '1 позиция' : `${singleLineUnits} шт.`} • ${formatMoney(singleLineTotalRub)}`}
-                  </Badge>
+                    <SegmentedControl
+                      size="xs"
+                      color="teal"
+                      radius="md"
+                      data-testid="receive-footer-print-kind"
+                      value={receivePrintKind}
+                      onChange={(val) => handleReceivePrintKindChange(val as PrintTargetKind)}
+                      data={[
+                        { value: 'price_tag', label: 'Ценник' },
+                        { value: 'label', label: 'Этикетка' },
+                        { value: 'both', label: 'Ценник + этикетка' },
+                      ]}
+                    />
+                  </Group>
+
+                  <Group gap="xs" align="center" wrap="wrap">
+                    <Badge
+                      size="md"
+                      variant="light"
+                      color={invoiceLines.length > 0 && !batchStreamMode ? 'teal' : 'gray'}
+                      className="tabular-nums"
+                      data-testid="receive-footer-summary"
+                      styles={{ root: { textTransform: 'none' } }}
+                    >
+                      {batchStreamMode
+                        ? batchTotalRetailRub > 0
+                          ? `Партия: ${batchQueue.length} шт. • ${formatMoney(batchTotalRetailRub)}`
+                          : `Партия: ${batchQueue.length} шт.`
+                        : invoiceLines.length > 0
+                          ? `Накладная: ${invoiceLines.length} поз. (${invoiceTotalUnits} шт.) • ${formatMoney(invoiceTotalRetailRub)}`
+                          : `${singleLineUnits === 1 ? '1 позиция' : `${singleLineUnits} шт.`} • ${formatMoney(singleLineTotalRub)}`}
+                    </Badge>
+
+                    {hasReceiveDraftContent && (
+                      <Button
+                        type="button"
+                        variant="subtle"
+                        color="red"
+                        size="compact-xs"
+                        leftSection={<RotateCcw size={13} />}
+                        data-testid="receive-clear-form-btn"
+                        onClick={handleClearReceiveForm}
+                      >
+                        Очистить форму
+                      </Button>
+                    )}
+                  </Group>
                 </Group>
 
-                <Group gap="xs" align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                  {hasReceiveDraftContent && (
-                    <Button
-                      type="button"
-                      variant="subtle"
-                      color="red"
-                      size="sm"
-                      leftSection={<RotateCcw size={14} />}
-                      data-testid="receive-clear-form-btn"
-                      onClick={handleClearReceiveForm}
-                    >
-                      Очистить форму
-                    </Button>
-                  )}
-
+                <Group justify="space-between" align="center" gap="sm" wrap="wrap">
                   <Button
                     type="button"
-                    variant="default"
+                    variant="light"
+                    color={receivePrintKind === 'label' ? 'teal' : 'blue'}
                     size="sm"
-                    onClick={handleCloseModal}
+                    leftSection={<Printer size={15} />}
+                    data-testid="receive-open-print-btn"
+                    onClick={() => handleOpenManualReceivePrint()}
                   >
-                    Отмена
+                    {receivePrintKind === 'label'
+                      ? 'Напечатать этикетку'
+                      : receivePrintKind === 'both'
+                        ? 'Напечатать ценник и этикетку'
+                        : 'Напечатать ценник'}
                   </Button>
+
+                  <Group gap="xs" align="center" wrap="nowrap">
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      onClick={handleCloseModal}
+                    >
+                      Отмена
+                    </Button>
 
                   {!batchStreamMode && (
                     <Button
@@ -6704,8 +7020,9 @@ export function BulkReceivingModal({
                       )}
                     </Box>
                   </Tooltip>
+                  </Group>
                 </Group>
-              </Group>
+              </Stack>
             )}
           </Box>
         </form>
@@ -6841,13 +7158,14 @@ export function BulkReceivingModal({
         }}
       />
 
-      {/* Авто-печать ценника pdfme на 1 только что принятую позицию */}
+      {/* Печать ценника / этикетки на 1 позицию (вручную или авто-печать после приёмки) */}
       {autoPrintSingleRows.length > 0 && (
         <Suspense fallback={null}>
           <LazyPriceTagPrintModal
             opened={autoPrintSingleRows.length > 0}
             rows={autoPrintSingleRows}
             currentStore={resolvedCurrentStore}
+            initialPrintKind={activePrintModalKind}
             zIndex={360}
             onClose={() => {
               setAutoPrintSingleRows([]);
@@ -6859,13 +7177,14 @@ export function BulkReceivingModal({
         </Suspense>
       )}
 
-      {/* Пакетная авто-печать ценников pdfme (сетка А4 / термолента) на партию > 1 шт. */}
+      {/* Пакетная печать ценников / этикеток (сетка А4 / термолента) на партию > 1 шт. */}
       {autoPrintBatchRows.length > 0 && (
         <Suspense fallback={null}>
           <LazyBatchPriceTagModal
             opened={autoPrintBatchRows.length > 0}
             initialRows={autoPrintBatchRows}
             currentStore={resolvedCurrentStore}
+            initialPrintKind={activePrintModalKind}
             zIndex={360}
             onClose={() => {
               setAutoPrintBatchRows([]);

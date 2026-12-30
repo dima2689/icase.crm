@@ -7,13 +7,16 @@ import {
   Modal,
   NumberInput,
   Paper,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Switch,
   Text,
   UnstyledButton,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import {
+  Barcode,
   BatteryCharging,
   Check,
   Eye,
@@ -23,25 +26,43 @@ import {
   Tag,
 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
+import { buildDefaultPrintTemplates } from '../../services/printing/presets';
 import type { StockRow, StorePoint } from '../../api/types';
 import { useResponsive } from '../../hooks/useResponsive';
+import {
+  isMobilePrintEnvironment,
+  openQuickPdfPreviewInPlace,
+  printPdfBlobInPlace,
+} from '../../utils/directPdfPrint';
 import { formatMoney } from '../../utils/format';
 import {
   computeA4GridLayout,
   formatPriceTagInputs,
+  generatePdfBlob,
   isShowcasePriceTagTemplate,
   openPdfPreview,
   printDocuments,
   resolveAutoPriceTagTemplate,
   type PriceTagStoreConfig,
 } from '../../services/printing/printEngine';
-import { loadQzSettings, resolvePreferredPriceTagFormat } from '../../services/printing/qzService';
-import { PRINT_TEMPLATE_PURPOSE_LABELS, type PrintTemplateRecord } from '../../services/printing/types';
+import {
+  connectQz,
+  loadQzSettings,
+  resolvePreferredPriceTagFormat,
+} from '../../services/printing/qzService';
+import {
+  PRINT_TEMPLATE_PURPOSE_LABELS,
+  type PrintTemplateRecord,
+} from '../../services/printing/types';
+import { mergeThermalLabelBuffers } from './a4GridImposition';
+
+export type PrintTargetKind = 'price_tag' | 'label' | 'both';
 
 export interface PriceTagPrintModalProps {
   opened: boolean;
   rows: StockRow[];
   currentStore?: StorePoint | null;
+  initialPrintKind?: PrintTargetKind;
   zIndex?: number;
   onClose: () => void;
 }
@@ -52,14 +73,18 @@ export function PriceTagPrintModal({
   opened,
   rows,
   currentStore = null,
+  initialPrintKind = 'price_tag',
   zIndex,
   onClose,
 }: PriceTagPrintModalProps) {
   const { isMobile } = useResponsive();
   const templatesQuery = usePrintTemplates();
-  const allTemplates = templatesQuery.data ?? [];
+  const fallbackDefaults = useMemo(() => buildDefaultPrintTemplates(), []);
+  const allTemplates = templatesQuery.data && templatesQuery.data.length > 0 ? templatesQuery.data : fallbackDefaults;
 
+  const [printKind, setPrintKind] = useState<PrintTargetKind>(initialPrintKind);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [selectedLabelTemplateId, setSelectedLabelTemplateId] = useState<string>('');
   const [useA4Grid, setUseA4Grid] = useState<boolean>(true);
   const [fillA4Sheet, setFillA4Sheet] = useState<boolean>(false);
   const [promoOldPrice, setPromoOldPrice] = useState<number | string>('');
@@ -81,6 +106,22 @@ export function PriceTagPrintModal({
       ),
     [allTemplates],
   );
+
+  const labelTemplates = useMemo(() => {
+    const found = allTemplates.filter(
+      (t) =>
+        (t.type === 'label' || t.purpose === 'imei_label') &&
+        t.purpose !== 'price_new' &&
+        t.purpose !== 'price_used',
+    );
+    if (found.length > 0) return found;
+    return fallbackDefaults.filter(
+      (t) =>
+        (t.type === 'label' || t.purpose === 'imei_label') &&
+        t.purpose !== 'price_new' &&
+        t.purpose !== 'price_used',
+    );
+  }, [allTemplates, fallbackDefaults]);
 
   const counts = useMemo(() => {
     let newCount = 0;
@@ -113,11 +154,21 @@ export function PriceTagPrintModal({
     [allTemplates, qzSettings],
   );
 
-  // При открытии модалки автоматически выбираем подходящий шаблон (Новый vs Б/У и Термо vs Витринный)
+  useEffect(() => {
+    if (!opened) return;
+    setPrintKind(initialPrintKind);
+  }, [opened, initialPrintKind]);
+
+  // При открытии модалки автоматически выбираем подходящий шаблон ценника и этикетки
   useEffect(() => {
     if (!opened || rows.length === 0 || allTemplates.length === 0) return;
     setPromoOldPrice('');
     setFillA4Sheet(false);
+
+    const defLabel = labelTemplates.find((t) => t.isDefault) ?? labelTemplates[0] ?? null;
+    if (defLabel) {
+      setSelectedLabelTemplateId(defLabel.id);
+    }
 
     if (counts.isMixed) {
       setSelectedTemplateId(AUTO_SPLIT_TEMPLATE_ID);
@@ -137,6 +188,7 @@ export function PriceTagPrintModal({
     opened,
     rows,
     allTemplates,
+    labelTemplates,
     counts.isMixed,
     counts.dominantCondition,
     qzSettings,
@@ -152,6 +204,15 @@ export function PriceTagPrintModal({
       null
     );
   }, [selectedTemplateId, priceTagTemplates]);
+
+  const activeLabelTemplate: PrintTemplateRecord | null = useMemo(
+    () =>
+      labelTemplates.find((t) => t.id === selectedLabelTemplateId) ??
+      labelTemplates.find((t) => t.isDefault) ??
+      labelTemplates[0] ??
+      null,
+    [selectedLabelTemplateId, labelTemplates],
+  );
 
   const handlePickTemplate = (tpl: PrintTemplateRecord) => {
     setSelectedTemplateId(tpl.id);
@@ -201,58 +262,174 @@ export function PriceTagPrintModal({
     return computeA4GridLayout(refTpl.widthMm, refTpl.heightMm, refTpl.a4Grid);
   }, [activeTemplate, autoNewTemplate, autoUsedTemplate]);
 
+  const buildPriceTagPdfBuffers = async (): Promise<Uint8Array[]> => {
+    const buffers: Uint8Array[] = [];
+    if (selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && counts.isMixed) {
+      const newRows = rows.filter((r) => r.conditionKind !== 'used');
+      const usedRows = rows.filter((r) => r.conditionKind === 'used');
+      if (newRows.length > 0 && autoNewTemplate) {
+        const blob = await generatePdfBlob(autoNewTemplate, buildInputsForRows(newRows), {
+          forceA4Grid: useA4Grid,
+          fillA4Sheet: false,
+        });
+        buffers.push(new Uint8Array(await blob.arrayBuffer()));
+      }
+      if (usedRows.length > 0 && autoUsedTemplate) {
+        const blob = await generatePdfBlob(autoUsedTemplate, buildInputsForRows(usedRows), {
+          forceA4Grid: useA4Grid,
+          fillA4Sheet: false,
+        });
+        buffers.push(new Uint8Array(await blob.arrayBuffer()));
+      }
+      return buffers;
+    }
+
+    if (activeTemplate) {
+      const blob = await generatePdfBlob(activeTemplate, buildInputsForRows(rows), {
+        forceA4Grid: canToggleA4Grid ? useA4Grid : false,
+        fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
+      });
+      buffers.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+    return buffers;
+  };
+
   const handleExecute = async (mode: 'print' | 'preview') => {
     if (rows.length === 0) return;
     setBusyMode(mode);
     try {
-      if (selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && counts.isMixed) {
-        const newRows = rows.filter((r) => r.conditionKind !== 'used');
-        const usedRows = rows.filter((r) => r.conditionKind === 'used');
-        if (newRows.length > 0 && autoNewTemplate) {
-          const inputs = buildInputsForRows(newRows);
-          if (mode === 'preview') {
-            await openPdfPreview(autoNewTemplate, inputs, {
-              forceA4Grid: useA4Grid,
-              fillA4Sheet: false,
-            });
-          } else {
-            await printDocuments(autoNewTemplate, inputs, {
-              forceA4Grid: useA4Grid,
-              fillA4Sheet: false,
-            });
-          }
+      // 1. Только этикетка
+      if (printKind === 'label') {
+        if (!activeLabelTemplate) return;
+        const inputs = buildInputsForRows(rows);
+        if (mode === 'preview') {
+          await openPdfPreview(activeLabelTemplate, inputs, {
+            forceA4Grid: false,
+            fillA4Sheet: false,
+          });
+        } else {
+          await printDocuments(activeLabelTemplate, inputs, {
+            forceA4Grid: false,
+            fillA4Sheet: false,
+          });
+          onClose();
         }
-        if (usedRows.length > 0 && autoUsedTemplate) {
-          const inputs = buildInputsForRows(usedRows);
-          if (mode === 'preview') {
-            await openPdfPreview(autoUsedTemplate, inputs, {
-              forceA4Grid: useA4Grid,
-              fillA4Sheet: false,
-            });
-          } else {
-            await printDocuments(autoUsedTemplate, inputs, {
-              forceA4Grid: useA4Grid,
-              fillA4Sheet: false,
-            });
-          }
-        }
-        if (mode === 'print') onClose();
         return;
       }
 
-      if (!activeTemplate) return;
-      const inputs = buildInputsForRows(rows);
+      // 2. Только ценник
+      if (printKind === 'price_tag') {
+        if (selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && counts.isMixed) {
+          const newRows = rows.filter((r) => r.conditionKind !== 'used');
+          const usedRows = rows.filter((r) => r.conditionKind === 'used');
+          if (newRows.length > 0 && autoNewTemplate) {
+            const inputs = buildInputsForRows(newRows);
+            if (mode === 'preview') {
+              await openPdfPreview(autoNewTemplate, inputs, {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            } else {
+              await printDocuments(autoNewTemplate, inputs, {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            }
+          }
+          if (usedRows.length > 0 && autoUsedTemplate) {
+            const inputs = buildInputsForRows(usedRows);
+            if (mode === 'preview') {
+              await openPdfPreview(autoUsedTemplate, inputs, {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            } else {
+              await printDocuments(autoUsedTemplate, inputs, {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            }
+          }
+          if (mode === 'print') onClose();
+          return;
+        }
 
+        if (!activeTemplate) return;
+        const inputs = buildInputsForRows(rows);
+        if (mode === 'preview') {
+          await openPdfPreview(activeTemplate, inputs, {
+            forceA4Grid: canToggleA4Grid ? useA4Grid : false,
+            fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
+          });
+        } else {
+          await printDocuments(activeTemplate, inputs, {
+            forceA4Grid: canToggleA4Grid ? useA4Grid : false,
+            fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
+          });
+          onClose();
+        }
+        return;
+      }
+
+      // 3. Ценник + Этикетка одновременно
+      if (mode === 'print' && qzSettings.enabled) {
+        const qzReady = await connectQz();
+        if (qzReady) {
+          if (selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && counts.isMixed) {
+            const newRows = rows.filter((r) => r.conditionKind !== 'used');
+            const usedRows = rows.filter((r) => r.conditionKind === 'used');
+            if (newRows.length > 0 && autoNewTemplate) {
+              await printDocuments(autoNewTemplate, buildInputsForRows(newRows), {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            }
+            if (usedRows.length > 0 && autoUsedTemplate) {
+              await printDocuments(autoUsedTemplate, buildInputsForRows(usedRows), {
+                forceA4Grid: useA4Grid,
+                fillA4Sheet: false,
+              });
+            }
+          } else if (activeTemplate) {
+            await printDocuments(activeTemplate, buildInputsForRows(rows), {
+              forceA4Grid: canToggleA4Grid ? useA4Grid : false,
+              fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
+            });
+          }
+          if (activeLabelTemplate) {
+            await printDocuments(activeLabelTemplate, buildInputsForRows(rows), {
+              forceA4Grid: false,
+              fillA4Sheet: false,
+            });
+          }
+          onClose();
+          return;
+        }
+      }
+
+      const combinedBuffers: Uint8Array[] = [...(await buildPriceTagPdfBuffers())];
+      if (activeLabelTemplate) {
+        const labelBlob = await generatePdfBlob(activeLabelTemplate, buildInputsForRows(rows), {
+          forceA4Grid: false,
+          fillA4Sheet: false,
+        });
+        combinedBuffers.push(new Uint8Array(await labelBlob.arrayBuffer()));
+      }
+      if (combinedBuffers.length === 0) return;
+
+      const merged = await mergeThermalLabelBuffers(combinedBuffers);
+      const combinedTitle = 'Ценник и этикетка';
       if (mode === 'preview') {
-        await openPdfPreview(activeTemplate, inputs, {
-          forceA4Grid: canToggleA4Grid ? useA4Grid : false,
-          fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
-        });
+        openQuickPdfPreviewInPlace(merged.pdfBytes, combinedTitle);
       } else {
-        await printDocuments(activeTemplate, inputs, {
-          forceA4Grid: canToggleA4Grid ? useA4Grid : false,
-          fillA4Sheet: rows.length === 1 ? fillA4Sheet : false,
-        });
+        await printPdfBlobInPlace(merged.pdfBytes, combinedTitle);
+        if (!isMobilePrintEnvironment()) {
+          notifications.show({
+            color: 'teal',
+            title: 'Ценник и этикетка отправлены на печать',
+            message: `${combinedTitle} (стр.: ${merged.pageCount})`,
+          });
+        }
         onClose();
       }
     } catch {
@@ -261,6 +438,30 @@ export function PriceTagPrintModal({
       setBusyMode(null);
     }
   };
+
+  const modalTitleText =
+    printKind === 'label'
+      ? rows.length > 1
+        ? `Печать этикеток (${rows.length} шт.)`
+        : 'Печать этикетки на товар'
+      : printKind === 'both'
+        ? rows.length > 1
+          ? `Печать ценников и этикеток (${rows.length} шт.)`
+          : 'Печать ценника и этикетки'
+        : rows.length > 1
+          ? `Печать ценников (${rows.length} шт.)`
+          : 'Печать ценника на устройство';
+
+  const submitBtnLabel =
+    printKind === 'label'
+      ? rows.length > 1
+        ? `Печатать этикетки (${rows.length})`
+        : 'Печатать этикетку'
+      : printKind === 'both'
+        ? 'Печатать ценник и этикетку'
+        : rows.length > 1
+          ? `Печатать (${rows.length})`
+          : 'Печатать ценник';
 
   return (
     <Modal
@@ -275,9 +476,7 @@ export function PriceTagPrintModal({
         <Group gap="xs" align="center">
           <Tag size={18} color="#0D9488" />
           <Text fw={700} size="md">
-            {rows.length > 1
-              ? `Печать ценников (${rows.length} шт.)`
-              : 'Печать ценника на устройство'}
+            {modalTitleText}
           </Text>
         </Group>
       }
@@ -316,9 +515,15 @@ export function PriceTagPrintModal({
                       АКБ {Math.round(singleRow.batteryHealth)}%
                     </Badge>
                   )}
-                  {(singleRow.imei || singleRow.sku) && (
+                  {(singleRow.imei || singleRow.serialNo || singleRow.sku) && (
                     <Text size="xs" c="dimmed" className="tabular-nums">
-                      {singleRow.imei ? `IMEI: ${singleRow.imei}` : singleRow.serialNo ? `S/N: ${singleRow.serialNo}` : singleRow.sku ? `SKU: ${singleRow.sku}` : 'Без артикула'}
+                      {singleRow.imei
+                        ? `IMEI: ${singleRow.imei}`
+                        : singleRow.serialNo
+                          ? `S/N: ${singleRow.serialNo}`
+                          : singleRow.sku
+                            ? `SKU: ${singleRow.sku}`
+                            : 'Без артикула'}
                     </Text>
                   )}
                 </Group>
@@ -358,155 +563,239 @@ export function PriceTagPrintModal({
           )}
         </Paper>
 
-        {/* Переключение шаблона в 1 клик */}
+        {/* Выбор типа печатной формы: Ценник / Этикетка / Ценник + этикетка */}
         <Box>
-          <Group justify="space-between" align="center" mb={6}>
-            <Group gap={6}>
-              <Sparkles size={14} color="#65A30D" />
-              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
-                Шаблон ценника (переключение в 1 клик)
-              </Text>
-            </Group>
-          </Group>
-
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-            {counts.isMixed && (
-              <UnstyledButton
-                onClick={() => setSelectedTemplateId(AUTO_SPLIT_TEMPLATE_ID)}
-                style={{
-                  gridColumn: '1 / -1',
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  border:
-                    selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID
-                      ? '2px solid #0D9488'
-                      : '1px solid #E2E8F0',
-                  backgroundColor:
-                    selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID ? '#F0FDFA' : '#FFFFFF',
-                }}
-              >
-                <Group justify="space-between" wrap="nowrap" gap="xs">
-                  <Box style={{ minWidth: 0 }}>
-                    <Text size="sm" fw={700}>
-                      Автоподбор по состоянию (Новые + Б/У раздельно)
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      Новые ({counts.newCount} шт.) → «{autoNewTemplate?.name}»; Б/У (
-                      {counts.usedCount} шт.) → «{autoUsedTemplate?.name}»
-                    </Text>
-                  </Box>
-                  {selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && (
-                    <Check size={18} color="#0D9488" />
-                  )}
-                </Group>
-              </UnstyledButton>
-            )}
-
-            {priceTagTemplates.map((tpl) => {
-              const isSelected = selectedTemplateId === tpl.id;
-              const isUsedPurpose = tpl.purpose === 'price_used';
-              const isThermal = !isShowcasePriceTagTemplate(tpl);
-              const purposeLabel = tpl.purpose
-                ? PRINT_TEMPLATE_PURPOSE_LABELS[tpl.purpose]
-                : 'Ценник';
-
-              return (
-                <UnstyledButton
-                  key={tpl.id}
-                  onClick={() => handlePickTemplate(tpl)}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: isSelected ? '2px solid #2563EB' : '1px solid #E2E8F0',
-                    backgroundColor: isSelected ? '#EFF6FF' : '#FFFFFF',
-                    textAlign: 'left',
-                  }}
-                >
-                  <Stack gap={4}>
-                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
-                      <Text size="xs" fw={700} lineClamp={2} style={{ flex: 1 }}>
-                        {tpl.name}
-                      </Text>
-                      {isSelected && <Check size={16} color="#2563EB" />}
-                    </Group>
-                    <Group gap={6} wrap="wrap">
-                      <Badge
-                        size="xs"
-                        variant="light"
-                        color={isUsedPurpose ? 'orange' : 'lime'}
-                      >
-                        {purposeLabel}
-                      </Badge>
-                      <Badge
-                        size="xs"
-                        variant="outline"
-                        color={isThermal ? 'dark' : 'blue'}
-                        className="tabular-nums"
-                      >
-                        {tpl.widthMm}×{tpl.heightMm} мм · {isThermal ? 'Термо Ч/Б' : 'А4-сетка'}
-                      </Badge>
-                    </Group>
-                  </Stack>
-                </UnstyledButton>
-              );
-            })}
-          </SimpleGrid>
+          <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
+            Что печатаем
+          </Text>
+          <SegmentedControl
+            fullWidth
+            size="sm"
+            color="teal"
+            radius="md"
+            data-testid="print-target-kind-segmented"
+            value={printKind}
+            onChange={(val) => setPrintKind(val as PrintTargetKind)}
+            data={[
+              { value: 'price_tag', label: 'Ценник' },
+              { value: 'label', label: 'Этикетка' },
+              { value: 'both', label: 'Ценник + этикетка' },
+            ]}
+          />
         </Box>
 
-        {/* Опции раскладки А4 и акционной старой цены */}
-        <Paper
-          p="sm"
-          radius="md"
-          style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
-        >
-          <Stack gap="xs">
-            {canToggleA4Grid && (
-              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                <Switch
-                  size="sm"
-                  color="teal"
-                  checked={useA4Grid}
-                  onChange={(e) => setUseA4Grid(e.currentTarget.checked)}
-                  label={
-                    <Group gap={6} wrap="nowrap">
-                      <LayoutGrid size={14} />
-                      <Text size="xs" fw={600}>
-                        Разложить сеткой на листе А4
-                        {gridMetrics
-                          ? ` (${gridMetrics.cols}×${gridMetrics.rows} = до ${gridMetrics.perPage} шт. на листе)`
-                          : ''}
-                      </Text>
-                    </Group>
-                  }
-                />
-
-                {useA4Grid && rows.length === 1 && gridMetrics && gridMetrics.perPage > 1 && (
-                  <Switch
-                    size="xs"
-                    color="blue"
-                    checked={fillA4Sheet}
-                    onChange={(e) => setFillA4Sheet(e.currentTarget.checked)}
-                    label={`Заполнить лист копиями (${gridMetrics.perPage} шт.)`}
-                  />
-                )}
+        {/* Секция выбора шаблона ценника */}
+        {printKind !== 'label' && (
+          <Box>
+            <Group justify="space-between" align="center" mb={6}>
+              <Group gap={6}>
+                <Sparkles size={14} color="#65A30D" />
+                <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                  Шаблон ценника (переключение в 1 клик)
+                </Text>
               </Group>
-            )}
+            </Group>
 
-            {singleRow && (
-              <NumberInput
-                size="xs"
-                label="Старая зачёркнутая цена для акции (необязательно, ₽)"
-                placeholder="Оставьте пустым, если скидки нет"
-                min={0}
-                step={500}
-                thousandSeparator=" "
-                value={promoOldPrice}
-                onChange={setPromoOldPrice}
-                className="tabular-nums"
-              />
-            )}
-          </Stack>
-        </Paper>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+              {counts.isMixed && (
+                <UnstyledButton
+                  onClick={() => setSelectedTemplateId(AUTO_SPLIT_TEMPLATE_ID)}
+                  style={{
+                    gridColumn: '1 / -1',
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    border:
+                      selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID
+                        ? '2px solid #0D9488'
+                        : '1px solid #E2E8F0',
+                    backgroundColor:
+                      selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID ? '#F0FDFA' : '#FFFFFF',
+                  }}
+                >
+                  <Group justify="space-between" wrap="nowrap" gap="xs">
+                    <Box style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={700}>
+                        Автоподбор по состоянию (Новые + Б/У раздельно)
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        Новые ({counts.newCount} шт.) → «{autoNewTemplate?.name}»; Б/У (
+                        {counts.usedCount} шт.) → «{autoUsedTemplate?.name}»
+                      </Text>
+                    </Box>
+                    {selectedTemplateId === AUTO_SPLIT_TEMPLATE_ID && (
+                      <Check size={18} color="#0D9488" />
+                    )}
+                  </Group>
+                </UnstyledButton>
+              )}
+
+              {priceTagTemplates.map((tpl) => {
+                const isSelected = selectedTemplateId === tpl.id;
+                const isUsedPurpose = tpl.purpose === 'price_used';
+                const isThermal = !isShowcasePriceTagTemplate(tpl);
+                const purposeLabel = tpl.purpose
+                  ? PRINT_TEMPLATE_PURPOSE_LABELS[tpl.purpose]
+                  : 'Ценник';
+
+                return (
+                  <UnstyledButton
+                    key={tpl.id}
+                    data-testid={`price-tag-tpl-card-${tpl.id}`}
+                    onClick={() => handlePickTemplate(tpl)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: isSelected ? '2px solid #2563EB' : '1px solid #E2E8F0',
+                      backgroundColor: isSelected ? '#EFF6FF' : '#FFFFFF',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Stack gap={4}>
+                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+                        <Text size="xs" fw={700} lineClamp={2} style={{ flex: 1 }}>
+                          {tpl.name}
+                        </Text>
+                        {isSelected && <Check size={16} color="#2563EB" />}
+                      </Group>
+                      <Group gap={6} wrap="wrap">
+                        <Badge
+                          size="xs"
+                          variant="light"
+                          color={isUsedPurpose ? 'orange' : 'lime'}
+                        >
+                          {purposeLabel}
+                        </Badge>
+                        <Badge
+                          size="xs"
+                          variant="outline"
+                          color={isThermal ? 'dark' : 'blue'}
+                          className="tabular-nums"
+                        >
+                          {tpl.widthMm}×{tpl.heightMm} мм · {isThermal ? 'Термо Ч/Б' : 'А4-сетка'}
+                        </Badge>
+                      </Group>
+                    </Stack>
+                  </UnstyledButton>
+                );
+              })}
+            </SimpleGrid>
+          </Box>
+        )}
+
+        {/* Секция выбора шаблона этикетки (IMEI / штрихкод) */}
+        {printKind !== 'price_tag' && (
+          <Box>
+            <Group gap={6} mb={6}>
+              <Barcode size={14} color="#2563EB" />
+              <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                Шаблон этикетки (штрихкод / IMEI)
+              </Text>
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+              {labelTemplates.map((tpl) => {
+                const isSelected = activeLabelTemplate?.id === tpl.id;
+                const purposeLabel = tpl.purpose
+                  ? PRINT_TEMPLATE_PURPOSE_LABELS[tpl.purpose]
+                  : 'Этикетка';
+
+                return (
+                  <UnstyledButton
+                    key={tpl.id}
+                    data-testid={`label-tpl-card-${tpl.id}`}
+                    onClick={() => setSelectedLabelTemplateId(tpl.id)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: isSelected ? '2px solid #0D9488' : '1px solid #E2E8F0',
+                      backgroundColor: isSelected ? '#F0FDFA' : '#FFFFFF',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Stack gap={4}>
+                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap={6}>
+                        <Text size="xs" fw={700} lineClamp={2} style={{ flex: 1 }}>
+                          {tpl.name}
+                        </Text>
+                        {isSelected && <Check size={16} color="#0D9488" />}
+                      </Group>
+                      <Group gap={6} wrap="wrap">
+                        <Badge size="xs" variant="light" color="blue">
+                          {purposeLabel}
+                        </Badge>
+                        <Badge
+                          size="xs"
+                          variant="outline"
+                          color="dark"
+                          className="tabular-nums"
+                        >
+                          {tpl.widthMm}×{tpl.heightMm} мм · Термоэтикетка
+                        </Badge>
+                      </Group>
+                    </Stack>
+                  </UnstyledButton>
+                );
+              })}
+            </SimpleGrid>
+          </Box>
+        )}
+
+        {/* Опции раскладки А4 и акционной старой цены (для ценника) */}
+        {printKind !== 'label' && (
+          <Paper
+            p="sm"
+            radius="md"
+            style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
+          >
+            <Stack gap="xs">
+              {canToggleA4Grid && (
+                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                  <Switch
+                    size="sm"
+                    color="teal"
+                    checked={useA4Grid}
+                    onChange={(e) => setUseA4Grid(e.currentTarget.checked)}
+                    label={
+                      <Group gap={6} wrap="nowrap">
+                        <LayoutGrid size={14} />
+                        <Text size="xs" fw={600}>
+                          Разложить ценник сеткой на листе А4
+                          {gridMetrics
+                            ? ` (${gridMetrics.cols}×${gridMetrics.rows} = до ${gridMetrics.perPage} шт. на листе)`
+                            : ''}
+                        </Text>
+                      </Group>
+                    }
+                  />
+
+                  {useA4Grid && rows.length === 1 && gridMetrics && gridMetrics.perPage > 1 && (
+                    <Switch
+                      size="xs"
+                      color="blue"
+                      checked={fillA4Sheet}
+                      onChange={(e) => setFillA4Sheet(e.currentTarget.checked)}
+                      label={`Заполнить лист копиями (${gridMetrics.perPage} шт.)`}
+                    />
+                  )}
+                </Group>
+              )}
+
+              {singleRow && (
+                <NumberInput
+                  size="xs"
+                  label="Старая зачёркнутая цена для акции (необязательно, ₽)"
+                  placeholder="Оставьте пустым, если скидки нет"
+                  min={0}
+                  step={500}
+                  thousandSeparator=" "
+                  value={promoOldPrice}
+                  onChange={setPromoOldPrice}
+                  className="tabular-nums"
+                />
+              )}
+            </Stack>
+          </Paper>
+        )}
 
         <Group justify="space-between" wrap="wrap" gap="xs" className="crm-sticky-modal-footer">
           <Button
@@ -535,12 +824,13 @@ export function PriceTagPrintModal({
               color="teal"
               size="sm"
               className="crm-touch-btn"
+              data-testid="confirm-print-tag-btn"
               leftSection={<Printer size={16} />}
               loading={busyMode === 'print'}
               disabled={busyMode === 'preview'}
               onClick={() => void handleExecute('print')}
             >
-              {rows.length > 1 ? `Печатать (${rows.length})` : 'Печатать ценник'}
+              {submitBtnLabel}
             </Button>
           </Group>
         </Group>

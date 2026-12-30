@@ -21,6 +21,7 @@ const AUTO_MERGE_RECENT_PRESET_IDS = new Set<string>([
   'preset-tradein-contract-a4',
   'preset-preorder-receipt-a4',
   'preset-sales-receipt-80x150',
+  'preset-label-imei-58x40',
   PRESET_PRICE_TAG_IDS.showcaseNew,
   PRESET_PRICE_TAG_IDS.thermalNew,
   PRESET_PRICE_TAG_IDS.showcaseUsed,

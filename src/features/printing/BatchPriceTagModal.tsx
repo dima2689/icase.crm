@@ -21,6 +21,7 @@ import {
 import { notifications } from '@mantine/notifications';
 import {
   AlertCircle,
+  Barcode,
   BatteryCharging,
   Eye,
   LayoutGrid,
@@ -33,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePrintTemplates } from '../../api/printTemplates';
+import { buildDefaultPrintTemplates } from '../../services/printing/presets';
 import type { StockRow, StorePoint } from '../../api/types';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
@@ -50,6 +52,7 @@ import {
   imposeLabelsOnA4,
   mergeThermalLabelBuffers,
 } from './a4GridImposition';
+import type { PrintTargetKind } from './PriceTagPrintModal';
 import { openQuickPdfPreviewInPlace } from '../../utils/directPdfPrint';
 import {
   dispatchPdfBytesToPrinter,
@@ -73,6 +76,7 @@ export interface BatchPriceTagModalProps {
   initialRows: StockRow[];
   allAvailableRows?: StockRow[];
   currentStore?: StorePoint | null;
+  initialPrintKind?: PrintTargetKind;
   zIndex?: number;
   onClose: () => void;
   onClearSelection?: () => void;
@@ -187,18 +191,22 @@ export function BatchPriceTagModal({
   initialRows,
   allAvailableRows = [],
   currentStore = null,
+  initialPrintKind = 'price_tag',
   zIndex,
   onClose,
   onClearSelection,
 }: BatchPriceTagModalProps) {
   const { isMobile } = useResponsive();
   const templatesQuery = usePrintTemplates();
-  const allTemplates = templatesQuery.data ?? [];
+  const fallbackDefaults = useMemo(() => buildDefaultPrintTemplates(), []);
+  const allTemplates = templatesQuery.data && templatesQuery.data.length > 0 ? templatesQuery.data : fallbackDefaults;
 
   const qzSettings = useMemo(() => loadQzSettings(), [opened]);
 
+  const [printKind, setPrintKind] = useState<PrintTargetKind>(initialPrintKind);
   const [outputMode, setOutputMode] = useState<BatchPrintOutputMode>('a4_grid');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(AUTO_TEMPLATE_VALUE);
+  const [selectedLabelTemplateId, setSelectedLabelTemplateId] = useState<string>('');
   const [marginMm, setMarginMm] = useState<number>(8);
   const [gapMm, setGapMm] = useState<number>(3);
   const [drawCutLines, setDrawCutLines] = useState<boolean>(true);
@@ -207,28 +215,6 @@ export function BatchPriceTagModal({
   const [scanInput, setScanInput] = useState<string>('');
   const [busyAction, setBusyAction] = useState<'print' | 'preview' | null>(null);
   const [inlinePreviewUrl, setInlinePreviewUrl] = useState<string | null>(null);
-
-  // Инициализация очереди и режима вывода при открытии модалки
-  useEffect(() => {
-    if (!opened) {
-      setInlinePreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
-      return;
-    }
-
-    const preferred = resolvePreferredPriceTagFormat(loadQzSettings());
-    setOutputMode(preferred === 'thermal' ? 'thermal' : 'a4_grid');
-    setSelectedTemplateId(AUTO_TEMPLATE_VALUE);
-    setScanInput('');
-    setQueue(
-      initialRows.map((r) => ({
-        row: r,
-        copies: 1,
-      })),
-    );
-  }, [opened, initialRows]);
 
   const selectableTemplates = useMemo(
     () =>
@@ -243,6 +229,66 @@ export function BatchPriceTagModal({
     [allTemplates],
   );
 
+  const labelTemplates = useMemo(() => {
+    const found = selectableTemplates.filter(
+      (t) =>
+        (t.type === 'label' || t.purpose === 'imei_label') &&
+        t.purpose !== 'price_new' &&
+        t.purpose !== 'price_used',
+    );
+    if (found.length > 0) return found;
+    return fallbackDefaults.filter(
+      (t) =>
+        (t.type === 'label' || t.purpose === 'imei_label') &&
+        t.purpose !== 'price_new' &&
+        t.purpose !== 'price_used',
+    );
+  }, [selectableTemplates, fallbackDefaults]);
+
+  // Инициализация очереди и режима вывода при открытии модалки
+  useEffect(() => {
+    if (!opened) {
+      setInlinePreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      return;
+    }
+
+    setPrintKind(initialPrintKind);
+    const preferred = resolvePreferredPriceTagFormat(loadQzSettings());
+    setOutputMode(
+      initialPrintKind === 'label' || preferred === 'thermal' ? 'thermal' : 'a4_grid',
+    );
+    setSelectedTemplateId(AUTO_TEMPLATE_VALUE);
+    setScanInput('');
+    setQueue(
+      initialRows.map((r) => ({
+        row: r,
+        copies: 1,
+      })),
+    );
+  }, [opened, initialRows, initialPrintKind]);
+
+  useEffect(() => {
+    if (!opened || labelTemplates.length === 0) return;
+    setSelectedLabelTemplateId((prev) => {
+      if (prev && labelTemplates.some((t) => String(t.id) === prev)) return prev;
+      const def = labelTemplates.find((t) => t.isDefault) ?? labelTemplates[0];
+      return def ? String(def.id) : '';
+    });
+  }, [opened, labelTemplates]);
+
+  const handlePrintKindChange = (nextKind: PrintTargetKind) => {
+    setPrintKind(nextKind);
+    if (nextKind === 'label') {
+      setOutputMode('thermal');
+    } else {
+      const preferred = resolvePreferredPriceTagFormat(qzSettings);
+      setOutputMode(preferred === 'thermal' ? 'thermal' : 'a4_grid');
+    }
+  };
+
   const templateSelectData = useMemo(() => {
     const priceTags = selectableTemplates
       .filter((t) => t.type === 'price_tag' || t.purpose === 'price_new' || t.purpose === 'price_used')
@@ -251,17 +297,10 @@ export function BatchPriceTagModal({
         label: `${t.name} (${t.widthMm}×${t.heightMm} мм)`,
       }));
 
-    const labels = selectableTemplates
-      .filter(
-        (t) =>
-          t.type === 'label' &&
-          t.purpose !== 'price_new' &&
-          t.purpose !== 'price_used',
-      )
-      .map((t) => ({
-        value: String(t.id),
-        label: `${t.name} (${t.widthMm}×${t.heightMm} мм)`,
-      }));
+    const labels = labelTemplates.map((t) => ({
+      value: String(t.id),
+      label: `${t.name} (${t.widthMm}×${t.heightMm} мм)`,
+    }));
 
     return [
       {
@@ -290,16 +329,37 @@ export function BatchPriceTagModal({
           ]
         : []),
     ];
-  }, [selectableTemplates]);
+  }, [selectableTemplates, labelTemplates]);
+
+  const labelSelectData = useMemo(
+    () =>
+      labelTemplates.map((t) => ({
+        value: String(t.id),
+        label: `${t.name} (${t.widthMm}×${t.heightMm} мм)`,
+      })),
+    [labelTemplates],
+  );
+
+  const activeLabelTemplate: PrintTemplateRecord | null = useMemo(
+    () =>
+      labelTemplates.find((t) => String(t.id) === selectedLabelTemplateId) ??
+      labelTemplates.find((t) => t.isDefault) ??
+      labelTemplates[0] ??
+      null,
+    [labelTemplates, selectedLabelTemplateId],
+  );
 
   /**
-   * Определяет шаблон для конкретной строки очереди:
+   * Определяет шаблон ценника для конкретной строки очереди:
    * - в режиме «Авто» подбирает витринный (для А4) или термо-шаблон (для термопринтера)
    *   строго по состоянию товара (new -> price_new, used -> price_used);
    * - при ручном выборе шаблона применяет выбранный шаблон ко всей очереди.
    */
   const resolveTemplateForRow = (row: StockRow): PrintTemplateRecord | null => {
     if (allTemplates.length === 0) return null;
+    if (printKind === 'label') {
+      return activeLabelTemplate;
+    }
     if (selectedTemplateId !== AUTO_TEMPLATE_VALUE) {
       return (
         selectableTemplates.find((t) => String(t.id) === selectedTemplateId) ??
@@ -330,6 +390,13 @@ export function BatchPriceTagModal({
   }, [queue]);
 
   const referenceDimensions = useMemo(() => {
+    if (printKind === 'label' && activeLabelTemplate) {
+      return {
+        widthMm: activeLabelTemplate.widthMm,
+        heightMm: activeLabelTemplate.heightMm,
+        templateName: activeLabelTemplate.name,
+      };
+    }
     const firstRow = queue[0]?.row;
     if (firstRow) {
       const tpl = resolveTemplateForRow(firstRow);
@@ -341,7 +408,7 @@ export function BatchPriceTagModal({
       ? { widthMm: 75, heightMm: 120, templateName: '75×120 мм' }
       : { widthMm: 58, heightMm: 40, templateName: '58×40 мм' };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue, selectedTemplateId, outputMode, allTemplates, qzSettings]);
+  }, [queue, printKind, activeLabelTemplate, selectedTemplateId, outputMode, allTemplates, qzSettings]);
 
   const gridStats = useMemo(
     () =>
@@ -424,7 +491,7 @@ export function BatchPriceTagModal({
       color: 'teal',
       title:
         outcome.action === 'added'
-          ? 'Добавлено в очередь ценников'
+          ? 'Добавлено в очередь печати'
           : `Копий: ${outcome.entry.copies} шт.`,
       message: outcome.entry.row.model,
     });
@@ -438,7 +505,7 @@ export function BatchPriceTagModal({
     widthMm: number;
     heightMm: number;
     pagesCount: number;
-    routeType: 'document' | 'price_tag';
+    routeType: 'document' | 'price_tag' | 'label';
     jobTitle: string;
   }> => {
     if (queue.length === 0 || totalCopies === 0) {
@@ -448,7 +515,49 @@ export function BatchPriceTagModal({
     // Даём браузеру отрисовать состояние loading перед векторной генерацией большого пакета
     await new Promise<void>((resolve) => window.setTimeout(resolve, 20));
 
-    const labelBuffersInOrder: Uint8Array[] = [];
+    if (printKind === 'label') {
+      if (!activeLabelTemplate) {
+        throw new Error('Не найден шаблон этикетки для печати');
+      }
+      const labelBuffers: Uint8Array[] = [];
+      for (const entry of queue) {
+        const formattedInput = formatPriceTagInputs(entry.row, storeConfig);
+        const singlePdf = await generateRawPdfBytes(activeLabelTemplate, [formattedInput]);
+        const copies = Math.max(1, Math.min(50, entry.copies));
+        for (let i = 0; i < copies; i += 1) {
+          labelBuffers.push(singlePdf);
+        }
+      }
+      if (outputMode === 'a4_grid') {
+        const a4Bytes = await imposeLabelsOnA4(labelBuffers, {
+          marginMm,
+          gapMm,
+          drawCutLines,
+          orientation: 'portrait',
+        });
+        return {
+          pdfBytes: a4Bytes,
+          widthMm: A4_WIDTH_MM,
+          heightMm: A4_HEIGHT_MM,
+          pagesCount: gridStats.totalPages,
+          routeType: 'document',
+          jobTitle: `Этикетки сеткой на А4 (${totalCopies} шт. · листов: ${gridStats.totalPages})`,
+        };
+      }
+      const mergedThermal = await mergeThermalLabelBuffers(labelBuffers);
+      return {
+        pdfBytes: mergedThermal.pdfBytes,
+        widthMm: mergedThermal.widthMm,
+        heightMm: mergedThermal.heightMm,
+        pagesCount: mergedThermal.pageCount,
+        routeType: 'label',
+        jobTitle: `Термоэтикетки IMEI (${totalCopies} шт. · ${mergedThermal.widthMm}×${mergedThermal.heightMm} мм)`,
+      };
+    }
+
+    const priceTagBuffersInOrder: Uint8Array[] = [];
+    const thermalInterleavedBuffers: Uint8Array[] = [];
+    const separateLabelBuffers: Uint8Array[] = [];
 
     for (const entry of queue) {
       const tpl = resolveTemplateForRow(entry.row);
@@ -456,20 +565,43 @@ export function BatchPriceTagModal({
         throw new Error('Не найден шаблон для генерации ценника');
       }
       const formattedInput = formatPriceTagInputs(entry.row, storeConfig);
-      const singleLabelPdf = await generateRawPdfBytes(tpl, [formattedInput]);
+      const singlePriceTagPdf = await generateRawPdfBytes(tpl, [formattedInput]);
+      const singleLabelPdf =
+        printKind === 'both' && activeLabelTemplate
+          ? await generateRawPdfBytes(activeLabelTemplate, [formattedInput])
+          : null;
       const copies = Math.max(1, Math.min(50, entry.copies));
       for (let i = 0; i < copies; i += 1) {
-        labelBuffersInOrder.push(singleLabelPdf);
+        priceTagBuffersInOrder.push(singlePriceTagPdf);
+        thermalInterleavedBuffers.push(singlePriceTagPdf);
+        if (singleLabelPdf) {
+          thermalInterleavedBuffers.push(singleLabelPdf);
+          separateLabelBuffers.push(singleLabelPdf);
+        }
       }
     }
 
     if (outputMode === 'a4_grid') {
-      const a4Bytes = await imposeLabelsOnA4(labelBuffersInOrder, {
+      const a4Bytes = await imposeLabelsOnA4(priceTagBuffersInOrder, {
         marginMm,
         gapMm,
         drawCutLines,
         orientation: 'portrait',
       });
+      if (printKind === 'both' && separateLabelBuffers.length > 0) {
+        const mergedCombined = await mergeThermalLabelBuffers([
+          a4Bytes,
+          ...separateLabelBuffers,
+        ]);
+        return {
+          pdfBytes: mergedCombined.pdfBytes,
+          widthMm: A4_WIDTH_MM,
+          heightMm: A4_HEIGHT_MM,
+          pagesCount: mergedCombined.pageCount,
+          routeType: 'document',
+          jobTitle: `Ценники А4 + термоэтикетки (${totalCopies} компл. · стр.: ${mergedCombined.pageCount})`,
+        };
+      }
       return {
         pdfBytes: a4Bytes,
         widthMm: A4_WIDTH_MM,
@@ -480,14 +612,19 @@ export function BatchPriceTagModal({
       };
     }
 
-    const mergedThermal = await mergeThermalLabelBuffers(labelBuffersInOrder);
+    const buffersForThermal =
+      printKind === 'both' ? thermalInterleavedBuffers : priceTagBuffersInOrder;
+    const mergedThermal = await mergeThermalLabelBuffers(buffersForThermal);
     return {
       pdfBytes: mergedThermal.pdfBytes,
       widthMm: mergedThermal.widthMm,
       heightMm: mergedThermal.heightMm,
       pagesCount: mergedThermal.pageCount,
       routeType: 'price_tag',
-      jobTitle: `Термоценники (${totalCopies} шт. · ${mergedThermal.widthMm}×${mergedThermal.heightMm} мм)`,
+      jobTitle:
+        printKind === 'both'
+          ? `Ценники + этикетки (${totalCopies} компл. · стр.: ${mergedThermal.pageCount})`
+          : `Термоценники (${totalCopies} шт. · ${mergedThermal.widthMm}×${mergedThermal.heightMm} мм)`,
     };
   };
 
@@ -501,7 +638,7 @@ export function BatchPriceTagModal({
       notifications.show({
         color: 'red',
         title: 'Ошибка формирования предпросмотра PDF',
-        message: err instanceof Error ? err.message : 'Не удалось собрать PDF ценников',
+        message: err instanceof Error ? err.message : 'Не удалось собрать PDF для печати',
       });
     } finally {
       setBusyAction(null);
@@ -531,7 +668,12 @@ export function BatchPriceTagModal({
         id: notifId,
         color: 'teal',
         autoClose: 8000,
-        title: 'Ценники отправлены на печать',
+        title:
+          printKind === 'label'
+            ? 'Этикетки отправлены на печать'
+            : printKind === 'both'
+              ? 'Ценники и этикетки отправлены на печать'
+              : 'Ценники отправлены на печать',
         message: (
           <Stack gap={6} mt={2}>
             <Text size="xs">
@@ -561,7 +703,7 @@ export function BatchPriceTagModal({
     } catch (err) {
       notifications.show({
         color: 'red',
-        title: 'Ошибка массовой печати ценников',
+        title: 'Ошибка массовой печати',
         message: err instanceof Error ? err.message : 'Не удалось отправить PDF на печать',
       });
     } finally {
@@ -572,7 +714,7 @@ export function BatchPriceTagModal({
   return (
     <>
       <Modal
-      closeOnClickOutside={false}
+        closeOnClickOutside={false}
         opened={opened}
         onClose={onClose}
         fullScreen={isMobile}
@@ -592,6 +734,26 @@ export function BatchPriceTagModal({
         }
       >
         <Stack gap="md">
+          {/* 0. Выбор типа печатной формы: Ценники / Этикетки / Ценник + этикетка */}
+          <Box>
+            <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
+              Что печатаем
+            </Text>
+            <SegmentedControl
+              fullWidth
+              size="sm"
+              color="teal"
+              data-testid="batch-print-target-kind"
+              value={printKind}
+              onChange={(val) => handlePrintKindChange(val as PrintTargetKind)}
+              data={[
+                { value: 'price_tag', label: 'Ценники' },
+                { value: 'label', label: 'Этикетки' },
+                { value: 'both', label: 'Ценник + этикетка' },
+              ]}
+            />
+          </Box>
+
           {/* 1. Выбор режима вывода */}
           <Box>
             <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6}>
@@ -616,24 +778,39 @@ export function BatchPriceTagModal({
             />
           </Box>
 
-          {/* 2. Выбор шаблона */}
-          <Select
-            label="Шаблон ценника"
-            leftSection={<Sparkles size={15} color="#0D9488" />}
-            data={templateSelectData}
-            value={selectedTemplateId || AUTO_TEMPLATE_VALUE}
-            onChange={(val) => setSelectedTemplateId(val || AUTO_TEMPLATE_VALUE)}
-            searchable
-            allowDeselect={false}
-            comboboxProps={{ withinPortal: true, zIndex: (zIndex ?? 200) + 60 }}
-            description={
-              selectedTemplateId === AUTO_TEMPLATE_VALUE
-                ? outputMode === 'a4_grid'
-                  ? 'Новые товары получат витринный шаблон «Новая техника (75×120)», Б/У — «Б/У техника (75×120)» на одном листе А4.'
-                  : 'Новые товары получат Ч/Б шаблон «Термоценник — Новая техника (58×40)», Б/У — «Термоценник — Б/У (58×40)».'
-                : 'Все выбранные позиции будут напечатаны по указанному шаблону.'
-            }
-          />
+          {/* 2. Выбор шаблона ценника и/или этикетки */}
+          {printKind !== 'label' && (
+            <Select
+              label="Шаблон ценника"
+              leftSection={<Sparkles size={15} color="#0D9488" />}
+              data={templateSelectData}
+              value={selectedTemplateId || AUTO_TEMPLATE_VALUE}
+              onChange={(val) => setSelectedTemplateId(val || AUTO_TEMPLATE_VALUE)}
+              searchable
+              allowDeselect={false}
+              comboboxProps={{ withinPortal: true, zIndex: (zIndex ?? 200) + 60 }}
+              description={
+                selectedTemplateId === AUTO_TEMPLATE_VALUE
+                  ? outputMode === 'a4_grid'
+                    ? 'Новые товары получат витринный шаблон «Новая техника (75×120)», Б/У — «Б/У техника (75×120)» на одном листе А4.'
+                    : 'Новые товары получат Ч/Б шаблон «Термоценник — Новая техника (58×40)», Б/У — «Термоценник — Б/У (58×40)».'
+                  : 'Все выбранные позиции будут напечатаны по указанному шаблону.'
+              }
+            />
+          )}
+
+          {printKind !== 'price_tag' && labelSelectData.length > 0 && (
+            <Select
+              label="Шаблон этикетки (штрихкод / IMEI)"
+              leftSection={<Barcode size={15} color="#2563EB" />}
+              data={labelSelectData}
+              value={selectedLabelTemplateId || labelSelectData[0]?.value || ''}
+              onChange={(val) => setSelectedLabelTemplateId(val || labelSelectData[0]?.value || '')}
+              allowDeselect={false}
+              comboboxProps={{ withinPortal: true, zIndex: (zIndex ?? 200) + 60 }}
+              description="Этикетка со штрихкодом и IMEI / серийным номером для маркировки коробки или витрины."
+            />
+          )}
 
           {/* 3. Настройки сетки А4 (видны только в режиме Сетка на лист А4) */}
           {outputMode === 'a4_grid' && (
@@ -740,7 +917,7 @@ export function BatchPriceTagModal({
                 size="xs"
                 style={{ flex: 1 }}
                 leftSection={<ScanBarcode size={14} color="#0D9488" />}
-                placeholder="Сканируйте IMEI / S/N / EAN для добавления ценника или +1 копии…"
+                placeholder="Сканируйте IMEI / S/N / EAN для добавления позиции или +1 копии…"
                 value={scanInput}
                 onChange={(e) => setScanInput(e.currentTarget.value)}
                 onKeyDown={(e) => {
@@ -934,7 +1111,11 @@ export function BatchPriceTagModal({
                 disabled={queue.length === 0 || busyAction === 'preview'}
                 onClick={() => void handlePrint()}
               >
-                Печатать (всего {totalCopies} шт.)
+                {printKind === 'label'
+                  ? `Печатать этикетки (${totalCopies} шт.)`
+                  : printKind === 'both'
+                    ? `Печатать комплекты (${totalCopies} шт.)`
+                    : `Печатать (всего ${totalCopies} шт.)`}
               </Button>
             </Group>
           </Group>
@@ -943,7 +1124,7 @@ export function BatchPriceTagModal({
 
       {/* Резервное встроенное окно PDF-предпросмотра, если браузер заблокировал всплывающую вкладку */}
       <Modal
-      closeOnClickOutside={false}
+        closeOnClickOutside={false}
         opened={Boolean(inlinePreviewUrl)}
         onClose={() =>
           setInlinePreviewUrl((prev) => {
@@ -959,7 +1140,7 @@ export function BatchPriceTagModal({
           <Group gap="xs">
             <Tag size={17} color="#2563EB" />
             <Text fw={700} size="md">
-              Предпросмотр PDF ценников ({totalCopies} шт.)
+              Предпросмотр PDF ({totalCopies} шт.)
             </Text>
           </Group>
         }
