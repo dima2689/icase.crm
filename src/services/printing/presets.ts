@@ -2192,7 +2192,10 @@ export function repairToIntakeActPrintData(
     doc_number: `Заказ №${repair.num}`,
     date: formatDateTime(repair.createdAt),
     client_name: repair.customerName || 'Клиент',
-    client_phone: repair.customerPhone || '—',
+    client_phone:
+      repair.customerPhone && parsedApp.extraContact
+        ? `${repair.customerPhone} (доп.: ${parsedApp.extraContact})`
+        : repair.customerPhone || parsedApp.extraContact || '—',
     model: repair.device,
     imei: isNoSerial ? (rawImei ? 'Без S/N' : '—') : rawImei,
     barcode_imei: barcodeCandidate || '000000000000000',

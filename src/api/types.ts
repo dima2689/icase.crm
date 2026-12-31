@@ -574,6 +574,17 @@ export interface RepairServiceLine {
   qty: number;
 }
 
+export interface RepairCustomPartLine {
+  id: string;
+  name: string;
+  supplier: string;
+  /** Закупочная себестоимость за 1 шт. (₽) — вычитается из стоимости ремонта при расчёте прибыли и ЗП */
+  cost: number;
+  /** Дополнительная цена запчасти для клиента за 1 шт. (₽). 0 = уже включена в стоимость ремонта/работ */
+  clientPrice: number;
+  qty: number;
+}
+
 export interface RepairPartLine {
   id: number;
   repairId: string;
@@ -582,6 +593,7 @@ export interface RepairPartLine {
   name: string;
   qty: number;
   price: number;
+  cost?: number;
   returned: boolean;
 }
 
@@ -623,6 +635,11 @@ export interface RepairRecord {
   warrantyDays: number;
   cancelReason: string;
   createdAt: string;
+  extraContact?: string;
+  sellerId?: string | null;
+  sellerName?: string;
+  customParts?: RepairCustomPartLine[];
+  partsPurchaseCost?: number;
   services?: RepairServiceLine[];
   parts?: RepairPartLine[];
   photos?: RepairPhotoItem[];
@@ -636,6 +653,7 @@ export interface AvailableServicePart {
   sku: string;
   qty: number;
   price: number;
+  cost?: number;
 }
 
 export function canManageClient(

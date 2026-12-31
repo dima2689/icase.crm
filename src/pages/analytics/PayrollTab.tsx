@@ -192,10 +192,15 @@ export function PayrollTab({
           ...patch,
         };
         const nextMap = { ...prev.staffOverrides };
+        const hasCatOv =
+          merged.categoryOverrides && Object.keys(merged.categoryOverrides).length > 0;
         if (
           merged.customShiftFixRate === null &&
           merged.commissionMultiplierPct === 100 &&
-          !merged.excludedFromPayroll
+          !merged.excludedFromPayroll &&
+          !hasCatOv &&
+          (merged.customRepairSellerPercent === null ||
+            merged.customRepairSellerPercent === undefined)
         ) {
           delete nextMap[targetStaffId];
         } else {
@@ -1444,7 +1449,7 @@ export function PayrollTab({
                         </Badge>
                       </Group>
 
-                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
                         <Select
                           size="xs"
                           label="Режим расчёта"
@@ -1510,6 +1515,58 @@ export function PayrollTab({
                           }}
                         />
                       </SimpleGrid>
+
+                      {catKey === 'repairs' && (
+                        <Paper
+                          p="xs"
+                          radius="sm"
+                          style={{ backgroundColor: '#FFFBEB', border: '1px solid #FED7AA' }}
+                        >
+                          <Stack gap={6}>
+                            <Switch
+                              size="xs"
+                              color="orange"
+                              checked={
+                                Boolean(rules.deductRepairPartsCost) ||
+                                catRule.mode === 'percent_margin'
+                              }
+                              onChange={(event) => {
+                                const checked = event.currentTarget.checked;
+                                updateRulesLive((prev) => ({
+                                  ...prev,
+                                  deductRepairPartsCost: checked,
+                                  repairSellerDeductPartsCost: checked,
+                                  categories: {
+                                    ...prev.categories,
+                                    repairs: {
+                                      ...prev.categories.repairs,
+                                      mode: checked ? 'percent_margin' : 'percent_revenue',
+                                    },
+                                  },
+                                }));
+                              }}
+                              label="Автоматически вычитать себестоимость запчастей из стоимости ремонта"
+                            />
+                            <NumberInput
+                              size="xs"
+                              label="Дополнительный % продавцу за приём заказа на ремонт (%)"
+                              min={0}
+                              max={100}
+                              step={1}
+                              decimalScale={2}
+                              suffix="%"
+                              value={rules.repairSellerPercent ?? 0}
+                              onChange={(val) => {
+                                const num = typeof val === 'number' ? val : Number(val) || 0;
+                                updateRulesLive((prev) => ({
+                                  ...prev,
+                                  repairSellerPercent: Math.max(0, Math.min(100, num)),
+                                }));
+                              }}
+                            />
+                          </Stack>
+                        </Paper>
+                      )}
                     </Stack>
                   </Paper>
                 );

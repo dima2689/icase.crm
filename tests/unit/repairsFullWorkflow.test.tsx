@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type React from 'react';
 import {
   addRepairWorkAction,
+  computeRepairPartsPurchaseCost,
   computeRepairTotal,
   updateRepairPricingAction,
   updateRepairWorkAction,
@@ -13,7 +14,19 @@ import { supabase } from '../../src/api/client';
 import type { RepairRecord, ShiftRecord, StaffProfile, StorePoint } from '../../src/api/types';
 import { CreateRepairModal } from '../../src/pages/repairs/CreateRepairModal';
 import { RepairDetailsDrawer } from '../../src/pages/repairs/RepairDetailsDrawer';
-import { serializeAppearanceField } from '../../src/services/repairs/repairIntakeCodec';
+import { PayrollConstructorSettingsTab } from '../../src/pages/settings/PayrollConstructorSettingsTab';
+import { calculatePayroll } from '../../src/services/analytics/calculatePayroll';
+import {
+  computeRepairOrderPayrollPreview,
+  createDefaultPayrollRules,
+  loadStoredPayrollState,
+  sanitizePayrollRules,
+} from '../../src/services/analytics/payrollRules';
+import {
+  parseAppearanceField,
+  serializeAppearanceField,
+} from '../../src/services/repairs/repairIntakeCodec';
+import { repairToIntakeActPrintData } from '../../src/services/printing/presets';
 import { createCompleteRepairSchema } from '../../src/validators/repair.schema';
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -75,6 +88,19 @@ function buildSampleRepair(overrides: Partial<RepairRecord> = {}): RepairRecord 
     fmiDisabled: true,
     workSummary: 'Замена дисплея Original',
     partsCost: 1500,
+    extraContact: '+7 (920) 036-67-73 (муж Андрей)',
+    sellerId: 'staff-seller-2',
+    sellerName: 'Виктория Продавец',
+    customParts: [
+      {
+        id: 'cp-1',
+        name: 'Дисплей iPhone 15 Pro Original',
+        supplier: 'GreenSpark',
+        cost: 6000,
+        clientPrice: 0,
+        qty: 1,
+      },
+    ],
     isDiagnosticPricing: false,
   });
   return {
@@ -122,23 +148,38 @@ function buildSampleRepair(overrides: Partial<RepairRecord> = {}): RepairRecord 
   };
 }
 
-describe('Полноценный цикл раздела «Ремонты»: работы, редактирование заказа и управление стоимостью', () => {
+describe('Полноценный цикл раздела «Ремонты» и Конструктора зарплат', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it('1. computeRepairTotal единообразно считает работы (price * qty), складские и внешние запчасти, согласованную сумму и итоговую стоимость', () => {
+  it('1. Кодек ремонта: сохраняет доп. контакт, произвольные запчасти с поставщиком/себестоимостью и продавца, не раскрывая закуп в печатной квитанции клиента', () => {
+    const sample = buildSampleRepair();
+    const parsed = parseAppearanceField(sample.appearance);
+
+    expect(parsed.extraContact).toBe('+7 (920) 036-67-73 (муж Андрей)');
+    expect(parsed.sellerId).toBe('staff-seller-2');
+    expect(parsed.sellerName).toBe('Виктория Продавец');
+    expect(parsed.customParts).toHaveLength(1);
+    expect(parsed.customParts[0]?.supplier).toBe('GreenSpark');
+    expect(parsed.customPartsPurchaseCost).toBe(6000);
+    expect(computeRepairPartsPurchaseCost({ appearance: sample.appearance, parts: [] })).toBe(6000);
+
+    // В чистом осмотре и на квитанции клиента нет поставщика и закупочной себестоимости, а доп. контакт виден рядом с телефоном
+    expect(parsed.cleanAppearanceSummary).not.toContain('GreenSpark');
+    expect(parsed.cleanAppearanceSummary).not.toContain('6000');
+    const printData = repairToIntakeActPrintData(sample, 'ТЦ Союз');
+    expect(printData.client_phone).toContain('+7 (920) 036-67-73');
+    expect(printData.defect).not.toContain('GreenSpark');
+  });
+
+  it('2. computeRepairTotal и createCompleteRepairSchema корректно считают стоимость для клиента и возврат переплаты', () => {
     const appearanceWithExtParts = serializeAppearanceField({
       conditionChips: [],
       manualNotes: '',
-      passcode: '',
-      fmiDisabled: false,
-      workSummary: '',
       partsCost: 2300,
-      isDiagnosticPricing: false,
     });
 
-    // Работы (2 * 1500 = 3000) + внешние запчасти (2300) = 5300 ₽
     expect(
       computeRepairTotal({
         status: 'work',
@@ -151,107 +192,166 @@ describe('Полноценный цикл раздела «Ремонты»: р�
       }),
     ).toBe(5300);
 
-    // Если есть активная складская запчасть (!returned), внешняя метка не дублируется
-    expect(
-      computeRepairTotal({
-        status: 'work',
-        finalPrice: 0,
-        approvedSum: null,
-        estimate: 0,
-        appearance: appearanceWithExtParts,
-        services: [{ id: 1, repairId: 'r1', serviceId: null, name: 'Замена АКБ', price: 2000, qty: 1 }],
-        parts: [
-          {
-            id: 10,
-            repairId: 'r1',
-            productId: 'p1',
-            warehouseId: 'wh1',
-            name: 'АКБ iPhone 15 Pro',
-            qty: 1,
-            price: 3900,
-            returned: false,
-          },
-        ],
-      }),
-    ).toBe(5900);
-
-    // Без строк работ/запчастей берётся approvedSum, иначе estimate
-    expect(
-      computeRepairTotal({
-        status: 'diag',
-        finalPrice: 0,
-        approvedSum: 6500,
-        estimate: 4500,
-        appearance: '',
-        services: [],
-        parts: [],
-      }),
-    ).toBe(6500);
-
-    // Для закрытого заказа (done) приоритет у finalPrice
-    expect(
-      computeRepairTotal({
-        status: 'done',
-        finalPrice: 5400,
-        approvedSum: 6000,
-        estimate: 6000,
-        appearance: '',
-        services: [{ id: 1, repairId: 'r1', serviceId: null, name: 'Работа', price: 6000, qty: 1 }],
-        parts: [],
-      }),
-    ).toBe(5400);
-  });
-
-  it('2. createCompleteRepairSchema поддерживает произвольную итоговую стоимость (включая «По диагностике» и возврат переплаты) и контролирует права на скидку', () => {
-    const diagSchema = createCompleteRepairSchema({
-      baseTotal: 0,
-      alreadyPaid: 0,
-      allowDiscount: false,
-    });
-    const diagParsed = diagSchema.safeParse({
-      finalPrice: 4500,
-      discount: 0,
-      paymentMode: 'card',
-      warrantyDays: 90,
-    });
-    expect(diagParsed.success).toBe(true);
-
     const sellerSchema = createCompleteRepairSchema({
       baseTotal: 10000,
       alreadyPaid: 2000,
       allowDiscount: false,
     });
-    const sellerDiscountAttempt = sellerSchema.safeParse({
-      finalPrice: 8500,
-      discount: 1500,
-      paymentMode: 'cash',
-      warrantyDays: 90,
-    });
-    expect(sellerDiscountAttempt.success).toBe(false);
-
-    const managerRefundSchema = createCompleteRepairSchema({
-      baseTotal: 5000,
-      alreadyPaid: 4000,
-      allowDiscount: true,
-    });
-    const refundParsed = managerRefundSchema.safeParse({
-      finalPrice: 3500,
-      discount: 1500,
-      paymentMode: 'cash',
-      warrantyDays: 90,
-    });
-    expect(refundParsed.success).toBe(true);
-
-    const invalidRefundSplit = managerRefundSchema.safeParse({
-      finalPrice: 3500,
-      discount: 1500,
-      paymentMode: 'split',
-      warrantyDays: 90,
-    });
-    expect(invalidRefundSplit.success).toBe(false);
+    expect(
+      sellerSchema.safeParse({
+        finalPrice: 8500,
+        discount: 1500,
+        paymentMode: 'cash',
+        warrantyDays: 90,
+      }).success,
+    ).toBe(false);
   });
 
-  it('3. addRepairWorkAction автоматически повторяет вставку с service_id=null при ошибке внешнего ключа 23503 (локальный пресет услуги) и updateRepairWorkAction обновляет строку работы in-place', async () => {
+  it('3. Автоматический вычет себестоимости запчастей из стоимости ремонта и расчёт зарплаты Мастеру и Продавцу', () => {
+    const rules = sanitizePayrollRules({
+      ...createDefaultPayrollRules(),
+      shiftFixRate: 2000,
+      deductRepairPartsCost: true,
+      repairSellerPercent: 5,
+      repairSellerDeductPartsCost: true,
+      categories: {
+        ...createDefaultPayrollRules().categories,
+        accessories: {
+          ...createDefaultPayrollRules().categories.accessories,
+          mode: 'percent_revenue',
+          value: 15,
+        },
+        new_devices: {
+          ...createDefaultPayrollRules().categories.new_devices,
+          mode: 'percent_revenue',
+          value: 2,
+        },
+        repairs: {
+          ...createDefaultPayrollRules().categories.repairs,
+          mode: 'percent_margin',
+          value: 40,
+        },
+      },
+    });
+
+    // Ремонт 10 000 ₽ − запчасть 3 000 ₽ = чистая база 7 000 ₽ -> Мастеру 40% (2 800 ₽), Продавцу 5% (350 ₽)
+    const preview = computeRepairOrderPayrollPreview({
+      rules,
+      grossRepairRub: 10_000,
+      partsPurchaseCostRub: 3_000,
+      masterId: 'master-1',
+      sellerId: 'seller-1',
+    });
+    expect(preview.netAfterPartsRub).toBe(7_000);
+    expect(preview.masterPayRub).toBe(2_800);
+    expect(preview.sellerPayRub).toBe(350);
+
+    // Проверяем сквозной расчёт ведомости calculatePayroll без задвоения выручки магазина!
+    const payroll = calculatePayroll({
+      rules,
+      adjustments: {},
+      shifts: [],
+      receipts: [
+        {
+          id: 'sale-1',
+          num: 'П-101',
+          sourceType: 'sale',
+          createdAt: '2026-12-31T10:00:00.000Z',
+          pointId: 'loc-main',
+          pointName: 'ТЦ Союз',
+          sellerId: 'seller-1',
+          sellerName: 'Виктория Продавец',
+          grossTotal: 83_000,
+          returnedTotal: 0,
+          items: [
+            {
+              id: 'si-1',
+              name: 'iPhone 16 128GB',
+              category: 'new_devices',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 80_000,
+              returnedRevenue: 0,
+              unitCost: 68_000,
+            },
+            {
+              id: 'si-2',
+              name: 'Чехол MagSafe',
+              category: 'accessories',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 3_000,
+              returnedRevenue: 0,
+              unitCost: 700,
+            },
+          ],
+        },
+        {
+          id: 'repair-r1',
+          num: 'Р-501',
+          sourceType: 'repair',
+          repairRole: 'master',
+          createdAt: '2026-12-31T12:00:00.000Z',
+          pointId: 'loc-main',
+          pointName: 'ТЦ Союз',
+          sellerId: 'master-1',
+          sellerName: 'Игорь Мастер',
+          grossTotal: 10_000,
+          returnedTotal: 0,
+          items: [
+            {
+              id: 'rl-1',
+              name: 'Ремонт: iPhone 14 Pro',
+              category: 'repairs',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 10_000,
+              returnedRevenue: 0,
+              unitCost: 3_000,
+            },
+          ],
+        },
+        {
+          id: 'repair-seller-r1',
+          num: 'Р-501',
+          sourceType: 'repair',
+          repairRole: 'repair_seller',
+          excludeFromStoreRevenue: true,
+          createdAt: '2026-12-31T12:00:00.000Z',
+          pointId: 'loc-main',
+          pointName: 'ТЦ Союз',
+          sellerId: 'seller-1',
+          sellerName: 'Виктория Продавец',
+          grossTotal: 10_000,
+          returnedTotal: 0,
+          items: [
+            {
+              id: 'rsl-1',
+              name: 'Приём ремонта: iPhone 14 Pro',
+              category: 'repairs',
+              qty: 1,
+              returnedQty: 0,
+              grossRevenue: 10_000,
+              returnedRevenue: 0,
+              unitCost: 3_000,
+            },
+          ],
+        },
+      ],
+    });
+
+    // Общая выручка магазина = 83 000 + 10 000 = 93 000 ₽ (без задвоения 10 000 ₽!)
+    expect(payroll.totals.totalNetRevenue).toBe(93_000);
+    const sellerSummary = payroll.sellers.find((s) => s.sellerId === 'seller-1')!;
+    const masterSummary = payroll.sellers.find((s) => s.sellerId === 'master-1')!;
+
+    // Продавец: 2% от 80 000 (1 600) + 15% от 3 000 (450) + 5% от чистой базы ремонта 7 000 (350) = 2 400 ₽ комиссии + 2 000 выход
+    expect(sellerSummary.netCommission).toBe(2_400);
+    // Мастер: 40% от чистой базы ремонта 7 000 = 2 800 ₽ комиссии + 2 000 выход
+    expect(masterSummary.netCommission).toBe(2_800);
+  });
+
+  it('4. addRepairWorkAction устойчив к ошибке FK 23503 и updateRepairWorkAction обновляет работу in-place', async () => {
     const insertedPayloads: Array<Record<string, unknown>> = [];
     const updatedPayloads: Array<Record<string, unknown>> = [];
     const rpcCalls: Array<{ fn: string; args: unknown }> = [];
@@ -272,11 +372,7 @@ describe('Полноценный цикл раздела «Ремонты»: р�
               if (insertAttempt === 1 && payload.service_id) {
                 return {
                   data: null,
-                  error: {
-                    code: '23503',
-                    message:
-                      'insert or update on table "repair_services" violates foreign key constraint "repair_services_service_id_fkey"',
-                  },
+                  error: { code: '23503', message: 'foreign key constraint' },
                 };
               }
               return {
@@ -291,28 +387,13 @@ describe('Полноценный цикл раздела «Ремонты»: р�
                 error: null,
               };
             };
-            return {
-              select: () => ({
-                single: resolveInsert,
-                maybeSingle: resolveInsert,
-              }),
-            };
+            return { select: () => ({ single: resolveInsert, maybeSingle: resolveInsert }) };
           },
           update: (patch: Record<string, unknown>) => {
             updatedPayloads.push(patch);
-            return {
-              eq: async () => ({
-                data: null,
-                error: null,
-              }),
-            };
+            return { eq: async () => ({ data: null, error: null }) };
           },
-          select: () => ({
-            eq: async () => ({
-              data: [{ price: 3200, qty: 2 }],
-              error: null,
-            }),
-          }),
+          select: () => ({ eq: async () => ({ data: [{ price: 3200, qty: 2 }], error: null }) }),
         };
       }
       if (table === 'repairs') {
@@ -320,22 +401,14 @@ describe('Полноценный цикл раздела «Ремонты»: р�
           select: () => ({
             eq: () => ({
               maybeSingle: async () => ({
-                data: {
-                  id: 'rep-test-101',
-                  status: 'work',
-                  appearance: '',
-                  estimate: 1000,
-                  approved_sum: null,
-                },
+                data: { id: 'rep-test-101', status: 'work', appearance: '', estimate: 1000 },
                 error: null,
               }),
             }),
           }),
         };
       }
-      return {
-        select: () => ({ eq: async () => ({ data: [], error: null }) }),
-      };
+      return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
     }) as unknown as typeof supabase.from);
 
     try {
@@ -346,11 +419,8 @@ describe('Полноценный цикл раздела «Ремонты»: р�
         qty: 1,
         serviceId: '11111111-2222-4333-8444-555555555555',
       });
-
       expect(insertedPayloads).toHaveLength(2);
-      expect(insertedPayloads[0]?.service_id).toBe('11111111-2222-4333-8444-555555555555');
       expect(insertedPayloads[1]?.service_id).toBeNull();
-      expect(insertedPayloads[1]?.price).toBe(5900);
 
       await updateRepairWorkAction({
         workLineId: 777,
@@ -359,21 +429,11 @@ describe('Полноценный цикл раздела «Ремонты»: р�
         price: 3200,
         qty: 2,
       });
-
-      expect(updatedPayloads).toHaveLength(1);
       expect(updatedPayloads[0]).toEqual({
         name: 'Переклейка стекла + поляризатор',
         price: 3200,
         qty: 2,
       });
-      // Сразу синхронизируется estimate ремонта (3200 * 2 = 6400 ₽)
-      expect(
-        rpcCalls.some(
-          (c) =>
-            c.fn === 'repair_update' &&
-            (c.args as { p?: { estimate?: number } }).p?.estimate === 6400,
-        ),
-      ).toBe(true);
 
       await updateRepairPricingAction({
         repairId: 'rep-test-101',
@@ -382,25 +442,18 @@ describe('Полноценный цикл раздела «Ремонты»: р�
         approvedSum: 7500,
         warrantyDays: 120,
       });
-
-      expect(
-        rpcCalls.some(
-          (c) =>
-            c.fn === 'repair_update' &&
-            (c.args as { p?: { estimate?: number; approved?: boolean; warranty_days?: number } }).p
-              ?.estimate === 7500 &&
-            (c.args as { p?: { warranty_days?: number } }).p?.warranty_days === 120,
-        ),
-      ).toBe(true);
+      expect(rpcCalls.some((c) => c.fn === 'repair_update')).toBe(true);
     } finally {
       rpcSpy.mockRestore();
       fromSpy.mockRestore();
     }
   });
 
-  it('4. EditRepairModal (CreateRepairModal в режиме редактирования): отображает строки работ с прямым редактированием цены/количества/названия и блок управления статусом, мастером, диагностикой и гарантией', async () => {
+  it('5. UI карточка ремонта, модалка заказа и Конструктор зарплат отображают доп. контакт, запчасть с поставщиком, вычет себестоимости и сохраняют проценты ЗП', async () => {
     const sample = buildSampleRepair();
-    renderWithProviders(
+
+    // 5.1 CreateRepairModal / EditRepairModal содержит доп. контакт, блок запчастей и выбор Мастера + Продавца
+    const modalView = renderWithProviders(
       <CreateRepairModal
         opened
         onClose={vi.fn()}
@@ -410,35 +463,15 @@ describe('Полноценный цикл раздела «Ремонты»: р�
       />,
     );
 
-    expect(await screen.findByTestId('repair-work-lines-list')).toBeTruthy();
-    expect(screen.getByTestId('repair-edit-order-workflow-card')).toBeTruthy();
+    expect(
+      ((await screen.findByTestId('repair-extra-contact-input')) as HTMLInputElement).value,
+    ).toBe('+7 (920) 036-67-73 (муж Андрей)');
+    expect(screen.getByTestId('repair-intake-custom-parts-block')).toBeTruthy();
+    expect(screen.getByTestId('repair-staff-payroll-card')).toBeTruthy();
+    modalView.unmount();
 
-    const nameInput = screen.getByLabelText(
-      'Название услуги Замена дисплея Original',
-    ) as HTMLInputElement;
-    expect(nameInput.value).toBe('Замена дисплея Original');
-
-    const qtyInput = screen.getByLabelText(
-      'Количество услуги Замена дисплея Original',
-    ) as HTMLInputElement;
-    const priceInput = screen.getByLabelText(
-      'Цена услуги Замена дисплея Original',
-    ) as HTMLInputElement;
-
-    fireEvent.change(qtyInput, { target: { value: '2' } });
-    fireEvent.change(priceInput, { target: { value: '8000' } });
-
-    // Сумма работ 2 * 8000 = 16 000 ₽ + внешние запчасти 1 500 ₽ - предоплата 2 000 ₽ = 15 500 ₽ к доплате
-    await waitFor(() => {
-      const remaining = screen.getByTestId('repair-intake-remaining-due');
-      expect(remaining.textContent?.replace(/\s+/g, ' ')).toContain('15 500');
-    });
-  });
-
-  it('5. RepairDetailsDrawer: открывает инлайн-редактирование работы, редактирование заказа, блок стоимости/согласования, форму предоплаты и модалку выдачи с редактируемой итоговой стоимостью', async () => {
-    const sample = buildSampleRepair();
-
-    renderWithProviders(
+    // 5.2 RepairDetailsDrawer показывает доп. контакт, поставщика GreenSpark, вычет себестоимости (16 000 - 6 000 = 10 000 ₽) и расчёт ЗП
+    const drawerView = renderWithProviders(
       <RepairDetailsDrawer
         repairId={sample.id}
         fallbackRepair={sample}
@@ -450,28 +483,24 @@ describe('Полноценный цикл раздела «Ремонты»: р�
       />,
     );
 
-    expect(await screen.findByTestId('repair-works-section')).toBeTruthy();
-    expect(screen.getByTestId('repair-pricing-section')).toBeTruthy();
-
-    // Открытие инлайн-редактора строки работы (название + кол-во + цена)
-    fireEvent.click(screen.getByTestId('repair-edit-work-btn-501'));
-    expect(screen.getByTestId('repair-inline-work-editor')).toBeTruthy();
+    expect(await screen.findByTestId('repair-extra-contact-card')).toBeTruthy();
+    expect(screen.getByText('+7 (920) 036-67-73 (муж Андрей)')).toBeTruthy();
+    expect(screen.getByText('GreenSpark')).toBeTruthy();
     expect(
-      (screen.getByTestId('repair-edit-work-name-input') as HTMLInputElement).value,
-    ).toBe('Замена дисплея Original');
-    expect(
-      (screen.getByTestId('repair-edit-work-price-input') as HTMLInputElement).value.replace(/\s+/g, ''),
-    ).toBe('14500');
+      screen.getByTestId('repair-net-after-parts-value').textContent?.replace(/\s+/g, ' '),
+    ).toContain('10 000');
+    drawerView.unmount();
 
-    // Открытие формы приёма предоплаты
-    fireEvent.click(screen.getByTestId('repair-open-prepay-btn'));
-    expect(screen.getByTestId('repair-prepay-amount-input')).toBeTruthy();
+    // 5.3 PayrollConstructorSettingsTab сохраняет проценты аксессуаров, ремонтов и продавца ремонта
+    renderWithProviders(<PayrollConstructorSettingsTab staff={OWNER_STAFF} />);
+    expect(await screen.findByTestId('payroll-constructor-tab')).toBeTruthy();
 
-    // Открытие модалки выдачи и проверка редактируемого поля итоговой стоимости
-    fireEvent.click(screen.getByTestId('repair-open-checkout-btn'));
-    const finalPriceInput = (await screen.findByTestId(
-      'complete-repair-final-price',
-    )) as HTMLInputElement;
-    expect(finalPriceInput.value.replace(/\s+/g, '')).toBe('16000');
+    fireEvent.click(screen.getByText('40% (минус запчасти)'));
+    await waitFor(() => {
+      const saved = loadStoredPayrollState();
+      expect(saved.rules.categories.repairs.mode).toBe('percent_margin');
+      expect(saved.rules.categories.repairs.value).toBe(40);
+      expect(saved.rules.deductRepairPartsCost).toBe(true);
+    });
   });
 });

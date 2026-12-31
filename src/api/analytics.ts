@@ -12,6 +12,7 @@ import type {
   PayrollShiftInput,
 } from '../services/analytics/calculatePayroll';
 import type { PayrollCategoryKey } from '../services/analytics/payrollRules';
+import { parseAppearanceField } from '../services/repairs/repairIntakeCodec';
 import { fromKopeks, toKopeks } from '../utils/format';
 import { getDaysInStock, type StockAgeStatus } from '../utils/stockAge';
 import {
@@ -315,6 +316,8 @@ interface RawRepairDoneRow {
   pointId: string | null;
   masterId: string | null;
   masterName: string;
+  intakeSellerId: string | null;
+  intakeSellerName: string;
   device: string;
   revenue: number;
   partsCost: number;
@@ -963,7 +966,7 @@ async function fetchAnalyticsRaw(params: {
         supabase
           .from('repairs')
           .select(
-            'id,num,point_id,status,master_id,master,device,final_price,approved_sum,estimate,closed_at,created_at',
+            'id,num,point_id,status,master_id,master,device,appearance,final_price,approved_sum,estimate,closed_at,created_at',
           )
           .eq('status', 'done')
           .gte('created_at', lookbackIso)
@@ -975,7 +978,7 @@ async function fetchAnalyticsRaw(params: {
         supabase
           .from('repairs')
           .select(
-            'id,num,point_id,status,master,device,final_price,approved_sum,estimate,closed_at,created_at',
+            'id,num,point_id,status,master,device,appearance,final_price,approved_sum,estimate,closed_at,created_at',
           )
           .eq('status', 'done')
           .gte('created_at', lookbackIso)
@@ -1223,16 +1226,41 @@ async function fetchAnalyticsRaw(params: {
   if (params.allowCost && repairIds.length > 0) {
     const partsRes = await supabase
       .from('repair_parts')
-      .select('id,repair_id,qty,returned')
+      .select('id,repair_id,product_id,qty,returned')
       .in('repair_id', repairIds.slice(0, 250))
       .then(
         (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
         () => [] as Array<Record<string, unknown>>,
       );
+    const missingProdIds = Array.from(
+      new Set(
+        partsRes
+          .filter((rp) => !rp.returned && !repairPartCostMap.has(String(rp.id ?? '')) && rp.product_id)
+          .map((rp) => String(rp.product_id)),
+      ),
+    );
+    const fallbackProdCost = new Map<string, number>();
+    if (missingProdIds.length > 0) {
+      const prodRows = await supabase
+        .from('products')
+        .select('id,cost')
+        .in('id', missingProdIds)
+        .then(
+          (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
+          () => [] as Array<Record<string, unknown>>,
+        );
+      for (const pr of prodRows) {
+        if (pr.cost != null) {
+          fallbackProdCost.set(String(pr.id ?? ''), Math.max(0, Number(pr.cost) || 0));
+        }
+      }
+    }
     for (const rp of partsRes) {
       if (rp.returned) continue;
       const repId = String(rp.repair_id ?? '');
-      const partCost = repairPartCostMap.get(String(rp.id ?? '')) ?? 0;
+      const partCost =
+        repairPartCostMap.get(String(rp.id ?? '')) ??
+        (rp.product_id ? (fallbackProdCost.get(String(rp.product_id)) ?? 0) : 0);
       const qty = Math.max(1, Number(rp.qty ?? 1));
       repairPartsCostByRepairId.set(
         repId,
@@ -1247,15 +1275,22 @@ async function fetchAnalyticsRaw(params: {
     const approvedSum = r.approved_sum != null ? Number(r.approved_sum) : 0;
     const estimate = Number(r.estimate ?? 0);
     const revenue = finalPrice > 0 ? finalPrice : approvedSum > 0 ? approvedSum : estimate;
+    const parsedApp = parseAppearanceField(String(r.appearance ?? ''));
+    const whPartsCost = repairPartsCostByRepairId.get(id) ?? 0;
+    const totalPartsCost = params.allowCost
+      ? fromKopeks(toKopeks(whPartsCost) + toKopeks(parsedApp.customPartsPurchaseCost))
+      : 0;
     return {
       id,
       num: String(r.num ?? ''),
       pointId: r.point_id ? String(r.point_id) : null,
       masterId: r.master_id ? String(r.master_id) : null,
       masterName: String(r.master ?? '').trim(),
+      intakeSellerId: parsedApp.sellerId,
+      intakeSellerName: parsedApp.sellerName,
       device: String(r.device ?? '').trim(),
       revenue: Math.max(0, revenue),
-      partsCost: repairPartsCostByRepairId.get(id) ?? 0,
+      partsCost: totalPartsCost,
       closedAt: String(r.closed_at || r.created_at || ''),
     };
   });
@@ -2365,6 +2400,7 @@ export function useAnalyticsData({
               id: `repair-${rep.id}`,
               num: rep.num ? `Р-${rep.num}` : rep.id.slice(0, 8).toUpperCase(),
               sourceType: 'repair',
+              repairRole: 'master',
               createdAt: rep.closedAt,
               pointId: rep.pointId,
               pointName: repPointName,
@@ -2388,6 +2424,46 @@ export function useAnalyticsData({
                 },
               ],
             });
+
+            if (rep.intakeSellerId) {
+              const intakeId = rep.intakeSellerId;
+              const intakeName =
+                raw.staffNames[intakeId] || rep.intakeSellerName || 'Продавец';
+              const isIntakeOwner =
+                Boolean(raw.staffOwnerFlags[intakeId]) ||
+                intakeName.trim().toLowerCase() === 'владелец';
+              payrollReceipts.push({
+                id: `repair-seller-${rep.id}`,
+                num: rep.num ? `Р-${rep.num}` : rep.id.slice(0, 8).toUpperCase(),
+                sourceType: 'repair',
+                repairRole: 'repair_seller',
+                excludeFromStoreRevenue: true,
+                createdAt: rep.closedAt,
+                pointId: rep.pointId,
+                pointName: repPointName,
+                shiftId: null,
+                sellerId: intakeId,
+                sellerName: intakeName,
+                isOwnerAccount: isIntakeOwner,
+                grossTotal: rep.revenue,
+                returnedTotal: 0,
+                items: [
+                  {
+                    id: `repair-seller-line-${rep.id}`,
+                    name: rep.device
+                      ? `Приём ремонта: ${rep.device}`
+                      : `Приём ремонта №${rep.num}`,
+                    serial: '',
+                    category: 'repairs',
+                    qty: 1,
+                    returnedQty: 0,
+                    grossRevenue: rep.revenue,
+                    returnedRevenue: 0,
+                    unitCost: showCost ? rep.partsCost : null,
+                  },
+                ],
+              });
+            }
           }
         }
       }

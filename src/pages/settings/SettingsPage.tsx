@@ -4,6 +4,7 @@ import {
   Activity,
   BellRing,
   Building2,
+  Coins,
   DatabaseBackup,
   Globe,
   Layers,
@@ -21,6 +22,7 @@ import { FlagsAndDiagnosticsTab } from './FlagsAndDiagnosticsTab';
 import { LocationsSettingsTab } from './LocationsSettingsTab';
 import { MarketingExportSettingsTab } from './MarketingExportSettingsTab';
 import { ModuleBuilderSettingsTab } from './ModuleBuilderSettingsTab';
+import { PayrollConstructorSettingsTab } from './PayrollConstructorSettingsTab';
 import { StaffSettingsTab } from './StaffSettingsTab';
 import { TelegramAlertsSettingsTab } from './TelegramAlertsSettingsTab';
 import { WooCommerceSettingsTab } from './WooCommerceSettingsTab';
@@ -99,6 +101,15 @@ export function SettingsPage({
                 Сотрудники и роли
               </Tabs.Tab>
             )}
+            {perms.canManageSettings && (
+              <Tabs.Tab
+                value="payroll"
+                leftSection={<Coins size={15} />}
+                data-testid="settings-tab-payroll"
+              >
+                Конструктор зарплат
+              </Tabs.Tab>
+            )}
             <Tabs.Tab value="workstation" leftSection={<Printer size={15} />}>
               Касса, принтеры и рабочее место
             </Tabs.Tab>
@@ -153,6 +164,12 @@ export function SettingsPage({
         {perms.canManageSettings && (
           <Tabs.Panel value="staff">
             <StaffSettingsTab staff={staff} stores={stores} />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && (
+          <Tabs.Panel value="payroll">
+            <PayrollConstructorSettingsTab staff={staff} />
           </Tabs.Panel>
         )}
 

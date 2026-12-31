@@ -15,7 +15,8 @@ export type CloudUiConfigSlot =
   | 'telegram_alerts'
   | 'warranty_defaults'
   | 'payroll_rules'
-  | 'analytics_settings';
+  | 'analytics_settings'
+  | 'repair_suppliers';
 
 export interface CloudServiceMetaEntry {
   category?: string;
@@ -53,6 +54,10 @@ const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
   warranty_defaults: {
     storageKey: 'crm_warranty_defaults',
     eventName: 'crm-warranty-defaults-updated',
+  },
+  repair_suppliers: {
+    storageKey: 'crm_repair_suppliers_v1',
+    eventName: 'crm-repair-suppliers-updated',
   },
   payroll_rules: {
     storageKey: 'crm_payroll_rules_v1',

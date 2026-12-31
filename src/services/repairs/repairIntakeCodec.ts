@@ -1,4 +1,5 @@
-import type { RepairRecord } from '../../api/types';
+import type { RepairCustomPartLine, RepairRecord } from '../../api/types';
+import { pushCloudUiSetting } from '../cloudConfigSync';
 import { fromKopeks, toKopeks } from '../../utils/format';
 
 export interface RepairFaultGroup {
@@ -382,15 +383,128 @@ export function serializeDevicePassField(params: {
  * Сериализация и парсинг поля `appearance` (первичный осмотр, статус FMI, оценка запчастей,
  * предоплата и пресет срока готовности) в чисто читаемый русский текст без изменения схемы БД.
  */
+export const REPAIR_SUPPLIERS_STORAGE_KEY = 'crm_repair_suppliers_v1';
+
+export const DEFAULT_REPAIR_SUPPLIERS: readonly string[] = [
+  'GreenSpark',
+  'Профи (Sirius)',
+  'Moba',
+  'Таганский ряд',
+  'Донор / Разбор',
+] as const;
+
+export function loadSavedRepairSuppliers(): string[] {
+  if (typeof window === 'undefined') return [...DEFAULT_REPAIR_SUPPLIERS];
+  try {
+    const raw = window.localStorage.getItem(REPAIR_SUPPLIERS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_REPAIR_SUPPLIERS];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_REPAIR_SUPPLIERS];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of [...parsed, ...DEFAULT_REPAIR_SUPPLIERS]) {
+      const clean = String(item ?? '').trim();
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      seen.add(clean.toLowerCase());
+      list.push(clean);
+    }
+    return list;
+  } catch {
+    return [...DEFAULT_REPAIR_SUPPLIERS];
+  }
+}
+
+export function rememberRepairSupplier(name: string): string[] {
+  const clean = String(name ?? '').trim();
+  const current = loadSavedRepairSuppliers();
+  if (!clean) return current;
+  if (current.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+    return current;
+  }
+  const next = [clean, ...current].slice(0, 100);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(REPAIR_SUPPLIERS_STORAGE_KEY, JSON.stringify(next));
+      pushCloudUiSetting('repair_suppliers', next);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function sanitizeCustomPartLines(
+  raw: readonly RepairCustomPartLine[] | unknown,
+): RepairCustomPartLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RepairCustomPartLine[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = String(rec.name ?? '').trim();
+    if (!name) continue;
+    const id = String(rec.id ?? '').trim() || `cp-${i + 1}`;
+    const supplier = String(rec.supplier ?? '').trim();
+    const cost = fromKopeks(Math.max(0, toKopeks(Number(rec.cost) || 0)));
+    const clientPrice = fromKopeks(Math.max(0, toKopeks(Number(rec.clientPrice) || 0)));
+    const qty = Math.max(1, Math.min(999, Math.round(Number(rec.qty) || 1)));
+    out.push({ id, name, supplier, cost, clientPrice, qty });
+  }
+  return out;
+}
+
+export function sumCustomPartsPurchaseCostRub(parts: readonly RepairCustomPartLine[]): number {
+  const k = parts.reduce(
+    (acc, p) => acc + Math.max(0, toKopeks(p.cost)) * Math.max(1, Number(p.qty) || 1),
+    0,
+  );
+  return fromKopeks(k);
+}
+
+export function sumCustomPartsClientPriceRub(parts: readonly RepairCustomPartLine[]): number {
+  const k = parts.reduce(
+    (acc, p) => acc + Math.max(0, toKopeks(p.clientPrice)) * Math.max(1, Number(p.qty) || 1),
+    0,
+  );
+  return fromKopeks(k);
+}
+
+interface InternalRepairMetaPayload {
+  ec?: string;
+  sid?: string;
+  sn?: string;
+  cp?: Array<{
+    i: string;
+    n: string;
+    s?: string;
+    c: number;
+    p?: number;
+    q?: number;
+  }>;
+}
+
 export interface ParsedAppearanceField {
   conditionChips: RepairConditionChip[];
   customAppearanceNote: string;
   fmiDisabled: boolean;
+  /** Сумма внешних запчастей для счёта клиента (₽) */
   partsCost: number;
+  /** Закупочная себестоимость произвольных запчастей (₽) — вычитается из стоимости ремонта */
+  customPartsPurchaseCost: number;
+  /** Дополнительная цена произвольных запчастей для клиента (₽) */
+  customPartsClientPrice: number;
+  /** Список произвольно добавленных запчастей с поставщиком и себестоимостью */
+  customParts: RepairCustomPartLine[];
+  /** Дополнительный контакт клиента (второй телефон, контакт родственника, @telegram) */
+  extraContact: string;
+  /** Продавец / приёмщик, оформивший ремонт (для начисления % в ЗП) */
+  sellerId: string | null;
+  sellerName: string;
   prepayment: number;
   duePresetLabel: string;
   hasNoPowerInspection: boolean;
-  /** Чистая строка осмотра для UI и печатного акта без внутренних финансовых тегов */
+  /** Чистая строка осмотра для UI и печатного акта без внутренних финансовых тегов и себестоимости */
   cleanAppearanceSummary: string;
 }
 
@@ -398,6 +512,8 @@ const FMI_TAG_RE = /\[\s*FMI\s*:\s*отключ[её]н\s*\]/giu;
 const PARTS_TAG_RE = /\[\s*Запчасти\s*:\s*([\d\s]+(?:[.,]\d{1,2})?)\s*₽?\s*\]/iu;
 const PREPAY_TAG_RE = /\[\s*Предоплата\s*:\s*([\d\s]+(?:[.,]\d{1,2})?)\s*₽?\s*\]/iu;
 const DUE_PRESET_TAG_RE = /\[\s*Срок\s*:\s*([^\]]+?)\s*\]/iu;
+const EXTRA_CONTACT_TAG_RE = /\[\s*Доп\.?\s*контакт\s*:\s*([^\]]+?)\s*\]/iu;
+const META_COMMENT_RE = /<!--icase-rp:([\s\S]*?)-->/iu;
 
 function parseMoneyTagAmount(rawNum: string | undefined): number {
   if (!rawNum) return 0;
@@ -418,6 +534,12 @@ export function parseAppearanceField(
       customAppearanceNote: '',
       fmiDisabled: false,
       partsCost: 0,
+      customPartsPurchaseCost: 0,
+      customPartsClientPrice: 0,
+      customParts: [],
+      extraContact: '',
+      sellerId: null,
+      sellerName: '',
       prepayment: 0,
       duePresetLabel: '',
       hasNoPowerInspection: false,
@@ -427,11 +549,51 @@ export function parseAppearanceField(
 
   const condMap = buildConditionChipMap(extraConditionChips);
 
+  let metaExtraContact = '';
+  let sellerId: string | null = null;
+  let sellerName = '';
+  let customParts: RepairCustomPartLine[] = [];
+
+  const metaMatch = original.match(META_COMMENT_RE);
+  if (metaMatch?.[1]) {
+    try {
+      const parsedMeta = JSON.parse(metaMatch[1]) as InternalRepairMetaPayload;
+      if (parsedMeta && typeof parsedMeta === 'object') {
+        if (typeof parsedMeta.ec === 'string') metaExtraContact = parsedMeta.ec.trim();
+        if (typeof parsedMeta.sid === 'string' && parsedMeta.sid.trim()) {
+          sellerId = parsedMeta.sid.trim();
+        }
+        if (typeof parsedMeta.sn === 'string') sellerName = parsedMeta.sn.trim();
+        if (Array.isArray(parsedMeta.cp)) {
+          customParts = sanitizeCustomPartLines(
+            parsedMeta.cp.map((entry, idx) => ({
+              id: entry.i || `cp-${idx + 1}`,
+              name: entry.n || '',
+              supplier: entry.s || '',
+              cost: Number(entry.c) || 0,
+              clientPrice: Number(entry.p) || 0,
+              qty: Number(entry.q) || 1,
+            })),
+          );
+        }
+      }
+    } catch {
+      // ignore malformed comment tag
+    }
+  }
+
+  const legacyContactMatch = original.match(EXTRA_CONTACT_TAG_RE);
+  const extraContact = metaExtraContact || (legacyContactMatch?.[1]?.trim() ?? '');
+
   const fmiDisabled = FMI_TAG_RE.test(original);
   FMI_TAG_RE.lastIndex = 0;
 
   const partsMatch = original.match(PARTS_TAG_RE);
-  const partsCost = parseMoneyTagAmount(partsMatch?.[1]);
+  const tagPartsCost = parseMoneyTagAmount(partsMatch?.[1]);
+
+  const customPartsPurchaseCost = sumCustomPartsPurchaseCostRub(customParts);
+  const customPartsClientPrice = sumCustomPartsClientPriceRub(customParts);
+  const partsCost = fromKopeks(toKopeks(tagPartsCost) + toKopeks(customPartsClientPrice));
 
   const prepayMatch = original.match(PREPAY_TAG_RE);
   const prepayment = parseMoneyTagAmount(prepayMatch?.[1]);
@@ -440,16 +602,18 @@ export function parseAppearanceField(
   const duePresetLabel = dueMatch?.[1]?.trim() ?? '';
 
   const stripped = original
+    .replace(/<!--icase-rp:[\s\S]*?-->/giu, '')
     .replace(FMI_TAG_RE, '')
     .replace(/\s*\[\s*Запчасти\s*:[^\]]*\]/giu, '')
     .replace(/\s*\[\s*Предоплата\s*:[^\]]*\]/giu, '')
     .replace(/\s*\[\s*Срок\s*:[^\]]*\]/giu, '')
+    .replace(/\s*\[\s*Доп\.?\s*контакт\s*:[^\]]*\]/giu, '')
     .trim();
 
   const segments = splitSemicolonSegments(stripped);
   const conditionChips: string[] = [];
   const seen = new Set<string>();
-  const customParts: string[] = [];
+  const customNotesList: string[] = [];
 
   for (const seg of segments) {
     const matched = condMap.get(seg.toLowerCase());
@@ -459,7 +623,7 @@ export function parseAppearanceField(
         conditionChips.push(matched);
       }
     } else {
-      customParts.push(seg);
+      customNotesList.push(seg);
     }
   }
 
@@ -467,12 +631,18 @@ export function parseAppearanceField(
     seen.has(NO_POWER_CONDITION_CHIP) ||
     /проверка\s+функций\s+невозможн|не\s+включаетс/iu.test(stripped);
 
-  const cleanSegments = [...conditionChips, ...customParts];
+  const cleanSegments = [...conditionChips, ...customNotesList];
   return {
     conditionChips,
-    customAppearanceNote: customParts.join('; '),
+    customAppearanceNote: customNotesList.join('; '),
     fmiDisabled,
     partsCost,
+    customPartsPurchaseCost,
+    customPartsClientPrice,
+    customParts,
+    extraContact,
+    sellerId,
+    sellerName,
     prepayment,
     duePresetLabel,
     hasNoPowerInspection,
@@ -483,11 +653,20 @@ export function parseAppearanceField(
 export function serializeAppearanceField(params: {
   conditionChips: readonly string[];
   customAppearanceNote?: string | null;
+  /** Алиас manualNotes для обратной совместимости вызовов */
+  manualNotes?: string | null;
   fmiDisabled?: boolean;
   partsCost?: number;
+  customParts?: readonly RepairCustomPartLine[];
+  extraContact?: string | null;
+  sellerId?: string | null;
+  sellerName?: string | null;
   prepayment?: number;
   duePresetLabel?: string | null;
   extraConditionChips?: readonly string[];
+  passcode?: string;
+  workSummary?: string;
+  isDiagnosticPricing?: boolean;
 }): string {
   const condMap = buildConditionChipMap(params.extraConditionChips);
   const chips: string[] = [];
@@ -502,21 +681,34 @@ export function serializeAppearanceField(params: {
     }
   }
 
-  const customNotes = splitSemicolonSegments(params.customAppearanceNote).filter((seg) => {
+  const noteSource =
+    params.customAppearanceNote !== undefined ? params.customAppearanceNote : params.manualNotes;
+  const customNotes = splitSemicolonSegments(noteSource).filter((seg) => {
     const matched = condMap.get(seg.toLowerCase());
     return !matched || !seen.has(matched);
   });
 
-  const partsRub = fromKopeks(Math.max(0, toKopeks(Number(params.partsCost) || 0)));
+  const cleanCustomParts = sanitizeCustomPartLines(params.customParts);
+  const customClientPriceRub = sumCustomPartsClientPriceRub(cleanCustomParts);
+  const rawPartsRub = fromKopeks(Math.max(0, toKopeks(Number(params.partsCost) || 0)));
+  // Чтобы не задваивать клиентскую цену произвольных запчастей, в теге [Запчасти: X ₽] храним только разницу сверх customPartsClientPrice
+  const tagPartsRub =
+    cleanCustomParts.length > 0
+      ? fromKopeks(Math.max(0, toKopeks(rawPartsRub) - toKopeks(customClientPriceRub)))
+      : rawPartsRub;
+
   const prepayRub = fromKopeks(Math.max(0, toKopeks(Number(params.prepayment) || 0)));
   const duePreset = String(params.duePresetLabel ?? '').trim();
+  const cleanExtraContact = String(params.extraContact ?? '').trim();
+  const cleanSellerId = String(params.sellerId ?? '').trim();
+  const cleanSellerName = String(params.sellerName ?? '').trim();
 
   const metaTags: string[] = [];
   if (params.fmiDisabled) {
     metaTags.push('[FMI: отключён]');
   }
-  if (partsRub > 0) {
-    metaTags.push(`[Запчасти: ${partsRub} ₽]`);
+  if (tagPartsRub > 0) {
+    metaTags.push(`[Запчасти: ${tagPartsRub} ₽]`);
   }
   if (prepayRub > 0) {
     metaTags.push(`[Предоплата: ${prepayRub} ₽]`);
@@ -525,7 +717,28 @@ export function serializeAppearanceField(params: {
     metaTags.push(`[Срок: ${duePreset}]`);
   }
 
-  return [...chips, ...customNotes, ...metaTags].join('; ');
+  const baseText = [...chips, ...customNotes, ...metaTags].join('; ');
+
+  const metaPayload: InternalRepairMetaPayload = {};
+  if (cleanExtraContact) metaPayload.ec = cleanExtraContact;
+  if (cleanSellerId) metaPayload.sid = cleanSellerId;
+  if (cleanSellerName) metaPayload.sn = cleanSellerName;
+  if (cleanCustomParts.length > 0) {
+    metaPayload.cp = cleanCustomParts.map((cp) => ({
+      i: cp.id,
+      n: cp.name,
+      ...(cp.supplier ? { s: cp.supplier } : {}),
+      c: cp.cost,
+      ...(cp.clientPrice > 0 ? { p: cp.clientPrice } : {}),
+      ...(cp.qty !== 1 ? { q: cp.qty } : {}),
+    }));
+  }
+
+  if (Object.keys(metaPayload).length === 0) {
+    return baseText;
+  }
+  const serializedMeta = `<!--icase-rp:${JSON.stringify(metaPayload)}-->`;
+  return baseText ? `${baseText} ${serializedMeta}` : serializedMeta;
 }
 
 /**
@@ -638,10 +851,18 @@ export interface ParsedRepairIntakeSnapshot {
   fmiDisabled: boolean;
   passcode: string;
   passcodeNotProvided: boolean;
+  extraContact: string;
+  sellerId: string | null;
+  sellerName: string;
+  customParts: RepairCustomPartLine[];
+  customPartsPurchaseCostRub: number;
+  warehousePartsPurchaseCostRub: number;
+  totalPartsPurchaseCostRub: number;
   servicesSumRub: number;
   partsCostRub: number;
   prepaymentRub: number;
   totalEstimateRub: number;
+  netMarginEstimateRub: number;
   remainingDueRub: number;
   duePresetLabel: string;
 }
@@ -676,12 +897,22 @@ export function parseRepairRecordToIntakeSnapshot(
     (acc, s) => acc + toKopeks(s.price) * (Number(s.qty) || 1),
     0,
   );
-  const dbPartsK = (repair.parts ?? [])
-    .filter((p) => !p.returned)
-    .reduce((acc, p) => acc + toKopeks(p.price) * (Number(p.qty) || 1), 0);
+  const activeDbParts = (repair.parts ?? []).filter((p) => !p.returned);
+  const dbPartsK = activeDbParts.reduce(
+    (acc, p) => acc + toKopeks(p.price) * (Number(p.qty) || 1),
+    0,
+  );
+  const warehousePartsPurchaseK = activeDbParts.reduce(
+    (acc, p) => acc + toKopeks(Number(p.cost ?? 0)) * (Number(p.qty) || 1),
+    0,
+  );
+  const warehousePartsPurchaseCostRub = fromKopeks(warehousePartsPurchaseK);
+  const totalPartsPurchaseCostRub = fromKopeks(
+    warehousePartsPurchaseK + toKopeks(app.customPartsPurchaseCost),
+  );
 
   const partsCostRub =
-    dbPartsK > 0 ? fromKopeks(dbPartsK) : app.partsCost;
+    dbPartsK > 0 ? fromKopeks(dbPartsK + toKopeks(app.customPartsClientPrice)) : app.partsCost;
 
   const rawEstimateK = Math.max(0, toKopeks(repair.estimate ?? 0));
   const servicesSumRub =
@@ -698,6 +929,10 @@ export function parseRepairRecordToIntakeSnapshot(
     prepayment: effectivePrepaymentRub,
   });
 
+  const netMarginEstimateRub = fromKopeks(
+    toKopeks(totals.totalEstimateRub) - toKopeks(totalPartsPurchaseCostRub),
+  );
+
   return {
     selectedFaultChips: prob.selectedChips,
     customProblemNotes: prob.customNotes,
@@ -711,10 +946,18 @@ export function parseRepairRecordToIntakeSnapshot(
     fmiDisabled: app.fmiDisabled,
     passcode: pass.passcode,
     passcodeNotProvided: pass.passcodeNotProvided,
+    extraContact: app.extraContact,
+    sellerId: app.sellerId,
+    sellerName: app.sellerName,
+    customParts: app.customParts,
+    customPartsPurchaseCostRub: app.customPartsPurchaseCost,
+    warehousePartsPurchaseCostRub,
+    totalPartsPurchaseCostRub,
     servicesSumRub: totals.servicesSumRub,
     partsCostRub: totals.partsCostRub,
     prepaymentRub: totals.prepaymentRub,
     totalEstimateRub: totals.totalEstimateRub,
+    netMarginEstimateRub,
     remainingDueRub: totals.remainingDueRub,
     duePresetLabel: app.duePresetLabel,
   };
