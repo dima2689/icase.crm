@@ -64,6 +64,11 @@ export function createCompleteRepairSchema(params: {
 }) {
   return z
     .object({
+      finalPrice: z.coerce
+        .number({ invalid_type_error: 'Укажите итоговую стоимость' })
+        .min(0, 'Итоговая стоимость не может быть отрицательной')
+        .max(99_999_999, 'Слишком большая сумма')
+        .default(params.baseTotal),
       discount: z.coerce
         .number({ invalid_type_error: 'Некорректная скидка' })
         .min(0, 'Скидка не может быть отрицательной')
@@ -77,29 +82,29 @@ export function createCompleteRepairSchema(params: {
     })
     .superRefine((data, ctx) => {
       const baseK = toKopeks(params.baseTotal);
-      const discK = toKopeks(data.discount);
+      const finalK = Math.max(0, toKopeks(data.finalPrice));
       const paidK = toKopeks(params.alreadyPaid);
 
-      if (!params.allowDiscount && discK > 0) {
+      if (!params.allowDiscount && baseK > 0 && finalK < baseK) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['discount'],
-          message: 'Скидку на ремонт оформляет управляющий или владелец',
+          path: ['finalPrice'],
+          message: 'Скидку ниже суммы работ оформляет управляющий или владелец',
         });
       }
 
-      if (discK > baseK) {
+      const netDueK = finalK - paidK;
+      const dueK = Math.max(0, netDueK);
+
+      if (netDueK < 0 && data.paymentMode === 'split') {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['discount'],
-          message: 'Скидка не может превышать стоимость ремонта',
+          path: ['paymentMode'],
+          message: 'Для возврата переплаты выберите один способ (наличные, карта или СБП)',
         });
       }
 
-      const finalK = Math.max(0, baseK - discK);
-      const dueK = Math.max(0, finalK - paidK);
-
-      if (data.paymentMode === 'split') {
+      if (data.paymentMode === 'split' && dueK > 0) {
         const splitK =
           toKopeks(data.splitCash) + toKopeks(data.splitCard) + toKopeks(data.splitSbp);
         if (splitK !== dueK) {

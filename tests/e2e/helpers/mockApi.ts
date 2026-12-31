@@ -887,34 +887,248 @@ export async function setupMockCrm(
           return;
         }
         case 'repair_create': {
+          const p = (payload.p && typeof payload.p === 'object'
+            ? (payload.p as Record<string, unknown>)
+            : payload) as Record<string, unknown>;
+          const repId = String(p.request_id ?? `rep-${Date.now()}`);
+          const repNum = `R-${String(502 + db.repairs.length)}`;
+          const masterId = p.master_id ? String(p.master_id) : null;
+          const staffRow = masterId ? db.staff.find((s) => s.id === masterId) : null;
           const rep = {
-            id: `rep-${Date.now()}`,
-            num: `R-${Date.now().toString().slice(-4)}`,
-            point_id: String(payload.p_point_id ?? 'loc-main'),
-            customer_id: String(payload.p_customer_id ?? 'cli-1'),
-            device: String(payload.p_device ?? 'iPhone'),
-            imei: String(payload.p_imei ?? ''),
-            problem: String(payload.p_problem ?? 'Диагностика'),
-            kit: String(payload.p_kit ?? 'Только устройство'),
-            appearance: String(payload.p_appearance ?? ''),
-            device_pass: '',
+            id: repId,
+            num: repNum,
+            point_id: String(p.point_id ?? payload.p_point_id ?? 'loc-main'),
+            customer_id: String(p.customer_id ?? payload.p_customer_id ?? 'cli-1'),
+            device: String(p.device ?? payload.p_device ?? 'iPhone'),
+            imei: String(p.imei ?? payload.p_imei ?? ''),
+            problem: String(p.problem ?? payload.p_problem ?? 'Диагностика'),
+            kit: String(p.kit ?? payload.p_kit ?? 'Только устройство'),
+            appearance: String(p.appearance ?? payload.p_appearance ?? ''),
+            device_pass: String(p.device_pass ?? ''),
             status: 'new',
-            master_id: null,
-            master: '',
+            master_id: masterId,
+            master: staffRow ? staffRow.full_name : '',
             diagnosis: '',
-            estimate: Number(payload.p_estimate ?? 0),
-            approved: false,
-            approved_sum: null,
+            estimate: Number(p.estimate ?? payload.p_estimate ?? 0),
+            approved: null as boolean | null,
+            approved_sum: null as number | null,
             final_price: 0,
-            due_date: String(payload.p_due_date ?? ''),
-            ready_at: null,
-            closed_at: null,
-            warranty_days: 90,
-            cancel_reason: null,
+            due_date: p.due_date ? String(p.due_date) : (payload.p_due_date ? String(payload.p_due_date) : ''),
+            ready_at: null as string | null,
+            closed_at: null as string | null,
+            warranty_days: p.warranty_days !== undefined ? Number(p.warranty_days) : 90,
+            cancel_reason: null as string | null,
             created_at: new Date().toISOString(),
           };
-          db.repairs.unshift(rep);
-          await fulfillJson(route, rep);
+          db.repairs.unshift(rep as unknown as (typeof db.repairs)[number]);
+          const prepay = Number(p.prepay ?? 0);
+          if (prepay > 0) {
+            db.cash_ops.unshift({
+              id: `cash-prepay-${Date.now()}`,
+              shift_id: db.shifts[0]?.id ?? 'shift-open-1',
+              point_id: rep.point_id,
+              type: 'prepay',
+              method: String(p.prepay_method ?? 'cash'),
+              amount: prepay,
+              category: 'Предоплата ремонта',
+              ref: rep.num,
+              note: `Предоплата по ремонту ${rep.num}`,
+              created_by: db.activeEmployee.id,
+              created_at: new Date().toISOString(),
+            } as unknown as (typeof db.cash_ops)[number]);
+          }
+          await fulfillJson(route, payload.p ? rep.id : rep);
+          return;
+        }
+        case 'repair_update': {
+          const repId = String(payload.p_id ?? '');
+          const p = ((payload.p && typeof payload.p === 'object' ? payload.p : {}) ?? {}) as Record<string, unknown>;
+          const target = db.repairs.find((r) => String(r.id) === repId) as Record<string, unknown> | undefined;
+          if (!target) {
+            await fulfillJson(route, { message: 'Ремонт не найден', code: 'P0002' }, 404);
+            return;
+          }
+          const directKeys = [
+            'device',
+            'imei',
+            'problem',
+            'kit',
+            'appearance',
+            'device_pass',
+            'diagnosis',
+            'due_date',
+          ];
+          for (const k of directKeys) {
+            if (p[k] !== undefined) target[k] = p[k];
+          }
+          if (p.estimate !== undefined) {
+            target.estimate = p.estimate === '' || p.estimate === null ? 0 : Number(p.estimate);
+          }
+          if (p.approved !== undefined) {
+            target.approved = p.approved === '' || p.approved === null ? null : Boolean(p.approved);
+          }
+          if (p.approved_sum !== undefined) {
+            target.approved_sum =
+              p.approved_sum === '' || p.approved_sum === null ? null : Number(p.approved_sum);
+          }
+          if (p.warranty_days !== undefined && p.warranty_days !== '') {
+            target.warranty_days = Number(p.warranty_days);
+          }
+          if (p.final_price !== undefined && p.final_price !== '') {
+            target.final_price = Number(p.final_price);
+          }
+          if (p.master_id !== undefined) {
+            const nextMasterId = p.master_id ? String(p.master_id) : null;
+            target.master_id = nextMasterId;
+            const st = nextMasterId ? db.staff.find((s) => s.id === nextMasterId) : null;
+            target.master = st ? st.full_name : '';
+          }
+          if (p.status !== undefined && p.status !== '') {
+            const nextSt = String(p.status);
+            target.status = nextSt;
+            if (nextSt === 'ready' && !target.ready_at) {
+              target.ready_at = new Date().toISOString();
+            }
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'repair_paid': {
+          const repId = String(payload.p_id ?? '');
+          const target = db.repairs.find((r) => String(r.id) === repId);
+          if (!target) {
+            await fulfillJson(route, 0);
+            return;
+          }
+          const sum = db.cash_ops
+            .filter(
+              (op) =>
+                String((op as Record<string, unknown>).ref ?? '') === String(target.num) &&
+                ['prepay', 'repair', 'refund'].includes(String(op.type)),
+            )
+            .reduce((acc, op) => acc + Number(op.amount ?? 0), 0);
+          await fulfillJson(route, Math.max(0, sum));
+          return;
+        }
+        case 'repair_pay_once':
+        case 'repair_pay': {
+          const repId = String(payload.p_id ?? '');
+          const amount = Number(payload.p_amount ?? 0);
+          const payMethod = String(payload.p_method ?? 'cash');
+          const target = db.repairs.find((r) => String(r.id) === repId);
+          if (target && amount > 0) {
+            db.cash_ops.unshift({
+              id: `cash-rep-pay-${Date.now()}`,
+              shift_id: db.shifts[0]?.id ?? 'shift-open-1',
+              point_id: target.point_id,
+              type: 'prepay',
+              method: payMethod,
+              amount,
+              category: 'Предоплата ремонта',
+              ref: target.num,
+              note: `Оплата по ремонту ${target.num}`,
+              created_by: db.activeEmployee.id,
+              created_at: new Date().toISOString(),
+            } as unknown as (typeof db.cash_ops)[number]);
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'repair_cancel': {
+          const repId = String(payload.p_id ?? '');
+          const reason = String(payload.p_reason ?? 'Отказ клиента');
+          const fee = Math.max(0, Number(payload.p_fee ?? 0));
+          const payMethod = String(payload.p_method ?? 'cash');
+          const target = db.repairs.find((r) => String(r.id) === repId) as Record<string, unknown> | undefined;
+          if (target) {
+            const alreadyPaid = db.cash_ops
+              .filter(
+                (op) =>
+                  String((op as Record<string, unknown>).ref ?? '') === String(target.num) &&
+                  ['prepay', 'repair', 'refund'].includes(String(op.type)),
+              )
+              .reduce((acc, op) => acc + Number(op.amount ?? 0), 0);
+            const delta = fee - alreadyPaid;
+            if (delta !== 0) {
+              db.cash_ops.unshift({
+                id: `cash-rep-cancel-${Date.now()}`,
+                shift_id: db.shifts[0]?.id ?? 'shift-open-1',
+                point_id: String(target.point_id ?? 'loc-main'),
+                type: delta > 0 ? 'repair' : 'refund',
+                method: payMethod,
+                amount: delta,
+                category: delta > 0 ? 'Оплата диагностики' : 'Возврат предоплаты ремонта',
+                ref: String(target.num),
+                note: reason,
+                created_by: db.activeEmployee.id,
+                created_at: new Date().toISOString(),
+              } as unknown as (typeof db.cash_ops)[number]);
+            }
+            target.status = 'cancel';
+            target.cancel_reason = reason;
+            target.final_price = fee;
+            target.closed_at = new Date().toISOString();
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'repair_issue': {
+          const repId = String(payload.p_id ?? '');
+          const finalRub = Math.max(0, Number(payload.p_final ?? 0));
+          const payments = Array.isArray(payload.p_payments)
+            ? (payload.p_payments as Array<{ method?: string; amount?: number }>)
+            : [];
+          const target = db.repairs.find((r) => String(r.id) === repId) as Record<string, unknown> | undefined;
+          if (target) {
+            for (const pay of payments) {
+              const amt = Number(pay.amount ?? 0);
+              if (amt === 0) continue;
+              db.cash_ops.unshift({
+                id: `cash-rep-issue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                shift_id: db.shifts[0]?.id ?? 'shift-open-1',
+                point_id: String(target.point_id ?? 'loc-main'),
+                type: amt < 0 ? 'refund' : 'repair',
+                method: String(pay.method ?? 'cash'),
+                amount: amt,
+                category: amt < 0 ? 'Возврат переплаты ремонта' : 'Выдача ремонта',
+                ref: String(target.num),
+                note: `Выдача ремонта ${String(target.num)}`,
+                created_by: db.activeEmployee.id,
+                created_at: new Date().toISOString(),
+              } as unknown as (typeof db.cash_ops)[number]);
+            }
+            target.status = 'done';
+            target.final_price = finalRub;
+            target.closed_at = new Date().toISOString();
+          }
+          await fulfillJson(route, null);
+          return;
+        }
+        case 'install_repair_part': {
+          const repId = String(payload.p_repair ?? '');
+          const prodId = String(payload.p_product ?? '');
+          const whId = String(payload.p_wh ?? '');
+          const price = Number(payload.p_price ?? 0);
+          const prod = db.products.find((pr) => String(pr.id) === prodId);
+          const nextId =
+            db.repair_parts.reduce((mx, row) => Math.max(mx, Number(row.id ?? 0) || 0), 700) + 1;
+          db.repair_parts.push({
+            id: nextId,
+            repair_id: repId,
+            product_id: prodId,
+            warehouse_id: whId,
+            name: prod ? prod.name : 'Запчасть',
+            qty: 1,
+            price,
+            returned: false,
+          });
+          const stRow = db.stock.find(
+            (st) => String(st.product_id) === prodId && String(st.warehouse_id) === whId,
+          );
+          if (stRow) {
+            stRow.qty = Math.max(0, Number(stRow.qty ?? 0) - 1);
+          }
+          await fulfillJson(route, null);
           return;
         }
         case 'bonus_balance':
@@ -945,6 +1159,8 @@ export async function setupMockCrm(
           matched = [...matched].sort((a, b) =>
             String(a.name ?? '').localeCompare(String(b.name ?? '')),
           );
+        } else if (orderParam && orderParam.startsWith('id.asc')) {
+          matched = [...matched].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0));
         }
         const rangeHeader = req.headers()['range'] || '';
         const rangeMatch = /^(\d+)-(\d+)$/.exec(rangeHeader.trim());
@@ -1001,6 +1217,37 @@ export async function setupMockCrm(
         const incomingList = (Array.isArray(body) ? body : [body]) as Array<
           Record<string, unknown>
         >;
+        if (tableName === 'repair_services') {
+          for (const item of incomingList) {
+            if (item.service_id) {
+              const svcExists = db.services.some((s) => String(s.id) === String(item.service_id));
+              if (!svcExists) {
+                await fulfillJson(
+                  route,
+                  {
+                    code: '23503',
+                    message:
+                      'insert or update on table "repair_services" violates foreign key constraint "repair_services_service_id_fkey"',
+                  },
+                  409,
+                );
+                return;
+              }
+            }
+          }
+        }
+        const numericIdTables = new Set([
+          'repair_services',
+          'repair_parts',
+          'repair_photos',
+          'stock_doc_lines',
+          'sale_items',
+          'sale_payments',
+        ]);
+        let maxNumericId = rows.reduce(
+          (mx, r) => Math.max(mx, Number.isFinite(Number(r.id)) ? Number(r.id) : 0),
+          1000,
+        );
         const inserted = incomingList.map((item, index) => {
           if (onConflictCol && item[onConflictCol] !== undefined) {
             const existing = rows.find(
@@ -1011,12 +1258,20 @@ export async function setupMockCrm(
               return existing;
             }
           }
+          maxNumericId += 1;
+          const autoId = numericIdTables.has(String(tableName))
+            ? maxNumericId
+            : `${String(tableName)}-${Date.now()}-${index}`;
           const created = {
-            id: item.id ?? `${String(tableName)}-${Date.now()}-${index}`,
+            id: item.id ?? autoId,
             created_at: item.created_at ?? new Date().toISOString(),
             ...item,
           };
-          rows.unshift(created);
+          if (numericIdTables.has(String(tableName))) {
+            rows.push(created);
+          } else {
+            rows.unshift(created);
+          }
           return created;
         });
         await fulfillJson(route, wantsObject ? inserted[0] : inserted, 201);

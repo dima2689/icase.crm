@@ -22,10 +22,13 @@ import {
   Check,
   Copy,
   Droplets,
+  Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -58,13 +61,15 @@ import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import type { PendingWarrantyRepairDraft } from '../../hooks/useWarrantyLookup';
 import { normalizeSerialComparisonKey } from '../../services/posSerialPromptConfig';
+import { repairToIntakeActPrintData } from '../../services/printing/presets';
+import { printRepairActA4 } from '../../services/printing/printEngine';
 import {
   areSerialOrImeiCodesEquivalent,
   isEsimEidBarcode,
 } from '../../utils/barcodeClassifier';
-import { formatDateTime, formatMoney } from '../../utils/format';
+import { formatDateTime, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
 import { buildLayoutVariants } from '../../utils/search';
-import { CreateRepairModal } from './CreateRepairModal';
+import { CreateRepairModal, EditRepairModal } from './CreateRepairModal';
 import { RepairDetailsDrawer } from './RepairDetailsDrawer';
 
 const MRT_RU_LOCALIZATION: Partial<MRT_Localization> = {
@@ -130,7 +135,8 @@ export function RepairsPage({
     defaultLocation,
     archivedIdsSet,
   } = useVisibleLocations(storesProp);
-  const canViewAllPoints = isOwnerOrAdminUser(staff) || !staff.pointId;
+  const isManagerOrOwner = isOwnerOrAdminUser(staff);
+  const canViewAllPoints = isManagerOrOwner || !staff.pointId;
 
   const [pointFilter, setPointFilter] = usePersistedState<string>(
     'crm_page_repairs_point',
@@ -146,6 +152,7 @@ export function RepairsPage({
   );
   const [debouncedSearch] = useDebouncedValue(searchQuery, 200);
   const [intakeOpened, setIntakeOpened] = useState(false);
+  const [directEditingRepair, setDirectEditingRepair] = useState<RepairRecord | null>(null);
   const [intakePrefillCustomer, setIntakePrefillCustomer] =
     useState<PendingClientContext | null>(null);
   const [intakeWarrantyDraft, setIntakeWarrantyDraft] =
@@ -255,6 +262,7 @@ export function RepairsPage({
         rep.imei,
         rep.problem,
         rep.masterName,
+        ...(rep.services ?? []).map((s) => s.name),
       ]
         .join(' ')
         .toLowerCase();
@@ -268,6 +276,23 @@ export function RepairsPage({
       counts[r.status] = (counts[r.status] ?? 0) + 1;
     }
     return counts;
+  }, [searchedRepairs]);
+
+  const openRepairsSummary = useMemo(() => {
+    let activeCount = 0;
+    let readyCount = 0;
+    let openSumK = 0;
+    for (const r of searchedRepairs) {
+      if (r.status === 'done' || r.status === 'cancel') continue;
+      activeCount += 1;
+      if (r.status === 'ready') readyCount += 1;
+      openSumK += toKopeks(r.computedTotal);
+    }
+    return {
+      activeCount,
+      readyCount,
+      openSumRub: fromKopeks(openSumK),
+    };
   }, [searchedRepairs]);
 
   const visibleTabs = useMemo(() => {
@@ -326,12 +351,35 @@ export function RepairsPage({
     [pointFilter, stores, currentStore],
   );
 
+  const directEditStore = useMemo(
+    () =>
+      (directEditingRepair?.pointId
+        ? stores.find((s) => s.id === directEditingRepair.pointId)
+        : null) ?? activeIntakeStore,
+    [directEditingRepair?.pointId, stores, activeIntakeStore],
+  );
+
+  const handleQuickPrintReceipt = useCallback(
+    async (rep: RepairRecord) => {
+      const storeName =
+        (rep.pointId ? stores.find((s) => s.id === rep.pointId)?.name : null) ||
+        rep.pointName ||
+        'iCase';
+      try {
+        await printRepairActA4([repairToIntakeActPrintData(rep, storeName)]);
+      } catch {
+        // уведомление показано printEngine
+      }
+    },
+    [stores],
+  );
+
   const columns = useMemo<MRT_ColumnDef<RepairRecord>[]>(
     () => [
       {
         accessorKey: 'num',
-        header: '№ заказа и дата',
-        size: 135,
+        header: '№ заказа',
+        size: 112,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={700} className="tabular-nums">
@@ -345,8 +393,8 @@ export function RepairsPage({
       },
       {
         accessorKey: 'customerName',
-        header: 'Клиент и телефон',
-        size: 155,
+        header: 'Клиент',
+        size: 136,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={600} lineClamp={1}>
@@ -366,8 +414,8 @@ export function RepairsPage({
       },
       {
         accessorKey: 'device',
-        header: 'Устройство (IMEI / S/N)',
-        size: 185,
+        header: 'Устройство',
+        size: 158,
         Cell: ({ row }) => (
           <Box>
             <Text size="xs" fw={600} lineClamp={1}>
@@ -407,14 +455,16 @@ export function RepairsPage({
       },
       {
         accessorKey: 'problem',
-        header: 'Неисправность',
-        size: 200,
+        header: 'Неисправность и работы',
+        size: 182,
         Cell: ({ row }) => {
-          const parsed = parseProblemField(row.original.problem);
+          const r = row.original;
+          const parsed = parseProblemField(r.problem);
+          const worksCount = r.services?.length ?? 0;
           return (
             <Stack gap={2}>
-              {parsed.hasWaterDamage && (
-                <Group gap={4}>
+              <Group gap={4} wrap="wrap">
+                {parsed.hasWaterDamage && (
                   <Badge
                     size="xs"
                     color="orange"
@@ -423,10 +473,15 @@ export function RepairsPage({
                   >
                     После влаги
                   </Badge>
-                </Group>
-              )}
+                )}
+                {worksCount > 0 && (
+                  <Badge size="xs" color="blue" variant="light" className="tabular-nums">
+                    Работ: {worksCount}
+                  </Badge>
+                )}
+              </Group>
               <Text size="xs" lineClamp={2} lh={1.3}>
-                {row.original.problem}
+                {r.problem}
               </Text>
             </Stack>
           );
@@ -435,7 +490,7 @@ export function RepairsPage({
       {
         accessorKey: 'status',
         header: 'Статус',
-        size: 120,
+        size: 102,
         Cell: ({ row }) => {
           const meta = REPAIR_STATUS_META[row.original.status];
           return (
@@ -448,11 +503,12 @@ export function RepairsPage({
       {
         accessorKey: 'computedTotal',
         header: 'Сумма',
-        size: 120,
+        size: 106,
         Cell: ({ row }) => {
           const r = row.original;
           const isEstimated =
             r.status !== 'done' &&
+            !r.approved &&
             (r.services?.length ?? 0) === 0 &&
             (r.parts?.filter((p) => !p.returned).length ?? 0) === 0;
 
@@ -469,11 +525,15 @@ export function RepairsPage({
               <Text size="xs" fw={700} className="tabular-nums">
                 {isEstimated ? `~ ${formatMoney(r.computedTotal)}` : formatMoney(r.computedTotal)}
               </Text>
-              {isEstimated && (
+              {r.paidAmount > 0 && r.status !== 'done' ? (
+                <Text size="10px" c="teal" className="tabular-nums">
+                  Аванс: {formatMoney(r.paidAmount)}
+                </Text>
+              ) : isEstimated ? (
                 <Text size="10px" c="dimmed">
                   ориентировочно
                 </Text>
-              )}
+              ) : null}
             </Box>
           );
         },
@@ -481,7 +541,7 @@ export function RepairsPage({
       {
         accessorKey: 'masterName',
         header: 'Мастер',
-        size: 125,
+        size: 104,
         Cell: ({ row }) => (
           <Text
             size="xs"
@@ -492,8 +552,69 @@ export function RepairsPage({
           </Text>
         ),
       },
+      {
+        id: 'actions',
+        header: 'Действия',
+        size: 96,
+        enableSorting: false,
+        enableHiding: false,
+        Cell: ({ row }) => {
+          const r = row.original;
+          const isClosed = r.status === 'done' || r.status === 'cancel';
+          const canEdit = !isClosed || isManagerOrOwner;
+          return (
+            <Group
+              gap={4}
+              wrap="nowrap"
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+            >
+              <Tooltip label="Работы, стоимость и выдача">
+                <ActionIcon
+                  size="sm"
+                  variant="light"
+                  color="blue"
+                  aria-label={`Открыть работы заказа ${r.num}`}
+                  data-testid={`repair-row-open-${r.id}`}
+                  onClick={() => setSelectedRepairId(r.id)}
+                >
+                  <Wrench size={13} />
+                </ActionIcon>
+              </Tooltip>
+
+              {canEdit && (
+                <Tooltip label="Редактировать заказ и работы">
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="indigo"
+                    aria-label={`Редактировать заказ ${r.num}`}
+                    data-testid={`repair-row-edit-${r.id}`}
+                    onClick={() => setDirectEditingRepair(r)}
+                  >
+                    <Pencil size={13} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
+
+              <Tooltip label="Печать квитанции">
+                <ActionIcon
+                  size="sm"
+                  variant="subtle"
+                  color="gray"
+                  aria-label={`Печать квитанции ${r.num}`}
+                  onClick={() => void handleQuickPrintReceipt(r)}
+                >
+                  <Printer size={13} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          );
+        },
+      },
     ],
-    [],
+    [isManagerOrOwner, setSelectedRepairId, handleQuickPrintReceipt],
   );
 
   const mobileHiddenRepairCols = useMemo(
@@ -508,6 +629,8 @@ export function RepairsPage({
     localization: MRT_RU_LOCALIZATION,
     enableGlobalFilter: false,
     enableColumnFilters: false,
+    enableColumnActions: false,
+    enableColumnPinning: true,
     enableDensityToggle: true,
     enableFullScreenToggle: false,
     enableHiding: true,
@@ -515,6 +638,7 @@ export function RepairsPage({
     onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     initialState: {
       density: isMobile ? 'xs' : 'md',
+      columnPinning: { right: ['actions'] },
       pagination: { pageIndex: 0, pageSize: 25 },
     },
     state: {
@@ -544,14 +668,20 @@ export function RepairsPage({
       style: { cursor: 'pointer' },
     }),
     renderTopToolbarCustomActions: () => (
-      <Group gap="xs" align="center">
+      <Group gap="xs" align="center" wrap="wrap">
         <Badge variant="light" color="blue" size="md" className="tabular-nums">
           Заказов: {filteredRows.length}
         </Badge>
-        {!isMobile && (
-          <Text size="xs" c="dimmed">
-            Нажмите на заказ для смены статуса, добавления работ/запчастей и выдачи
-          </Text>
+        {openRepairsSummary.activeCount > 0 && (
+          <Badge variant="light" color="indigo" size="md" className="tabular-nums">
+            Открытых: {openRepairsSummary.activeCount} ·{' '}
+            {formatMoney(openRepairsSummary.openSumRub)}
+          </Badge>
+        )}
+        {openRepairsSummary.readyCount > 0 && (
+          <Badge variant="light" color="teal" size="md" className="tabular-nums">
+            Готовы к выдаче: {openRepairsSummary.readyCount}
+          </Badge>
         )}
       </Group>
     ),
@@ -577,8 +707,8 @@ export function RepairsPage({
             <Box>
               <Title order={3}>Ремонты и сервисный центр</Title>
               <Text size="xs" c="dimmed" mt={2}>
-                Быстрая Bento-приёмка по IMEI/TAC, чек-лист осмотра, печать квитанции в 1 клик и
-                выдача через кассу
+                Приёмка по IMEI/TAC, добавление и редактирование работ, согласование стоимости,
+                печать квитанции и выдача через кассу
               </Text>
             </Box>
 
@@ -629,7 +759,7 @@ export function RepairsPage({
             <TextInput
               size="sm"
               style={{ flex: '1 1 260px' }}
-              placeholder="Поиск по № заказа, телефону, имени клиента, модели или IMEI / S/N…"
+              placeholder="Поиск по № заказа, телефону, имени клиента, модели, работе или IMEI / S/N…"
               leftSection={<Search size={16} color="#2563EB" />}
               rightSection={
                 searchQuery ? (
@@ -781,6 +911,8 @@ export function RepairsPage({
               {filteredRows.slice(0, visibleMobileRepairsCount).map((r) => {
                 const meta = REPAIR_STATUS_META[r.status];
                 const parsed = parseProblemField(r.problem);
+                const isClosed = r.status === 'done' || r.status === 'cancel';
+                const canEdit = !isClosed || isManagerOrOwner;
                 return (
                   <Paper
                     key={r.id}
@@ -808,6 +940,11 @@ export function RepairsPage({
                           {parsed.hasWaterDamage && (
                             <Badge size="xs" color="orange" variant="light">
                               После влаги
+                            </Badge>
+                          )}
+                          {(r.services?.length ?? 0) > 0 && (
+                            <Badge size="xs" color="blue" variant="light" className="tabular-nums">
+                              Работ: {r.services?.length ?? 0}
                             </Badge>
                           )}
                           <Badge size="xs" variant="light" color={meta.color}>
@@ -838,6 +975,34 @@ export function RepairsPage({
                         <Text size="xs" fw={800} className="tabular-nums">
                           {r.computedTotal > 0 ? formatMoney(r.computedTotal) : 'По диагностике'}
                         </Text>
+                      </Group>
+
+                      <Group
+                        gap={6}
+                        wrap="wrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                      >
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          color="blue"
+                          leftSection={<Wrench size={12} />}
+                          onClick={() => setSelectedRepairId(r.id)}
+                        >
+                          Работы и статус
+                        </Button>
+                        {canEdit && (
+                          <Button
+                            size="compact-xs"
+                            variant="default"
+                            leftSection={<Pencil size={12} />}
+                            onClick={() => setDirectEditingRepair(r)}
+                          >
+                            Редактировать
+                          </Button>
+                        )}
                       </Group>
                     </Stack>
                   </Paper>
@@ -874,6 +1039,16 @@ export function RepairsPage({
         currentStore={activeIntakeStore}
         initialCustomer={intakePrefillCustomer}
         initialWarrantyDraft={intakeWarrantyDraft}
+        pastRepairs={allRepairs}
+      />
+
+      {/* Прямое редактирование заказа из строки таблицы или мобильной карточки */}
+      <EditRepairModal
+        opened={Boolean(directEditingRepair)}
+        onClose={() => setDirectEditingRepair(null)}
+        repair={directEditingRepair}
+        staff={staff}
+        currentStore={directEditStore}
         pastRepairs={allRepairs}
       />
 

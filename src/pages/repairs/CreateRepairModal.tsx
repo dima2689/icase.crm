@@ -47,19 +47,21 @@ import {
 import { Controller, useForm } from 'react-hook-form';
 import { useCustomerLookup, useShopSettings } from '../../api/pos';
 import {
-  addRepairWorkAction,
-  deleteRepairWorkAction,
+  persistCustomServiceToDbIfPermitted,
   useCreateRepair,
+  useRepairStaffOptions,
   useServicePriceCatalog,
   useUpdateRepairIntake,
   useUploadRepairPhoto,
 } from '../../api/repairs';
-import type {
-  PendingClientContext,
-  RepairRecord,
-  StaffProfile,
-  StorePoint,
-  UploadedDevicePhoto,
+import {
+  REPAIR_STATUS_META,
+  type PendingClientContext,
+  type RepairRecord,
+  type RepairStatusKey,
+  type StaffProfile,
+  type StorePoint,
+  type UploadedDevicePhoto,
 } from '../../api/types';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
 import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
@@ -80,6 +82,8 @@ import {
   MoneyInput,
   SafeModal,
   SafeMultiSelect,
+  SafeNumberInput,
+  SafeSelect,
 } from '../../core/ui';
 import {
   learnRepairTacFromSavedOrder,
@@ -243,6 +247,18 @@ const DEFAULT_VALUES: CreateRepairFormValues = {
 
 type SubmitIntent = 'save' | 'save_and_print';
 
+const EDITABLE_REPAIR_STATUS_OPTIONS: Array<{
+  value: Exclude<RepairStatusKey, 'done' | 'cancel'>;
+  label: string;
+}> = [
+  { value: 'new', label: 'Принят' },
+  { value: 'diag', label: 'Диагностика' },
+  { value: 'approve', label: 'Согласование' },
+  { value: 'work', label: 'В работе' },
+  { value: 'parts', label: 'Ждёт запчасть' },
+  { value: 'ready', label: 'Готов к выдаче' },
+];
+
 export interface RepairIntakeWorkLine {
   uid: string;
   existingDbLineId?: number;
@@ -251,10 +267,14 @@ export interface RepairIntakeWorkLine {
   dbServiceId: string | null;
   name: string;
   price: number;
+  qty: number;
 }
 
 function sumWorkLinesRub(lines: ReadonlyArray<RepairIntakeWorkLine>): number {
-  const totalK = lines.reduce((acc, line) => acc + Math.max(0, toKopeks(line.price)), 0);
+  const totalK = lines.reduce(
+    (acc, line) => acc + Math.max(0, toKopeks(line.price)) * Math.max(1, Math.round(line.qty || 1)),
+    0,
+  );
   return fromKopeks(totalK);
 }
 
@@ -321,10 +341,17 @@ export function CreateRepairModal({
   const [arbitraryServicePrice, setArbitraryServicePrice] = useState<number>(0);
   const [saveArbitraryToCatalog, setSaveArbitraryToCatalog] = useState<boolean>(true);
 
+  const [arbitraryServiceQty, setArbitraryServiceQty] = useState<number>(1);
   const [servicesCostRub, setServicesCostRub] = useState<number>(0);
   const [partsCostRub, setPartsCostRub] = useState<number>(0);
   const [prepaymentRub, setPrepaymentRub] = useState<number>(0);
   const [prepayMethod, setPrepayMethod] = useState<'cash' | 'card' | 'sbp'>('cash');
+
+  const [editStatus, setEditStatus] = useState<Exclude<RepairStatusKey, 'done' | 'cancel'>>('new');
+  const [editMasterId, setEditMasterId] = useState<string>('__none__');
+  const [editDiagnosis, setEditDiagnosis] = useState<string>('');
+  const [editWarrantyDays, setEditWarrantyDays] = useState<number>(90);
+  const [editApproved, setEditApproved] = useState<boolean>(false);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
@@ -336,6 +363,7 @@ export function CreateRepairModal({
 
   const { activeServices: localCatalogServices } = useServicesCatalog();
   const dbServicesQuery = useServicePriceCatalog();
+  const staffOptionsQuery = useRepairStaffOptions(opened);
 
   const createRepairMutation = useCreateRepair(staff);
   const updateRepairIntakeMutation = useUpdateRepairIntake();
@@ -546,6 +574,7 @@ export function CreateRepairModal({
     setNewFaultChipDraft('');
     setArbitraryServiceOpen(false);
     setArbitraryServiceName('');
+    setArbitraryServiceQty(1);
     setArbitraryServicePrice(0);
     setSaveArbitraryToCatalog(true);
     autoRecognizedDeviceRef.current = '';
@@ -594,11 +623,12 @@ export function CreateRepairModal({
         (svc) => ({
           uid: `db-line-${svc.id}`,
           existingDbLineId: svc.id,
-          originalPrice: svc.price * (Number(svc.qty) || 1),
+          originalPrice: Number(svc.price) || 0,
           catalogId: svc.serviceId ? `db:${svc.serviceId}` : null,
           dbServiceId: svc.serviceId ?? null,
           name: svc.name,
-          price: svc.price * (Number(svc.qty) || 1),
+          price: Number(svc.price) || 0,
+          qty: Math.max(1, Number(svc.qty) || 1),
         }),
       );
       setWorkLines(existingWorkLines);
@@ -607,6 +637,15 @@ export function CreateRepairModal({
       );
       setPartsCostRub(snap.partsCostRub);
       setPrepaymentRub(snap.prepaymentRub);
+      setEditStatus(
+        editingRepair.status !== 'done' && editingRepair.status !== 'cancel'
+          ? editingRepair.status
+          : 'ready',
+      );
+      setEditMasterId(editingRepair.masterId || '__none__');
+      setEditDiagnosis(editingRepair.diagnosis || '');
+      setEditWarrantyDays(editingRepair.warrantyDays ?? 90);
+      setEditApproved(Boolean(editingRepair.approved));
       setPhotos([]);
     } else if (initialWarrantyDraft) {
       const snap = parseRepairRecordToIntakeSnapshot(
@@ -652,6 +691,10 @@ export function CreateRepairModal({
       setServicesCostRub(0);
       setPartsCostRub(0);
       setPrepaymentRub(0);
+      setEditMasterId('__none__');
+      setEditDiagnosis('');
+      setEditWarrantyDays(90);
+      setEditApproved(false);
       setPhotos([]);
     } else {
       reset({
@@ -677,6 +720,10 @@ export function CreateRepairModal({
       setServicesCostRub(0);
       setPartsCostRub(0);
       setPrepaymentRub(0);
+      setEditMasterId('__none__');
+      setEditDiagnosis('');
+      setEditWarrantyDays(90);
+      setEditApproved(false);
       setPhotos([]);
     }
 
@@ -880,6 +927,19 @@ export function CreateRepairModal({
     }> = [];
     const seenLower = new Set<string>();
 
+    for (const dbSvc of dbServicesQuery.data ?? []) {
+      const key = dbSvc.name.trim().toLowerCase();
+      if (!key || seenLower.has(key)) continue;
+      seenLower.add(key);
+      list.push({
+        id: `db:${dbSvc.id}`,
+        name: dbSvc.name.trim(),
+        category: 'Ремонт и диагностика',
+        price: dbSvc.price,
+        dbServiceId: dbSvc.id,
+      });
+    }
+
     for (const cfgSvc of getVisibleDictionaryItems(repairsCfg.dictionaries.services)) {
       const key = cfgSvc.label.trim().toLowerCase();
       if (!key || seenLower.has(key)) continue;
@@ -906,21 +966,13 @@ export function CreateRepairModal({
       });
     }
 
-    for (const dbSvc of dbServicesQuery.data ?? []) {
-      const key = dbSvc.name.trim().toLowerCase();
-      if (!key || seenLower.has(key)) continue;
-      seenLower.add(key);
-      list.push({
-        id: `db:${dbSvc.id}`,
-        name: dbSvc.name.trim(),
-        category: 'Ремонт и диагностика',
-        price: dbSvc.price,
-        dbServiceId: dbSvc.id,
-      });
-    }
-
     return list;
   }, [repairsCfg.dictionaries.services, localCatalogServices, dbServicesQuery.data]);
+
+  const availableCatalogIdSet = useMemo(
+    () => new Set(availableRepairServices.map((s) => s.id)),
+    [availableRepairServices],
+  );
 
   const selectedCatalogIds = useMemo(
     () =>
@@ -928,10 +980,10 @@ export function CreateRepairModal({
         new Set(
           workLines
             .map((line) => line.catalogId)
-            .filter((cid): cid is string => Boolean(cid)),
+            .filter((cid): cid is string => typeof cid === "string" && cid.length > 0 && availableCatalogIdSet.has(cid)),
         ),
       ),
-    [workLines],
+    [workLines, availableCatalogIdSet],
   );
 
   const commitWorkLinesUpdate = (nextLines: RepairIntakeWorkLine[]) => {
@@ -946,9 +998,12 @@ export function CreateRepairModal({
 
   const handleSelectCatalogServices = (nextIds: string[]) => {
     const nextIdSet = new Set(nextIds);
-    // Оставляем произвольные/существующие строки без catalogId и те выбранные из справочника, что ещё отмечены
+    // Оставляем произвольные/существующие строки без catalogId (или ещё не загруженные в справочник) и отмеченные позиции
     const keptLines = workLines.filter(
-      (line) => !line.catalogId || nextIdSet.has(line.catalogId),
+      (line) =>
+        !line.catalogId ||
+        !availableCatalogIdSet.has(line.catalogId) ||
+        nextIdSet.has(line.catalogId),
     );
     const existingCatalogSet = new Set(
       keptLines.map((l) => l.catalogId).filter((cid): cid is string => Boolean(cid)),
@@ -965,6 +1020,7 @@ export function CreateRepairModal({
         dbServiceId: found.dbServiceId,
         name: found.name,
         price: found.price,
+        qty: 1,
       });
     }
 
@@ -986,8 +1042,10 @@ export function CreateRepairModal({
       ? Math.max(0, fromKopeks(toKopeks(arbitraryServicePrice)))
       : 0;
 
+    const cleanQty = Math.max(1, Math.min(999, Math.round(Number(arbitraryServiceQty) || 1)));
     if (saveArbitraryToCatalog) {
       addOption('repairs', 'services', cleanName, { price: cleanPrice });
+      void persistCustomServiceToDbIfPermitted({ name: cleanName, price: cleanPrice });
     }
 
     const matchedDb = (dbServicesQuery.data ?? []).find(
@@ -1000,12 +1058,28 @@ export function CreateRepairModal({
       dbServiceId: matchedDb?.id ?? null,
       name: cleanName,
       price: cleanPrice,
+      qty: cleanQty,
     };
 
     commitWorkLinesUpdate([...workLines, newLine]);
     setArbitraryServiceName('');
+    setArbitraryServiceQty(1);
     setArbitraryServicePrice(0);
     setArbitraryServiceOpen(false);
+  };
+
+  const handleUpdateWorkLineName = (uid: string, nextName: string) => {
+    setWorkLines((prev) =>
+      prev.map((line) => (line.uid === uid ? { ...line, name: nextName } : line)),
+    );
+  };
+
+  const handleUpdateWorkLineQty = (uid: string, nextQty: number) => {
+    const safeQty = Math.max(1, Math.min(999, Math.round(Number(nextQty) || 1)));
+    const nextLines = workLines.map((line) =>
+      line.uid === uid ? { ...line, qty: safeQty } : line,
+    );
+    commitWorkLinesUpdate(nextLines);
   };
 
   const handleUpdateWorkLinePrice = (uid: string, nextPrice: number) => {
@@ -1230,7 +1304,19 @@ export function CreateRepairModal({
     try {
       let savedRecord: RepairRecord;
 
+      const preparedWorkDrafts = workLines
+        .filter((wl) => wl.name.trim().length > 0)
+        .map((wl) => ({
+          existingDbLineId: wl.existingDbLineId,
+          name: wl.name.trim(),
+          price: wl.price,
+          qty: Math.max(1, Math.round(wl.qty || 1)),
+          serviceId: wl.dbServiceId,
+        }));
+
       if (editingRepair) {
+        const isClosedEdit =
+          editingRepair.status === 'done' || editingRepair.status === 'cancel';
         await updateRepairIntakeMutation.mutateAsync({
           repairId: editingRepair.id,
           customerId: editingRepair.customerId,
@@ -1244,40 +1330,17 @@ export function CreateRepairModal({
           appearance: finalAppearance,
           estimate: finalEstimateRub,
           dueDate: repairsCfg.toggles.showDueDate ? values.dueDate : editingRepair.dueDate ?? '',
+          status: isClosedEdit ? undefined : editStatus,
+          masterId: editMasterId === '__none__' ? null : editMasterId,
+          diagnosis: editDiagnosis,
+          warrantyDays: editWarrantyDays,
+          approved: editApproved,
+          approvedSum: editApproved ? finalEstimateRub : null,
+          existingServices: editingRepair.services ?? [],
+          workLines: preparedWorkDrafts,
+          uploadedPhotos: repairsCfg.toggles.showPhotos ? photos : [],
+          staffId: staff.id,
         });
-
-        // Синхронизируем добавленные, удалённые и переоценённые строки работ
-        const currentExistingIds = new Set<number>();
-        for (const wl of workLines) {
-          if (wl.existingDbLineId !== undefined && wl.price === wl.originalPrice) {
-            currentExistingIds.add(wl.existingDbLineId);
-          }
-        }
-        for (const oldSvc of editingRepair.services ?? []) {
-          if (!currentExistingIds.has(oldSvc.id)) {
-            try {
-              await deleteRepairWorkAction(oldSvc.id);
-            } catch {
-              // строка могла быть уже удалена
-            }
-          }
-        }
-        for (const wl of workLines) {
-          const needsInsert =
-            wl.existingDbLineId === undefined || wl.price !== wl.originalPrice;
-          if (needsInsert) {
-            try {
-              await addRepairWorkAction({
-                repairId: editingRepair.id,
-                name: wl.name,
-                price: wl.price,
-                serviceId: wl.dbServiceId,
-              });
-            } catch {
-              // итоговая сумма уже сохранена в estimate
-            }
-          }
-        }
 
         savedRecord = {
           ...editingRepair,
@@ -1289,9 +1352,22 @@ export function CreateRepairModal({
           kit: finalKit,
           problem: values.problem.trim(),
           appearance: finalAppearance,
+          status: isClosedEdit ? editingRepair.status : editStatus,
+          diagnosis: editDiagnosis.trim(),
+          warrantyDays: editWarrantyDays,
+          approved: editApproved,
+          approvedSum: editApproved ? finalEstimateRub : null,
           estimate: finalEstimateRub,
           computedTotal: finalEstimateRub,
           dueDate: values.dueDate || null,
+          services: preparedWorkDrafts.map((wl, idx) => ({
+            id: wl.existingDbLineId ?? idx + 1,
+            repairId: editingRepair.id,
+            serviceId: wl.serviceId ?? null,
+            name: wl.name,
+            price: wl.price,
+            qty: wl.qty,
+          })),
         };
 
         learnRepairTacFromSavedOrder({
@@ -1302,7 +1378,7 @@ export function CreateRepairModal({
         notifications.show({
           color: 'teal',
           title: `Заказ №${editingRepair.num} обновлён`,
-          message: 'Данные приёмки, работ и стоимости сохранены',
+          message: 'Данные заказа, работ и стоимости сохранены',
         });
       } else {
         const created = await createRepairMutation.mutateAsync({
@@ -1320,23 +1396,11 @@ export function CreateRepairModal({
           prepay: totals.prepaymentRub,
           prepayMethod,
           dueDate: repairsCfg.toggles.showDueDate ? values.dueDate : '',
+          masterId: editMasterId !== '__none__' ? editMasterId : undefined,
+          warrantyDays: editWarrantyDays,
+          workLines: preparedWorkDrafts,
           uploadedPhotos: repairsCfg.toggles.showPhotos ? photos : [],
         });
-
-        if (workLines.length > 0) {
-          for (const line of workLines) {
-            try {
-              await addRepairWorkAction({
-                repairId: created.id,
-                name: line.name,
-                price: line.price,
-                serviceId: line.dbServiceId,
-              });
-            } catch {
-              // предварительная сумма уже сохранена в estimate
-            }
-          }
-        }
 
         learnRepairTacFromSavedOrder({
           imei: finalImei,
@@ -1403,7 +1467,7 @@ export function CreateRepairModal({
           )}
           <Text fw={700} size="md">
             {isEditMode
-              ? `Редактирование приёмки №${editingRepair?.num}`
+              ? `Редактирование заказа №${editingRepair?.num}`
               : initialWarrantyDraft
                 ? 'Принять устройство в гарантийный ремонт'
                 : 'Быстрая приёмка устройства в ремонт'}
@@ -2369,7 +2433,7 @@ export function CreateRepairModal({
                         <Group gap={6} align="flex-end" wrap="wrap">
                           <TextInput
                             size="xs"
-                            style={{ flex: '1 1 190px', minWidth: 0 }}
+                            style={{ flex: '1 1 170px', minWidth: 0 }}
                             label="Название работы / услуги"
                             placeholder="Например: Пайка разъёма FPC дисплея"
                             value={arbitraryServiceName}
@@ -2382,9 +2446,22 @@ export function CreateRepairModal({
                               }
                             }}
                           />
+                          <SafeNumberInput
+                            size="xs"
+                            w={64}
+                            label="Кол-во"
+                            min={1}
+                            max={999}
+                            allowDecimal={false}
+                            hideControls
+                            value={arbitraryServiceQty}
+                            onChange={(val) =>
+                              setArbitraryServiceQty(Math.max(1, Math.round(Number(val) || 1)))
+                            }
+                          />
                           <MoneyInput
                             size="xs"
-                            w={115}
+                            w={110}
                             label="Цена ₽"
                             placeholder="0"
                             value={arbitraryServicePrice}
@@ -2414,26 +2491,43 @@ export function CreateRepairModal({
                     </Paper>
                   )}
 
-                  {/* Добавленные услуги в заказ с инлайн-редактированием цены и удалением */}
+                  {/* Добавленные услуги в заказ с инлайн-редактированием названия, кол-ва, цены и удалением */}
                   {workLines.length > 0 && (
                     <Stack gap={4} data-testid="repair-work-lines-list">
                       {workLines.map((line) => (
                         <Paper
                           key={line.uid}
                           px="xs"
-                          py={5}
+                          py={6}
                           radius="sm"
                           withBorder
                           style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
                         >
-                          <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-                            <Text size="xs" fw={600} lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
-                              {line.name}
-                            </Text>
+                          <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                            <TextInput
+                              size="xs"
+                              style={{ flex: '1 1 150px', minWidth: 0 }}
+                              aria-label={`Название услуги ${line.name}`}
+                              value={line.name}
+                              onChange={(e) =>
+                                handleUpdateWorkLineName(line.uid, e.currentTarget.value)
+                              }
+                            />
                             <Group gap={6} wrap="nowrap">
+                              <SafeNumberInput
+                                size="xs"
+                                w={58}
+                                min={1}
+                                max={999}
+                                allowDecimal={false}
+                                hideControls
+                                aria-label={`Количество услуги ${line.name}`}
+                                value={line.qty}
+                                onChange={(val) => handleUpdateWorkLineQty(line.uid, val)}
+                              />
                               <MoneyInput
                                 size="xs"
-                                w={110}
+                                w={105}
                                 aria-label={`Цена услуги ${line.name}`}
                                 value={line.price}
                                 onChange={(val) => handleUpdateWorkLinePrice(line.uid, val)}
@@ -2460,8 +2554,13 @@ export function CreateRepairModal({
                       size="xs"
                       label="Работы / услуги"
                       placeholder="0"
+                      disabled={workLines.length > 0}
+                      description={
+                        workLines.length > 0 ? 'Сумма по строкам работ' : undefined
+                      }
                       value={servicesCostRub}
                       onChange={(safeVal) => {
+                        if (workLines.length > 0) return;
                         setServicesCostRub(safeVal);
                         setValue('estimate', safeVal + partsCostRub, {
                           shouldDirty: true,
@@ -2514,7 +2613,98 @@ export function CreateRepairModal({
                     </Group>
                   )}
 
-                  {!isEditMode && repairsCfg.toggles.showPhotos && (
+                  {isEditMode && editingRepair && (
+                    <Paper
+                      p="xs"
+                      radius="sm"
+                      withBorder
+                      style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+                      data-testid="repair-edit-order-workflow-card"
+                    >
+                      <Stack gap="xs">
+                        <Text size="11px" fw={700} c="dimmed" tt="uppercase">
+                          Статус, мастер, диагностика и гарантия
+                        </Text>
+                        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                          {editingRepair.status !== 'done' && editingRepair.status !== 'cancel' ? (
+                            <SafeSelect
+                              size="xs"
+                              label="Статус заказа"
+                              allowDeselect={false}
+                              value={editStatus}
+                              onChange={(val) => {
+                                if (val) {
+                                  setEditStatus(
+                                    val as Exclude<RepairStatusKey, 'done' | 'cancel'>,
+                                  );
+                                }
+                              }}
+                              data={EDITABLE_REPAIR_STATUS_OPTIONS}
+                            />
+                          ) : (
+                            <Box>
+                              <Text size="xs" fw={600} mb={4}>
+                                Статус заказа
+                              </Text>
+                              <Badge
+                                size="md"
+                                color={REPAIR_STATUS_META[editingRepair.status].color}
+                                variant="light"
+                              >
+                                {REPAIR_STATUS_META[editingRepair.status].label}
+                              </Badge>
+                            </Box>
+                          )}
+
+                          <SafeSelect
+                            size="xs"
+                            label="Мастер"
+                            allowDeselect={false}
+                            value={editMasterId}
+                            onChange={(val) => setEditMasterId(val || '__none__')}
+                            data={[
+                              { value: '__none__', label: 'Не назначен' },
+                              ...(staffOptionsQuery.data ?? []).map((s) => ({
+                                value: s.id,
+                                label: s.fullName,
+                              })),
+                            ]}
+                          />
+
+                          <SafeNumberInput
+                            size="xs"
+                            label="Гарантия (дней)"
+                            min={0}
+                            max={1095}
+                            allowDecimal={false}
+                            value={editWarrantyDays}
+                            onChange={(val) =>
+                              setEditWarrantyDays(Math.max(0, Math.round(Number(val) || 0)))
+                            }
+                          />
+                        </SimpleGrid>
+
+                        <Checkbox
+                          size="xs"
+                          label="Стоимость ремонта согласована с клиентом"
+                          checked={editApproved}
+                          onChange={(e) => setEditApproved(e.currentTarget.checked)}
+                        />
+
+                        <Textarea
+                          size="xs"
+                          label="Результат диагностики / комментарий мастера"
+                          placeholder="Заключение мастера по итогам диагностики…"
+                          minRows={2}
+                          autosize
+                          value={editDiagnosis}
+                          onChange={(e) => setEditDiagnosis(e.currentTarget.value)}
+                        />
+                      </Stack>
+                    </Paper>
+                  )}
+
+                  {repairsCfg.toggles.showPhotos && (
                     <Box pt={2} data-testid="repair-photos-section">
                       <Group justify="space-between" align="center" mb={4}>
                         <Group gap={5}>

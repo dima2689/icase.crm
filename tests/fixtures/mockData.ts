@@ -480,10 +480,32 @@ export function createMockDatabase(role: MockRole = 'admin') {
     },
   ];
 
+  const services = [
+    {
+      id: '11111111-1111-4111-8111-000000000001',
+      name: 'Замена дисплейного модуля Original',
+      price: 14500,
+      is_active: true,
+    },
+    {
+      id: '11111111-1111-4111-8111-000000000002',
+      name: 'Замена аккумулятора с переносом контроллера',
+      price: 4900,
+      is_active: true,
+    },
+    {
+      id: '11111111-1111-4111-8111-000000000003',
+      name: 'Чистка после попадания влаги и УЗ-ванна',
+      price: 3500,
+      is_active: true,
+    },
+  ];
+
   const repair_services = [
     {
-      id: 'rs-501',
+      id: 501,
       repair_id: 'rep-501',
+      service_id: '11111111-1111-4111-8111-000000000001',
       name: 'Замена дисплейного модуля Original',
       qty: 1,
       price: 14500,
@@ -730,6 +752,7 @@ export function createMockDatabase(role: MockRole = 'admin') {
     sale_payments,
     cash_ops,
     preorders,
+    services,
     repairs,
     repair_services,
     repair_parts: [] as Array<Record<string, unknown>>,

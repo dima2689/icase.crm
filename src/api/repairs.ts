@@ -1,8 +1,18 @@
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { normalizeApiRepair } from '../core/api';
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  keepPreviousData,
+} from '@tanstack/react-query';
 import { normalizeUserRole } from '../auth/permissions';
+import {
+  parseAppearanceField,
+  serializeAppearanceField,
+} from '../services/repairs/repairIntakeCodec';
 import { SERVICES_CATALOG_UPDATED_EVENT } from '../services/servicesCatalog';
 import { uploadCompressedPhotoToBucket } from '../utils/imageCompression';
 import {
@@ -38,6 +48,22 @@ const REPAIR_COLUMNS_EXTENDED =
   'id,num,point_id,customer_id,device,imei,problem,kit,appearance,device_pass,status,master_id,master,diagnosis,estimate,approved,approved_sum,final_price,due_date,ready_at,closed_at,warranty_days,cancel_reason,created_at';
 const REPAIR_COLUMNS_BASE =
   'id,num,point_id,customer_id,device,imei,problem,kit,appearance,device_pass,status,master,diagnosis,estimate,approved,approved_sum,final_price,due_date,ready_at,closed_at,warranty_days,cancel_reason,created_at';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface RepairWorkDraftInput {
+  existingDbLineId?: number;
+  name: string;
+  price: number;
+  qty?: number;
+  serviceId?: string | null;
+}
+
+export interface RepairStaffOption {
+  id: string;
+  fullName: string;
+  role: string;
+  pointId: string | null;
+}
 
 const VALID_REPAIR_STATUSES = new Set<RepairStatusKey>([
   'new',
@@ -64,6 +90,13 @@ function isMissingRpcError(err: unknown): boolean {
     code === '42883' ||
     /could not find the function|function .* does not exist/i.test(msg)
   );
+}
+
+function isForeignKeyViolation(err: unknown): boolean {
+  const raw = err as { code?: string; message?: string } | null;
+  const code = String(raw?.code ?? '');
+  const msg = String(raw?.message ?? '');
+  return code === '23503' || /foreign key constraint/i.test(msg);
 }
 
 async function resolveOrCreateServiceCustomer(
@@ -113,25 +146,86 @@ async function resolveOrCreateServiceCustomer(
   };
 }
 
-function computeRepairTotal(params: {
+export function computeRepairTotal(params: {
   status: RepairStatusKey;
   finalPrice: number;
   approvedSum: number | null;
   estimate: number;
+  appearance?: string;
   services: RepairServiceLine[];
   parts: RepairPartLine[];
 }): number {
-  if (params.status === 'done' && params.finalPrice > 0) {
+  if ((params.status === 'done' || params.status === 'cancel') && params.finalPrice > 0) {
     return params.finalPrice;
   }
-  const worksK = params.services.reduce((acc, s) => acc + toKopeks(s.price) * s.qty, 0);
-  const partsK = params.parts
-    .filter((p) => !p.returned)
-    .reduce((acc, p) => acc + toKopeks(p.price) * p.qty, 0);
-  const linesK = worksK + partsK;
+  const worksK = params.services.reduce(
+    (acc, s) => acc + toKopeks(s.price) * Math.max(1, Number(s.qty) || 1),
+    0,
+  );
+  const activeParts = params.parts.filter((p) => !p.returned);
+  const partsK = activeParts.reduce(
+    (acc, p) => acc + toKopeks(p.price) * Math.max(1, Number(p.qty) || 1),
+    0,
+  );
+  const externalPartsK =
+    partsK === 0 && params.appearance
+      ? toKopeks(parseAppearanceField(params.appearance).partsCost)
+      : 0;
+  const linesK = worksK + partsK + externalPartsK;
   if (linesK > 0) return fromKopeks(linesK);
   if (params.approvedSum != null && params.approvedSum > 0) return params.approvedSum;
   return params.estimate;
+}
+
+async function syncRepairEstimateWithLines(repairId: string): Promise<void> {
+  try {
+    const [repRes, svcRes, partRes] = await Promise.all([
+      supabase.from('repairs').select('id,status,appearance,estimate,approved_sum').eq('id', repairId).maybeSingle(),
+      supabase.from('repair_services').select('price,qty').eq('repair_id', repairId),
+      supabase.from('repair_parts').select('price,qty,returned').eq('repair_id', repairId),
+    ]);
+    if (repRes.error || !repRes.data) return;
+    const rep = repRes.data as {
+      status?: string;
+      appearance?: string | null;
+      estimate?: number | null;
+      approved_sum?: number | null;
+    };
+    const svcRows = Array.isArray(svcRes.data) ? (svcRes.data as Array<{ price?: number; qty?: number }>) : [];
+    const partRows = Array.isArray(partRes.data)
+      ? (partRes.data as Array<{ price?: number; qty?: number; returned?: boolean }>)
+      : [];
+
+    const worksK = svcRows.reduce(
+      (acc, s) => acc + toKopeks(Number(s.price ?? 0)) * Math.max(1, Number(s.qty) || 1),
+      0,
+    );
+    const activeParts = partRows.filter((p) => !p.returned);
+    const partsK = activeParts.reduce(
+      (acc, p) => acc + toKopeks(Number(p.price ?? 0)) * Math.max(1, Number(p.qty) || 1),
+      0,
+    );
+    const extPartsK =
+      partsK === 0 && rep.appearance
+        ? toKopeks(parseAppearanceField(rep.appearance).partsCost)
+        : 0;
+    const totalLinesRub = fromKopeks(worksK + partsK + extPartsK);
+
+    if (svcRows.length > 0 || activeParts.length > 0 || extPartsK > 0) {
+      if (toKopeks(Number(rep.estimate ?? 0)) !== toKopeks(totalLinesRub)) {
+        const patch: Record<string, unknown> = { estimate: totalLinesRub };
+        const rpcRes = await supabase.rpc('repair_update', {
+          p_id: repairId,
+          p: patch,
+        });
+        if (rpcRes.error && isMissingRpcError(rpcRes.error)) {
+          await supabase.from('repairs').update({ estimate: totalLinesRub }).eq('id', repairId);
+        }
+      }
+    }
+  } catch {
+    // non-fatal background sync of estimate field
+  }
 }
 
 async function uploadCompressedRepairPhoto(file: File): Promise<UploadedDevicePhoto> {
@@ -167,11 +261,14 @@ export async function fetchRepairsList(params: {
   if (rawRepairs.length === 0) return [];
 
   const repairIds = rawRepairs.map((r) => String(r.id));
+  const repairNums = Array.from(
+    new Set(rawRepairs.map((r) => (r.num ? String(r.num).trim() : '')).filter(Boolean)),
+  );
   const customerIds = Array.from(
     new Set(rawRepairs.map((r) => (r.customer_id ? String(r.customer_id) : '')).filter(Boolean)),
   );
 
-  const [custRes, svcRes, partRes] = await Promise.all([
+  const [custRes, svcRes, partRes, cashRes] = await Promise.all([
     customerIds.length > 0
       ? supabase
           .from('customers')
@@ -182,8 +279,7 @@ export async function fetchRepairsList(params: {
             () => [] as Array<Record<string, unknown>>,
           )
       : Promise.resolve([] as Array<Record<string, unknown>>),
-    supabase
-       && false ? Promise.resolve([]) : safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
+    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
       supabase
         .from('repair_services')
         .select('id,repair_id,service_id,name,price,qty')
@@ -199,6 +295,17 @@ export async function fetchRepairsList(params: {
         .order('id', { ascending: true })
         .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
     ),
+    repairNums.length > 0
+      ? supabase
+          .from('cash_ops')
+          .select('ref,type,amount')
+          .in('ref', repairNums)
+          .in('type', ['prepay', 'repair', 'refund'])
+          .then(
+            (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
+            () => [] as Array<Record<string, unknown>>,
+          )
+      : Promise.resolve([] as Array<Record<string, unknown>>),
   ]);
 
   const pointNameMap = new Map<string, string>(params.points.map((p) => [p.id, p.name]));
@@ -208,6 +315,13 @@ export async function fetchRepairsList(params: {
       name: String(c.name ?? 'Клиент'),
       phone: c.phone ? formatPhoneDisplay(String(c.phone)) : '',
     });
+  }
+
+  const paidKopeksByNum = new Map<string, number>();
+  for (const op of cashRes) {
+    const ref = String(op.ref ?? '').trim();
+    if (!ref) continue;
+    paidKopeksByNum.set(ref, (paidKopeksByNum.get(ref) ?? 0) + toKopeks(Number(op.amount ?? 0)));
   }
 
   const servicesByRepair = new Map<string, RepairServiceLine[]>();
@@ -220,7 +334,7 @@ export async function fetchRepairsList(params: {
       serviceId: s.service_id ? String(s.service_id) : null,
       name: String(s.name ?? ''),
       price: Number(s.price ?? 0),
-      qty: Number(s.qty ?? 1),
+      qty: Math.max(1, Number(s.qty ?? 1)),
     });
     servicesByRepair.set(rid, list);
   }
@@ -235,7 +349,7 @@ export async function fetchRepairsList(params: {
       productId: String(p.product_id ?? ''),
       warehouseId: String(p.warehouse_id ?? ''),
       name: String(p.name ?? ''),
-      qty: Number(p.qty ?? 1),
+      qty: Math.max(1, Number(p.qty ?? 1)),
       price: Number(p.price ?? 0),
       returned: Boolean(p.returned),
     });
@@ -244,6 +358,7 @@ export async function fetchRepairsList(params: {
 
   return rawRepairs.map((r) => {
     const id = String(r.id);
+    const num = String(r.num ?? id.slice(0, 8).toUpperCase());
     const ptId = r.point_id ? String(r.point_id) : null;
     const custId = String(r.customer_id ?? '');
     const cust = customerMap.get(custId);
@@ -251,12 +366,14 @@ export async function fetchRepairsList(params: {
     const estimate = Number(r.estimate ?? 0);
     const approvedSum = r.approved_sum != null ? Number(r.approved_sum) : null;
     const finalPrice = Number(r.final_price ?? 0);
+    const appearance = String(r.appearance ?? '');
     const services = servicesByRepair.get(id) ?? [];
     const parts = partsByRepair.get(id) ?? [];
+    const paidFromCash = fromKopeks(Math.max(0, paidKopeksByNum.get(num) ?? 0));
 
     return normalizeApiRepair({
       id,
-      num: String(r.num ?? id.slice(0, 8).toUpperCase()),
+      num,
       pointId: ptId,
       pointName: (ptId && pointNameMap.get(ptId)) || 'Сервис',
       customerId: custId,
@@ -266,7 +383,7 @@ export async function fetchRepairsList(params: {
       imei: String(r.imei ?? '').trim(),
       problem: String(r.problem ?? ''),
       kit: String(r.kit ?? ''),
-      appearance: String(r.appearance ?? ''),
+      appearance,
       devicePass: String(r.device_pass ?? ''),
       status,
       masterId: r.master_id ? String(r.master_id) : null,
@@ -281,10 +398,11 @@ export async function fetchRepairsList(params: {
         finalPrice,
         approvedSum,
         estimate,
+        appearance,
         services,
         parts,
       }),
-      paidAmount: 0,
+      paidAmount: paidFromCash,
       dueDate: r.due_date ? String(r.due_date) : null,
       readyAt: r.ready_at ? String(r.ready_at) : null,
       closedAt: r.closed_at ? String(r.closed_at) : null,
@@ -371,7 +489,7 @@ export async function fetchRepairDetails(
     serviceId: s.service_id ? String(s.service_id) : null,
     name: String(s.name ?? ''),
     price: Number(s.price ?? 0),
-    qty: Number(s.qty ?? 1),
+    qty: Math.max(1, Number(s.qty ?? 1)),
   }));
 
   const parts: RepairPartLine[] = partRes.map((p) => ({
@@ -380,12 +498,11 @@ export async function fetchRepairDetails(
     productId: String(p.product_id ?? ''),
     warehouseId: String(p.warehouse_id ?? ''),
     name: String(p.name ?? ''),
-    qty: Number(p.qty ?? 1),
+    qty: Math.max(1, Number(p.qty ?? 1)),
     price: Number(p.price ?? 0),
     returned: Boolean(p.returned),
   }));
 
-  // Подписанные URL для фото до ремонта из корзины repair-photos
   const storagePaths = photoRes
     .map((ph) => String(ph.path ?? ''))
     .filter((p) => p && !p.startsWith('blob:') && !p.startsWith('data:') && !p.startsWith('http'));
@@ -431,6 +548,7 @@ export async function fetchRepairDetails(
   const estimate = Number(r.estimate ?? 0);
   const approvedSum = r.approved_sum != null ? Number(r.approved_sum) : null;
   const finalPrice = Number(r.final_price ?? 0);
+  const appearance = String(r.appearance ?? '');
 
   return normalizeApiRepair({
     id: repairId,
@@ -444,7 +562,7 @@ export async function fetchRepairDetails(
     imei: String(r.imei ?? '').trim(),
     problem: String(r.problem ?? ''),
     kit: String(r.kit ?? ''),
-    appearance: String(r.appearance ?? ''),
+    appearance,
     devicePass: String(r.device_pass ?? ''),
     status,
     masterId: r.master_id ? String(r.master_id) : null,
@@ -459,6 +577,7 @@ export async function fetchRepairDetails(
       finalPrice,
       approvedSum,
       estimate,
+      appearance,
       services,
       parts,
     }),
@@ -473,6 +592,93 @@ export async function fetchRepairDetails(
     parts,
     photos,
   });
+}
+
+async function insertRepairWorkRowSafe(params: {
+  repairId: string;
+  name: string;
+  price: number;
+  qty?: number;
+  serviceId?: string | null;
+}): Promise<RepairServiceLine> {
+  const cleanName = params.name.trim() || 'Ремонтная работа';
+  const priceRub = Math.max(0, toKopeks(params.price)) / 100;
+  const cleanQty = Math.max(1, Math.min(999, Math.round(Number(params.qty) || 1)));
+  const candidateServiceId =
+    params.serviceId && UUID_RE.test(params.serviceId.trim()) ? params.serviceId.trim() : null;
+
+  let res = await supabase
+    .from('repair_services')
+    .insert({
+      repair_id: params.repairId,
+      service_id: candidateServiceId,
+      name: cleanName,
+      price: priceRub,
+      qty: cleanQty,
+    })
+    .select('id,repair_id,service_id,name,price,qty')
+    .maybeSingle();
+
+  if (res.error && candidateServiceId && isForeignKeyViolation(res.error)) {
+    res = await supabase
+      .from('repair_services')
+      .insert({
+        repair_id: params.repairId,
+        service_id: null,
+        name: cleanName,
+        price: priceRub,
+        qty: cleanQty,
+      })
+      .select('id,repair_id,service_id,name,price,qty')
+      .maybeSingle();
+  }
+
+  if (res.error) throw mapBackendError(res.error, 'repair_services');
+  const row = (res.data ?? {}) as Record<string, unknown>;
+  return {
+    id: Number(row.id ?? Date.now()),
+    repairId: params.repairId,
+    serviceId: row.service_id ? String(row.service_id) : null,
+    name: String(row.name ?? cleanName),
+    price: Number(row.price ?? priceRub),
+    qty: Math.max(1, Number(row.qty ?? cleanQty)),
+  };
+}
+
+export async function persistCustomServiceToDbIfPermitted(params: {
+  name: string;
+  price: number;
+}): Promise<string | null> {
+  const cleanName = params.name.trim();
+  if (!cleanName) return null;
+  const priceRub = Math.max(0, toKopeks(params.price)) / 100;
+  try {
+    const existing = await supabase
+      .from('services')
+      .select('id,name')
+      .ilike('name', cleanName)
+      .limit(1)
+      .maybeSingle();
+    if (!existing.error && existing.data) {
+      return String((existing.data as { id: string }).id);
+    }
+    const created = await supabase
+      .from('services')
+      .insert({
+        name: cleanName,
+        grp: 'Ремонт и диагностика',
+        price: priceRub,
+        is_active: true,
+      })
+      .select('id')
+      .maybeSingle();
+    if (!created.error && created.data) {
+      return String((created.data as { id: string }).id);
+    }
+  } catch {
+    // non-owner/manager roles rely on moduleConfig dictionary sync
+  }
+  return null;
 }
 
 export async function createRepairOrder(
@@ -491,17 +697,27 @@ export async function createRepairOrder(
     prepay?: number;
     prepayMethod?: 'cash' | 'card' | 'sbp';
     dueDate?: string;
+    masterId?: string | null;
+    warrantyDays?: number;
+    workLines?: RepairWorkDraftInput[];
     uploadedPhotos: UploadedDevicePhoto[];
   },
   staff: StaffProfile,
 ): Promise<RepairRecord> {
   const customer = await resolveOrCreateServiceCustomer(input.customerPhone, input.customerName);
   const estimateRub = Math.max(0, toKopeks(input.estimate)) / 100;
-  const rawPrepayRub = input.prepay && input.prepay > 0 ? Math.max(0, toKopeks(input.prepay)) / 100 : 0;
+  const rawPrepayRub =
+    input.prepay && input.prepay > 0 ? Math.max(0, toKopeks(input.prepay)) / 100 : 0;
   const clampedPrepayRub = estimateRub > 0 ? Math.min(rawPrepayRub, estimateRub) : rawPrepayRub;
   const reqId = input.requestId || generateUuid();
+  const resolvedMasterId =
+    input.masterId !== undefined
+      ? input.masterId || null
+      : normalizeUserRole(staff) === 'master'
+        ? staff.id
+        : null;
 
-  const basePayload = {
+  const basePayload: Record<string, unknown> = {
     request_id: reqId,
     point_id: input.point.id,
     customer_id: customer.id,
@@ -511,11 +727,14 @@ export async function createRepairOrder(
     kit: input.kit.trim() || 'Только устройство',
     appearance: input.appearance.trim() || null,
     device_pass: input.devicePass.trim() || null,
-    master_id: normalizeUserRole(staff) === 'master' ? staff.id : null,
+    master_id: resolvedMasterId,
     estimate: estimateRub,
     due_date: input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : null,
     services: [],
   };
+  if (input.warrantyDays !== undefined && input.warrantyDays >= 0) {
+    basePayload.warranty_days = Math.round(input.warrantyDays);
+  }
 
   const payload =
     clampedPrepayRub > 0
@@ -564,8 +783,27 @@ export async function createRepairOrder(
       throw mapBackendError(rpcErr, 'repair_create');
     }
   } else {
-    repairId = String(rpcId ?? reqId);
+    repairId =
+      typeof rpcId === 'string' && rpcId.trim()
+        ? rpcId.trim()
+        : rpcId && typeof rpcId === 'object' && 'id' in (rpcId as Record<string, unknown>)
+          ? String((rpcId as Record<string, unknown>).id)
+          : reqId;
     recordedPaidAmount = clampedPrepayRub;
+  }
+
+  // Атомарно сохраняем все добавленные при приёмке работы ДО возврата и инвалидации кэша!
+  const insertedServices: RepairServiceLine[] = [];
+  for (const wl of input.workLines ?? []) {
+    if (!wl.name.trim()) continue;
+    const inserted = await insertRepairWorkRowSafe({
+      repairId,
+      name: wl.name,
+      price: wl.price,
+      qty: wl.qty ?? 1,
+      serviceId: wl.serviceId,
+    });
+    insertedServices.push(inserted);
   }
 
   // Сохраняем привязку фото состояния до ремонта в repair_photos
@@ -587,16 +825,29 @@ export async function createRepairOrder(
 
   let num = repairId.slice(0, 8).toUpperCase();
   let createdAt = new Date().toISOString();
+  let masterName = normalizeUserRole(staff) === 'master' ? staff.fullName : 'Не назначен';
   const meta = await supabase
     .from('repairs')
-    .select('num,created_at')
+    .select('num,created_at,master')
     .eq('id', repairId)
     .maybeSingle();
   if (!meta.error && meta.data) {
-    const row = meta.data as { num?: string; created_at?: string };
+    const row = meta.data as { num?: string; created_at?: string; master?: string | null };
     if (row.num) num = row.num;
     if (row.created_at) createdAt = row.created_at;
+    if (row.master) masterName = row.master;
   }
+
+  const appearanceStr = input.appearance.trim();
+  const computedTotal = computeRepairTotal({
+    status: 'new',
+    finalPrice: 0,
+    approvedSum: null,
+    estimate: estimateRub,
+    appearance: appearanceStr,
+    services: insertedServices,
+    parts: [],
+  });
 
   return {
     id: repairId,
@@ -606,29 +857,29 @@ export async function createRepairOrder(
     customerId: customer.id,
     customerName: customer.name,
     customerPhone: customer.phone,
-    device: basePayload.device,
+    device: String(basePayload.device),
     imei: input.imei.trim(),
-    problem: basePayload.problem,
-    kit: basePayload.kit || 'Только устройство',
-    appearance: input.appearance.trim(),
+    problem: String(basePayload.problem),
+    kit: String(basePayload.kit || 'Только устройство'),
+    appearance: appearanceStr,
     devicePass: input.devicePass.trim(),
     status: 'new',
-    masterId: normalizeUserRole(staff) === 'master' ? staff.id : null,
-    masterName: normalizeUserRole(staff) === 'master' ? staff.fullName : 'Не назначен',
+    masterId: resolvedMasterId,
+    masterName,
     diagnosis: '',
     estimate: estimateRub,
     approved: null,
     approvedSum: null,
     finalPrice: 0,
-    computedTotal: estimateRub,
+    computedTotal,
     paidAmount: recordedPaidAmount,
-    dueDate: basePayload.due_date,
+    dueDate: basePayload.due_date ? String(basePayload.due_date) : null,
     readyAt: null,
     closedAt: null,
-    warrantyDays: 90,
+    warrantyDays: input.warrantyDays ?? 90,
     cancelReason: '',
     createdAt,
-    services: [],
+    services: insertedServices,
     parts: [],
     photos: input.uploadedPhotos.map((ph) => ({
       id: ph.id,
@@ -653,23 +904,149 @@ export async function updateRepairIntakeAction(input: {
   appearance: string;
   estimate: number;
   dueDate?: string;
+  status?: Exclude<RepairStatusKey, 'done' | 'cancel'>;
+  masterId?: string | null;
+  diagnosis?: string;
+  warrantyDays?: number;
+  approved?: boolean | null;
+  approvedSum?: number | null;
+  existingServices?: RepairServiceLine[];
+  workLines?: RepairWorkDraftInput[];
+  uploadedPhotos?: UploadedDevicePhoto[];
+  staffId?: string;
 }): Promise<void> {
   const cleanName = input.customerName.trim();
   const cleanPhone10 = extractPhone10(input.customerPhone);
-  if (input.customerId && (cleanName || cleanPhone10.length === 10)) {
-    const custPatch: Record<string, unknown> = {};
-    if (cleanName) custPatch.name = cleanName;
-    if (cleanPhone10.length === 10) custPatch.phone = cleanPhone10;
-    await supabase
-      .from('customers')
-      .update(custPatch)
-      .eq('id', input.customerId)
-      .then(
-        () => undefined,
-        () => undefined,
-      );
+
+  if (cleanName || cleanPhone10.length === 10) {
+    let linkedAnotherCustomer = false;
+    if (cleanPhone10.length === 10) {
+      const matchedCust = await supabase
+        .from('customers')
+        .select('id,name,phone')
+        .eq('phone', cleanPhone10)
+        .limit(1)
+        .maybeSingle();
+      if (!matchedCust.error && matchedCust.data) {
+        const foundId = String((matchedCust.data as { id: string }).id);
+        if (foundId && foundId !== String(input.customerId ?? '')) {
+          const relink = await supabase
+            .from('repairs')
+            .update({ customer_id: foundId })
+            .eq('id', input.repairId);
+          if (!relink.error) {
+            linkedAnotherCustomer = true;
+            if (cleanName) {
+              await supabase
+                .from('customers')
+                .update({ name: cleanName })
+                .eq('id', foundId)
+                .then(
+                  () => undefined,
+                  () => undefined,
+                );
+            }
+          }
+        }
+      }
+    }
+
+    if (!linkedAnotherCustomer && input.customerId) {
+      const custPatch: Record<string, unknown> = {};
+      if (cleanName) custPatch.name = cleanName;
+      if (cleanPhone10.length === 10) custPatch.phone = cleanPhone10;
+      const updRes = await supabase
+        .from('customers')
+        .update(custPatch)
+        .eq('id', input.customerId);
+      if (updRes.error && cleanName) {
+        // Если телефон занят другим клиентом (23505), хотя бы сохраняем имя клиента без сбоя
+        await supabase
+          .from('customers')
+          .update({ name: cleanName })
+          .eq('id', input.customerId)
+          .then(
+            () => undefined,
+            () => undefined,
+          );
+      }
+    }
   }
 
+  // 1. Синхронизируем строки работ (добавление, переименование/переоценка/кол-во на месте, удаление)
+  if (input.workLines !== undefined) {
+    const previous = input.existingServices ?? [];
+    const keptExistingIds = new Set<number>();
+
+    for (const wl of input.workLines) {
+      if (wl.existingDbLineId !== undefined) {
+        keptExistingIds.add(wl.existingDbLineId);
+      }
+    }
+
+    for (const oldSvc of previous) {
+      if (!keptExistingIds.has(oldSvc.id)) {
+        const delRes = await supabase.from('repair_services').delete().eq('id', oldSvc.id);
+        if (delRes.error) throw mapBackendError(delRes.error, 'repair_services');
+      }
+    }
+
+    for (const wl of input.workLines) {
+      const lineName = wl.name.trim();
+      if (!lineName) continue;
+      const linePrice = Math.max(0, toKopeks(wl.price)) / 100;
+      const lineQty = Math.max(1, Math.min(999, Math.round(Number(wl.qty) || 1)));
+
+      if (wl.existingDbLineId !== undefined) {
+        const prevRow = previous.find((p) => p.id === wl.existingDbLineId);
+        const changed =
+          !prevRow ||
+          prevRow.name.trim() !== lineName ||
+          toKopeks(prevRow.price) !== toKopeks(linePrice) ||
+          Math.max(1, Number(prevRow.qty) || 1) !== lineQty;
+        if (changed) {
+          const updWork = await supabase
+            .from('repair_services')
+            .update({
+              name: lineName,
+              price: linePrice,
+              qty: lineQty,
+            })
+            .eq('id', wl.existingDbLineId);
+          if (updWork.error) throw mapBackendError(updWork.error, 'repair_services');
+        }
+      } else {
+        await insertRepairWorkRowSafe({
+          repairId: input.repairId,
+          name: lineName,
+          price: linePrice,
+          qty: lineQty,
+          serviceId: wl.serviceId,
+        });
+      }
+    }
+  }
+
+  // 2. Дозагружаем новые фото при редактировании заказа
+  if (input.uploadedPhotos && input.uploadedPhotos.length > 0) {
+    const remotePhotos = input.uploadedPhotos.filter((ph) => !ph.storagePath.startsWith('blob:'));
+    for (const ph of remotePhotos) {
+      await supabase
+        .from('repair_photos')
+        .insert({
+          repair_id: input.repairId,
+          path: ph.storagePath,
+          kind: 'intake',
+          ...(input.staffId ? { created_by: input.staffId } : {}),
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }
+  }
+
+  // 3. Сохраняем все поля карточки заказа через RPC repair_update
   const estimateRub = Math.max(0, toKopeks(input.estimate)) / 100;
   const dueDateVal =
     input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : '';
@@ -685,6 +1062,28 @@ export async function updateRepairIntakeAction(input: {
     due_date: dueDateVal,
   };
 
+  if (input.status) {
+    patch.status = input.status;
+  }
+  if (input.masterId !== undefined) {
+    patch.master_id = input.masterId || '';
+  }
+  if (input.diagnosis !== undefined) {
+    patch.diagnosis = input.diagnosis.trim();
+  }
+  if (input.warrantyDays !== undefined && input.warrantyDays >= 0) {
+    patch.warranty_days = Math.round(input.warrantyDays);
+  }
+  if (input.approved !== undefined && input.approved !== null) {
+    patch.approved = input.approved;
+  }
+  if (input.approvedSum !== undefined) {
+    patch.approved_sum =
+      input.approvedSum !== null && input.approvedSum > 0
+        ? Math.max(0, toKopeks(input.approvedSum)) / 100
+        : '';
+  }
+
   const { error } = await supabase.rpc('repair_update', {
     p_id: input.repairId,
     p: patch,
@@ -692,23 +1091,107 @@ export async function updateRepairIntakeAction(input: {
 
   if (error) {
     if (isMissingRpcError(error)) {
-      const fb = await supabase
-        .from('repairs')
-        .update({
-          device: patch.device,
-          imei: input.imei.trim() || null,
-          problem: patch.problem,
-          kit: patch.kit,
-          appearance: input.appearance.trim() || null,
-          device_pass: input.devicePass.trim() || null,
-          estimate: estimateRub,
-          due_date: dueDateVal || null,
-        })
-        .eq('id', input.repairId);
+      const directPatch: Record<string, unknown> = {
+        device: patch.device,
+        imei: input.imei.trim() || null,
+        problem: patch.problem,
+        kit: patch.kit,
+        appearance: input.appearance.trim() || null,
+        device_pass: input.devicePass.trim() || null,
+        estimate: estimateRub,
+        due_date: dueDateVal || null,
+      };
+      if (input.status) directPatch.status = input.status;
+      if (input.diagnosis !== undefined) directPatch.diagnosis = input.diagnosis.trim() || null;
+      if (input.warrantyDays !== undefined) directPatch.warranty_days = Math.round(input.warrantyDays);
+      if (input.approved !== undefined) directPatch.approved = input.approved;
+      if (input.approvedSum !== undefined) {
+        directPatch.approved_sum =
+          input.approvedSum !== null && input.approvedSum > 0
+            ? Math.max(0, toKopeks(input.approvedSum)) / 100
+            : null;
+      }
+      const fb = await supabase.from('repairs').update(directPatch).eq('id', input.repairId);
       if (fb.error) throw mapBackendError(fb.error, 'repairs');
       return;
     }
     throw mapBackendError(error, 'repair_update');
+  }
+}
+
+export async function updateRepairPricingAction(input: {
+  repairId: string;
+  estimate?: number;
+  approved?: boolean | null;
+  approvedSum?: number | null;
+  externalPartsCost?: number;
+  currentAppearance?: string;
+  warrantyDays?: number;
+  finalPrice?: number;
+  isClosedOrder?: boolean;
+  extraConditionChips?: readonly string[];
+}): Promise<void> {
+  const patch: Record<string, unknown> = {};
+
+  if (input.externalPartsCost !== undefined && input.currentAppearance !== undefined) {
+    const parsedApp = parseAppearanceField(input.currentAppearance, input.extraConditionChips);
+    patch.appearance = serializeAppearanceField({
+      conditionChips: parsedApp.conditionChips,
+      customAppearanceNote: parsedApp.customAppearanceNote,
+      fmiDisabled: parsedApp.fmiDisabled,
+      partsCost: Math.max(0, toKopeks(input.externalPartsCost)) / 100,
+      prepayment: parsedApp.prepayment,
+      duePresetLabel: parsedApp.duePresetLabel,
+      extraConditionChips: input.extraConditionChips,
+    });
+  }
+
+  if (input.estimate !== undefined) {
+    patch.estimate = Math.max(0, toKopeks(input.estimate)) / 100;
+  }
+  if (input.approved !== undefined && input.approved !== null) {
+    patch.approved = input.approved;
+  }
+  if (input.approvedSum !== undefined) {
+    patch.approved_sum =
+      input.approvedSum !== null && input.approvedSum > 0
+        ? Math.max(0, toKopeks(input.approvedSum)) / 100
+        : '';
+  }
+  if (input.warrantyDays !== undefined && input.warrantyDays >= 0) {
+    patch.warranty_days = Math.round(input.warrantyDays);
+  }
+
+  if (Object.keys(patch).length > 0) {
+    const { error } = await supabase.rpc('repair_update', {
+      p_id: input.repairId,
+      p: patch,
+    });
+    if (error) {
+      if (isMissingRpcError(error)) {
+        const direct: Record<string, unknown> = {};
+        if ('appearance' in patch) direct.appearance = patch.appearance || null;
+        if ('estimate' in patch) direct.estimate = patch.estimate;
+        if ('approved' in patch) direct.approved = patch.approved;
+        if ('approved_sum' in patch) {
+          direct.approved_sum = patch.approved_sum === '' ? null : patch.approved_sum;
+        }
+        if ('warranty_days' in patch) direct.warranty_days = patch.warranty_days;
+        const fb = await supabase.from('repairs').update(direct).eq('id', input.repairId);
+        if (fb.error) throw mapBackendError(fb.error, 'repairs');
+      } else {
+        throw mapBackendError(error, 'repair_update');
+      }
+    }
+  }
+
+  if (input.isClosedOrder && input.finalPrice !== undefined) {
+    const finalRub = Math.max(0, toKopeks(input.finalPrice)) / 100;
+    const updFinal = await supabase
+      .from('repairs')
+      .update({ final_price: finalRub })
+      .eq('id', input.repairId);
+    if (updFinal.error) throw mapBackendError(updFinal.error, 'repairs');
   }
 }
 
@@ -717,12 +1200,18 @@ export async function updateRepairStatusAction(input: {
   status?: Exclude<RepairStatusKey, 'done' | 'cancel'>;
   diagnosis?: string;
   masterId?: string | null;
+  dueDate?: string | null;
+  warrantyDays?: number;
   note?: string;
 }): Promise<void> {
   const patch: Record<string, unknown> = {};
   if (input.status) patch.status = input.status;
   if (input.diagnosis !== undefined) patch.diagnosis = input.diagnosis;
   if (input.masterId !== undefined) patch.master_id = input.masterId || '';
+  if (input.dueDate !== undefined) patch.due_date = input.dueDate || '';
+  if (input.warrantyDays !== undefined && input.warrantyDays >= 0) {
+    patch.warranty_days = Math.round(input.warrantyDays);
+  }
   if (input.note) patch.note = input.note;
 
   const { error } = await supabase.rpc('repair_update', {
@@ -735,6 +1224,8 @@ export async function updateRepairStatusAction(input: {
       const directPatch: Record<string, unknown> = {};
       if (input.status) directPatch.status = input.status;
       if (input.diagnosis !== undefined) directPatch.diagnosis = input.diagnosis;
+      if (input.dueDate !== undefined) directPatch.due_date = input.dueDate || null;
+      if (input.warrantyDays !== undefined) directPatch.warranty_days = Math.round(input.warrantyDays);
       const fb = await supabase.from('repairs').update(directPatch).eq('id', input.repairId);
       if (fb.error) throw mapBackendError(fb.error, 'repairs');
       return;
@@ -747,22 +1238,150 @@ export async function addRepairWorkAction(input: {
   repairId: string;
   name: string;
   price: number;
+  qty?: number;
   serviceId?: string | null;
+  persistToServicesCatalog?: boolean;
 }): Promise<void> {
-  const priceRub = Math.max(0, toKopeks(input.price)) / 100;
-  const { error } = await supabase.from('repair_services').insert({
-    repair_id: input.repairId,
-    service_id: input.serviceId || null,
-    name: input.name.trim(),
-    price: priceRub,
-    qty: 1,
+  let resolvedServiceId = input.serviceId ?? null;
+  if (input.persistToServicesCatalog && !resolvedServiceId) {
+    resolvedServiceId = await persistCustomServiceToDbIfPermitted({
+      name: input.name,
+      price: input.price,
+    });
+  }
+  await insertRepairWorkRowSafe({
+    repairId: input.repairId,
+    name: input.name,
+    price: input.price,
+    qty: input.qty ?? 1,
+    serviceId: resolvedServiceId,
   });
-  if (error) throw mapBackendError(error, 'repair_services');
+  await syncRepairEstimateWithLines(input.repairId);
 }
 
-export async function deleteRepairWorkAction(workLineId: number): Promise<void> {
+export async function updateRepairWorkAction(input: {
+  workLineId: number;
+  repairId: string;
+  name: string;
+  price: number;
+  qty?: number;
+}): Promise<void> {
+  const cleanName = input.name.trim();
+  if (!cleanName) {
+    throw new Error('Название работы не может быть пустым');
+  }
+  const priceRub = Math.max(0, toKopeks(input.price)) / 100;
+  const cleanQty = Math.max(1, Math.min(999, Math.round(Number(input.qty) || 1)));
+
+  const { error } = await supabase
+    .from('repair_services')
+    .update({
+      name: cleanName,
+      price: priceRub,
+      qty: cleanQty,
+    })
+    .eq('id', input.workLineId);
+
+  if (error) throw mapBackendError(error, 'repair_services');
+  await syncRepairEstimateWithLines(input.repairId);
+}
+
+export async function deleteRepairWorkAction(
+  target: number | { workLineId: number; repairId?: string },
+): Promise<void> {
+  const workLineId = typeof target === 'number' ? target : target.workLineId;
+  const repairId = typeof target === 'number' ? undefined : target.repairId;
+
   const { error } = await supabase.from('repair_services').delete().eq('id', workLineId);
   if (error) throw mapBackendError(error, 'repair_services');
+  if (repairId) {
+    await syncRepairEstimateWithLines(repairId);
+  }
+}
+
+export async function recordRepairPrepaymentAction(input: {
+  requestId?: string;
+  repairId: string;
+  amount: number;
+  method: 'cash' | 'card' | 'sbp';
+}): Promise<void> {
+  const amountRub = Math.max(0, toKopeks(input.amount)) / 100;
+  if (amountRub <= 0) {
+    throw new Error('Укажите сумму предоплаты больше 0 ₽');
+  }
+  const reqId = input.requestId || generateUuid();
+
+  const { error } = await supabase.rpc('repair_pay_once', {
+    p_request: reqId,
+    p_id: input.repairId,
+    p_amount: amountRub,
+    p_method: input.method,
+  });
+
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const fb = await supabase.rpc('repair_pay', {
+        p_id: input.repairId,
+        p_amount: amountRub,
+        p_method: input.method,
+      });
+      if (fb.error) throw mapBackendError(fb.error, 'repair_pay');
+      return;
+    }
+    throw mapBackendError(error, 'repair_pay_once');
+  }
+}
+
+export async function cancelRepairOrderAction(input: {
+  repairId: string;
+  reason: string;
+  diagnosticFee?: number;
+  method?: 'cash' | 'card' | 'sbp';
+}): Promise<void> {
+  const feeRub = Math.max(0, toKopeks(input.diagnosticFee ?? 0)) / 100;
+  const cleanReason = input.reason.trim() || 'Отказ клиента от ремонта';
+  const method = input.method ?? 'cash';
+
+  const { error } = await supabase.rpc('repair_cancel', {
+    p_id: input.repairId,
+    p_reason: cleanReason,
+    p_fee: feeRub,
+    p_method: method,
+  });
+
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const fb = await supabase
+        .from('repairs')
+        .update({
+          status: 'cancel',
+          cancel_reason: cleanReason,
+          final_price: feeRub,
+          closed_at: new Date().toISOString(),
+        })
+        .eq('id', input.repairId);
+      if (fb.error) throw mapBackendError(fb.error, 'repairs');
+      return;
+    }
+    throw mapBackendError(error, 'repair_cancel');
+  }
+}
+
+export async function fetchRepairStaffOptions(): Promise<RepairStaffOption[]> {
+  const { data, error } = await supabase
+    .from('staff')
+    .select('id,full_name,role,point_id,is_active')
+    .eq('is_active', true)
+    .order('full_name', { ascending: true });
+  if (error || !Array.isArray(data)) return [];
+  return (data as Array<Record<string, unknown>>)
+    .map((row) => ({
+      id: String(row.id ?? ''),
+      fullName: String(row.full_name ?? '').trim(),
+      role: String(row.role ?? ''),
+      pointId: row.point_id ? String(row.point_id) : null,
+    }))
+    .filter((s) => Boolean(s.id && s.fullName));
 }
 
 export async function fetchAvailableServiceParts(
@@ -798,6 +1417,7 @@ export async function fetchAvailableServiceParts(
   ]);
 
   const whName = (whRes.data as { name?: string } | null)?.name || 'Склад сервиса';
+
   const qtyByProd = new Map<string, number>();
   for (const st of stockRes) {
     qtyByProd.set(String(st.product_id ?? ''), Number(st.qty ?? 0));
@@ -827,15 +1447,17 @@ export async function fetchServicePriceCatalog(): Promise<
 > {
   const { data, error } = await supabase
     .from('services')
-    .select('id,name,price')
+    .select('id,name,price,is_active')
     .order('name', { ascending: true })
     .limit(500);
   if (error || !Array.isArray(data)) return [];
-  return (data as Array<Record<string, unknown>>).map((s) => ({
-    id: String(s.id),
-    name: String(s.name ?? ''),
-    price: Number(s.price ?? 0),
-  }));
+  return (data as Array<Record<string, unknown>>)
+    .filter((s) => s.is_active !== false)
+    .map((s) => ({
+      id: String(s.id),
+      name: String(s.name ?? ''),
+      price: Number(s.price ?? 0),
+    }));
 }
 
 export async function addRepairPartAction(input: {
@@ -866,18 +1488,28 @@ export async function addRepairPartAction(input: {
         price: priceRub,
       });
       if (fb.error) throw mapBackendError(fb.error, 'repair_parts');
+      await syncRepairEstimateWithLines(input.repairId);
       return;
     }
     throw mapBackendError(error, 'install_repair_part');
   }
+  await syncRepairEstimateWithLines(input.repairId);
 }
 
-export async function returnRepairPartAction(partLineId: number): Promise<void> {
+export async function returnRepairPartAction(
+  target: number | { partLineId: number; repairId?: string },
+): Promise<void> {
+  const partLineId = typeof target === 'number' ? target : target.partLineId;
+  const repairId = typeof target === 'number' ? undefined : target.repairId;
+
   const { error } = await supabase
     .from('repair_parts')
     .update({ returned: true })
     .eq('id', partLineId);
   if (error) throw mapBackendError(error, 'repair_parts');
+  if (repairId) {
+    await syncRepairEstimateWithLines(repairId);
+  }
 }
 
 export async function completeRepairAction(input: {
@@ -942,7 +1574,7 @@ export function useRepairsList(pointId: string | null, points: StorePoint[], ena
     queryKey: ['repairs', 'list', pointId],
     queryFn: () => fetchRepairsList({ pointId, points }),
     enabled,
-    staleTime: 60_000,
+    staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
 }
@@ -952,7 +1584,16 @@ export function useRepairDetails(repairId: string | null, points: StorePoint[]) 
     queryKey: ['repairs', 'detail', repairId],
     queryFn: () => fetchRepairDetails(repairId!, points),
     enabled: Boolean(repairId),
-    staleTime: 10_000,
+    staleTime: 5_000,
+  });
+}
+
+export function useRepairStaffOptions(enabled = true) {
+  return useQuery({
+    queryKey: ['repairs', 'staffOptions'],
+    queryFn: fetchRepairStaffOptions,
+    enabled,
+    staleTime: 120_000,
   });
 }
 
@@ -989,6 +1630,18 @@ export function useUpdateRepairIntake() {
   });
 }
 
+export function useUpdateRepairPricing() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: updateRepairPricingAction,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+    },
+  });
+}
+
 export function useUpdateRepairStatus() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1004,6 +1657,20 @@ export function useAddRepairWork() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: addRepairWorkAction,
+    onSuccess: (_res, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ['repairs'] });
+      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+      if (vars.persistToServicesCatalog) {
+        void queryClient.invalidateQueries({ queryKey: ['servicePriceCatalog'] });
+      }
+    },
+  });
+}
+
+export function useUpdateRepairWork() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: updateRepairWorkAction,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
       void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
@@ -1018,6 +1685,27 @@ export function useDeleteRepairWork() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repairs'] });
       void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+    },
+  });
+}
+
+export function useRecordRepairPrepayment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: recordRepairPrepaymentAction,
+    onSuccess: () => {
+      invalidateRepairsAndShift(queryClient);
+    },
+  });
+}
+
+export function useCancelRepairOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: cancelRepairOrderAction,
+    onSuccess: () => {
+      invalidateRepairsAndStock(queryClient);
+      invalidateRepairsAndShift(queryClient);
     },
   });
 }
