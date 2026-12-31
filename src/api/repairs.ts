@@ -696,6 +696,7 @@ async function insertRepairWorkRowSafe(params: {
   price: number;
   qty?: number;
   serviceId?: string | null;
+  persistToServicesCatalog?: boolean;
 }): Promise<RepairServiceLine> {
   const cleanName = params.name.trim() || 'Ремонтная работа';
   const priceRub = Math.max(0, toKopeks(params.price)) / 100;
@@ -703,11 +704,46 @@ async function insertRepairWorkRowSafe(params: {
   const candidateServiceId =
     params.serviceId && UUID_RE.test(params.serviceId.trim()) ? params.serviceId.trim() : null;
 
+  const rpcRes = await supabase.rpc('repair_work_add', {
+    p_repair: params.repairId,
+    p_name: cleanName,
+    p_price: priceRub,
+    p_qty: cleanQty,
+    p_service: candidateServiceId,
+    p_persist_catalog: Boolean(params.persistToServicesCatalog),
+  });
+
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+    const rpcRow = rpcRes.data as Record<string, unknown>;
+    if (rpcRow.id !== undefined && rpcRow.id !== null) {
+      return {
+        id: Number(rpcRow.id),
+        repairId: params.repairId,
+        serviceId: rpcRow.service_id ? String(rpcRow.service_id) : null,
+        name: String(rpcRow.name ?? cleanName),
+        price: Number(rpcRow.price ?? priceRub),
+        qty: Math.max(1, Number(rpcRow.qty ?? cleanQty)),
+      };
+    }
+  }
+
+  if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+    throw mapBackendError(rpcRes.error, 'repair_services');
+  }
+
+  let fallbackServiceId = candidateServiceId;
+  if (params.persistToServicesCatalog && !fallbackServiceId) {
+    fallbackServiceId = await persistCustomServiceToDbIfPermitted({
+      name: cleanName,
+      price: priceRub,
+    });
+  }
+
   let res = await supabase
     .from('repair_services')
     .insert({
       repair_id: params.repairId,
-      service_id: candidateServiceId,
+      service_id: fallbackServiceId,
       name: cleanName,
       price: priceRub,
       qty: cleanQty,
@@ -715,7 +751,7 @@ async function insertRepairWorkRowSafe(params: {
     .select('id,repair_id,service_id,name,price,qty')
     .maybeSingle();
 
-  if (res.error && candidateServiceId && isForeignKeyViolation(res.error)) {
+  if (res.error && fallbackServiceId && isForeignKeyViolation(res.error)) {
     res = await supabase
       .from('repair_services')
       .insert({
@@ -739,6 +775,72 @@ async function insertRepairWorkRowSafe(params: {
     price: Number(row.price ?? priceRub),
     qty: Math.max(1, Number(row.qty ?? cleanQty)),
   };
+}
+
+async function updateRepairWorkRowSafe(params: {
+  workLineId: number;
+  repairId: string;
+  name: string;
+  price: number;
+  qty?: number;
+}): Promise<void> {
+  const cleanName = params.name.trim();
+  if (!cleanName) {
+    throw new Error('Название работы не может быть пустым');
+  }
+  const priceRub = Math.max(0, toKopeks(params.price)) / 100;
+  const cleanQty = Math.max(1, Math.min(999, Math.round(Number(params.qty) || 1)));
+
+  const rpcRes = await supabase.rpc('repair_work_update', {
+    p_line_id: params.workLineId,
+    p_repair: params.repairId,
+    p_name: cleanName,
+    p_price: priceRub,
+    p_qty: cleanQty,
+  });
+
+  if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+    const rpcRow = rpcRes.data as Record<string, unknown>;
+    if (rpcRow.id !== undefined && rpcRow.id !== null) {
+      return;
+    }
+  }
+
+  if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+    throw mapBackendError(rpcRes.error, 'repair_services');
+  }
+
+  const { error } = await supabase
+    .from('repair_services')
+    .update({
+      name: cleanName,
+      price: priceRub,
+      qty: cleanQty,
+    })
+    .eq('id', params.workLineId);
+
+  if (error) throw mapBackendError(error, 'repair_services');
+}
+
+async function deleteRepairWorkRowSafe(params: {
+  workLineId: number;
+  repairId?: string;
+}): Promise<void> {
+  const rpcRes = await supabase.rpc('repair_work_delete', {
+    p_line_id: params.workLineId,
+    p_repair: params.repairId ?? null,
+  });
+
+  if (!rpcRes.error && rpcRes.data === null) {
+    return;
+  }
+
+  if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+    throw mapBackendError(rpcRes.error, 'repair_services');
+  }
+
+  const { error } = await supabase.from('repair_services').delete().eq('id', params.workLineId);
+  if (error) throw mapBackendError(error, 'repair_services');
 }
 
 export async function persistCustomServiceToDbIfPermitted(params: {
@@ -1109,8 +1211,10 @@ export async function updateRepairIntakeAction(input: {
 
     for (const oldSvc of previous) {
       if (!keptExistingIds.has(oldSvc.id)) {
-        const delRes = await supabase.from('repair_services').delete().eq('id', oldSvc.id);
-        if (delRes.error) throw mapBackendError(delRes.error, 'repair_services');
+        await deleteRepairWorkRowSafe({
+          workLineId: oldSvc.id,
+          repairId: input.repairId,
+        });
       }
     }
 
@@ -1128,15 +1232,13 @@ export async function updateRepairIntakeAction(input: {
           toKopeks(prevRow.price) !== toKopeks(linePrice) ||
           Math.max(1, Number(prevRow.qty) || 1) !== lineQty;
         if (changed) {
-          const updWork = await supabase
-            .from('repair_services')
-            .update({
-              name: lineName,
-              price: linePrice,
-              qty: lineQty,
-            })
-            .eq('id', wl.existingDbLineId);
-          if (updWork.error) throw mapBackendError(updWork.error, 'repair_services');
+          await updateRepairWorkRowSafe({
+            workLineId: wl.existingDbLineId,
+            repairId: input.repairId,
+            name: lineName,
+            price: linePrice,
+            qty: lineQty,
+          });
         }
       } else {
         await insertRepairWorkRowSafe({
@@ -1400,19 +1502,13 @@ export async function addRepairWorkAction(input: {
   serviceId?: string | null;
   persistToServicesCatalog?: boolean;
 }): Promise<void> {
-  let resolvedServiceId = input.serviceId ?? null;
-  if (input.persistToServicesCatalog && !resolvedServiceId) {
-    resolvedServiceId = await persistCustomServiceToDbIfPermitted({
-      name: input.name,
-      price: input.price,
-    });
-  }
   await insertRepairWorkRowSafe({
     repairId: input.repairId,
     name: input.name,
     price: input.price,
     qty: input.qty ?? 1,
-    serviceId: resolvedServiceId,
+    serviceId: input.serviceId ?? null,
+    persistToServicesCatalog: input.persistToServicesCatalog,
   });
   await syncRepairEstimateWithLines(input.repairId);
 }
@@ -1424,23 +1520,7 @@ export async function updateRepairWorkAction(input: {
   price: number;
   qty?: number;
 }): Promise<void> {
-  const cleanName = input.name.trim();
-  if (!cleanName) {
-    throw new Error('Название работы не может быть пустым');
-  }
-  const priceRub = Math.max(0, toKopeks(input.price)) / 100;
-  const cleanQty = Math.max(1, Math.min(999, Math.round(Number(input.qty) || 1)));
-
-  const { error } = await supabase
-    .from('repair_services')
-    .update({
-      name: cleanName,
-      price: priceRub,
-      qty: cleanQty,
-    })
-    .eq('id', input.workLineId);
-
-  if (error) throw mapBackendError(error, 'repair_services');
+  await updateRepairWorkRowSafe(input);
   await syncRepairEstimateWithLines(input.repairId);
 }
 
@@ -1450,8 +1530,7 @@ export async function deleteRepairWorkAction(
   const workLineId = typeof target === 'number' ? target : target.workLineId;
   const repairId = typeof target === 'number' ? undefined : target.repairId;
 
-  const { error } = await supabase.from('repair_services').delete().eq('id', workLineId);
-  if (error) throw mapBackendError(error, 'repair_services');
+  await deleteRepairWorkRowSafe({ workLineId, repairId });
   if (repairId) {
     await syncRepairEstimateWithLines(repairId);
   }

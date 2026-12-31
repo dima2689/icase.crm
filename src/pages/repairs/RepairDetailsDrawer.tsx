@@ -1906,30 +1906,30 @@ export function RepairDetailsDrawer({
                             <Text size="11px" fw={700} c="dimmed">
                               + Добавить произвольную работу / услугу
                             </Text>
+                            <Autocomplete
+                              size="xs"
+                              w="100%"
+                              placeholder="Название работы или услуги…"
+                              data={mergedRepairCatalog.map((s) => s.name)}
+                              value={workName}
+                              data-testid="repair-drawer-custom-work-name"
+                              onChange={(val) => {
+                                setWorkName(val);
+                                const found = mergedRepairCatalog.find(
+                                  (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
+                                );
+                                if (found && found.price >= 0 && !workPrice) {
+                                  setWorkPrice(found.price);
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleAddWork();
+                                }
+                              }}
+                            />
                             <Group gap={6} align="flex-end" wrap="wrap">
-                              <Autocomplete
-                                size="xs"
-                                style={{ flex: '1 1 180px', minWidth: 0 }}
-                                placeholder="Название работы или услуги…"
-                                data={mergedRepairCatalog.map((s) => s.name)}
-                                value={workName}
-                                data-testid="repair-drawer-custom-work-name"
-                                onChange={(val) => {
-                                  setWorkName(val);
-                                  const found = mergedRepairCatalog.find(
-                                    (s) => s.name.trim().toLowerCase() === val.trim().toLowerCase(),
-                                  );
-                                  if (found && found.price >= 0 && !workPrice) {
-                                    setWorkPrice(found.price);
-                                  }
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    void handleAddWork();
-                                  }
-                                }}
-                              />
                               <SafeNumberInput
                                 size="xs"
                                 w={68}
@@ -1947,9 +1947,12 @@ export function RepairDetailsDrawer({
                               />
                               <MoneyInput
                                 size="xs"
-                                w={112}
+                                style={{ flex: '1 1 110px', minWidth: 0 }}
                                 placeholder="Цена ₽"
                                 aria-label="Цена произвольной работы"
+                                hideControls
+                                currencySymbol="₽"
+                                rightSectionPointerEvents="none"
                                 value={workPrice}
                                 data-testid="repair-drawer-custom-work-price"
                                 onChange={(val) => setWorkPrice(val)}
@@ -1957,6 +1960,7 @@ export function RepairDetailsDrawer({
                               <Button
                                 size="xs"
                                 color="blue"
+                                style={{ flexShrink: 0 }}
                                 leftSection={<Plus size={13} />}
                                 loading={addWorkMutation.isPending}
                                 data-testid="repair-drawer-custom-work-submit"

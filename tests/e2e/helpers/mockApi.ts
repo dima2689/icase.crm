@@ -1104,6 +1104,81 @@ export async function setupMockCrm(
           await fulfillJson(route, null);
           return;
         }
+        case 'repair_work_add': {
+          const repId = String(payload.p_repair ?? '');
+          const name = String(payload.p_name ?? '').trim() || 'Ремонтная работа';
+          const price = Math.max(0, Number(payload.p_price ?? 0));
+          const qty = Math.max(1, Math.min(999, Math.round(Number(payload.p_qty ?? 1) || 1)));
+          const rawSvcId = payload.p_service ? String(payload.p_service) : null;
+          const persistCatalog = Boolean(payload.p_persist_catalog);
+
+          let resolvedSvcId: string | null = null;
+          if (rawSvcId && db.services.some((s) => String(s.id) === rawSvcId)) {
+            resolvedSvcId = rawSvcId;
+          } else if (persistCatalog) {
+            const existingSvc = db.services.find(
+              (s) => String(s.name ?? '').trim().toLowerCase() === name.toLowerCase(),
+            );
+            if (existingSvc) {
+              resolvedSvcId = String(existingSvc.id);
+            } else {
+              const newSvcId = `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`;
+              db.services.push({
+                id: newSvcId,
+                name,
+                grp: 'Ремонт и диагностика',
+                price,
+                is_active: true,
+              } as (typeof db.services)[number]);
+              resolvedSvcId = newSvcId;
+            }
+          }
+
+          const nextId =
+            db.repair_services.reduce((mx, row) => Math.max(mx, Number(row.id ?? 0) || 0), 500) + 1;
+          const createdRow = {
+            id: nextId,
+            repair_id: repId,
+            service_id: resolvedSvcId,
+            name,
+            price,
+            qty,
+          };
+          db.repair_services.push(createdRow as unknown as (typeof db.repair_services)[number]);
+          await fulfillJson(route, createdRow);
+          return;
+        }
+        case 'repair_work_update': {
+          const lineId = Number(payload.p_line_id ?? 0);
+          const name = String(payload.p_name ?? '').trim();
+          const price = Math.max(0, Number(payload.p_price ?? 0));
+          const qty = Math.max(1, Math.min(999, Math.round(Number(payload.p_qty ?? 1) || 1)));
+          const existing = db.repair_services.find((row) => Number(row.id) === lineId) as
+            | Record<string, unknown>
+            | undefined;
+          if (!existing) {
+            await route.fulfill({
+              status: 400,
+              contentType: 'application/json',
+              body: JSON.stringify({ code: '22023', message: 'Строка работы не найдена' }),
+            });
+            return;
+          }
+          existing.name = name;
+          existing.price = price;
+          existing.qty = qty;
+          await fulfillJson(route, existing);
+          return;
+        }
+        case 'repair_work_delete': {
+          const lineId = Number(payload.p_line_id ?? 0);
+          const idx = db.repair_services.findIndex((row) => Number(row.id) === lineId);
+          if (idx >= 0) {
+            db.repair_services.splice(idx, 1);
+          }
+          await fulfillJson(route, null);
+          return;
+        }
         case 'install_repair_part': {
           const repId = String(payload.p_repair ?? '');
           const prodId = String(payload.p_product ?? '');

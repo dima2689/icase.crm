@@ -2532,25 +2532,25 @@ export function CreateRepairModal({
                       style={{ borderColor: '#BFDBFE', backgroundColor: '#EFF6FF' }}
                     >
                       <Stack gap={6}>
+                        <TextInput
+                          size="xs"
+                          w="100%"
+                          label="Название работы / услуги"
+                          placeholder="Например: Восстановление сети / модема"
+                          value={arbitraryServiceName}
+                          data-testid="repair-arbitrary-service-name"
+                          onChange={(e) => setArbitraryServiceName(e.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddArbitraryService();
+                            }
+                          }}
+                        />
                         <Group gap={6} align="flex-end" wrap="wrap">
-                          <TextInput
-                            size="xs"
-                            style={{ flex: '1 1 170px', minWidth: 0 }}
-                            label="Название работы / услуги"
-                            placeholder="Например: Пайка разъёма FPC дисплея"
-                            value={arbitraryServiceName}
-                            data-testid="repair-arbitrary-service-name"
-                            onChange={(e) => setArbitraryServiceName(e.currentTarget.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddArbitraryService();
-                              }
-                            }}
-                          />
                           <SafeNumberInput
                             size="xs"
-                            w={64}
+                            w={68}
                             label="Кол-во"
                             min={1}
                             max={999}
@@ -2563,9 +2563,12 @@ export function CreateRepairModal({
                           />
                           <MoneyInput
                             size="xs"
-                            w={110}
+                            style={{ flex: '1 1 110px', minWidth: 0 }}
                             label="Цена ₽"
                             placeholder="0"
+                            hideControls
+                            currencySymbol="₽"
+                            rightSectionPointerEvents="none"
                             value={arbitraryServicePrice}
                             data-testid="repair-arbitrary-service-price"
                             onChange={(val) => setArbitraryServicePrice(val)}
@@ -2574,6 +2577,7 @@ export function CreateRepairModal({
                             type="button"
                             size="xs"
                             color="blue"
+                            style={{ flexShrink: 0 }}
                             leftSection={<Plus size={13} />}
                             onClick={handleAddArbitraryService}
                             data-testid="repair-arbitrary-service-submit"

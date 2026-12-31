@@ -50,7 +50,16 @@ subscribeOfflineQueryCache(queryClient);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void reg.update().catch(() => undefined);
+          }
+        });
+      })
+      .catch(() => undefined);
   });
 }
 
