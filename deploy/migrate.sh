@@ -58,5 +58,5 @@ if [ -n "$TAC_URL" ] && [ "$(q -c "select count(*) from public.tac_db")" = "0" ]
   else echo "migrate: справочник IMEI не скачан ($TAC_URL) — повторится при следующей выкладке"; fi
   rm -f "$tac"
 fi
-q -c "notify pgrst, 'reload schema'" >/dev/null
+q -c "notify pgrst, 'reload config'; notify pgrst, 'reload schema'" >/dev/null
 echo "migrate: применено новых миграций — $n"

@@ -7,6 +7,7 @@ import {
   addRepairWorkAction,
   computeRepairPartsPurchaseCost,
   computeRepairTotal,
+  deleteRepairWorkAction,
   updateRepairPricingAction,
   updateRepairWorkAction,
 } from '../../src/api/repairs';
@@ -502,5 +503,127 @@ describe('Полноценный цикл раздела «Ремонты» и �
       expect(saved.rules.categories.repairs.value).toBe(40);
       expect(saved.rules.deductRepairPartsCost).toBe(true);
     });
+  });
+
+  it('6. repair_work_add / repair_work_update / repair_work_delete выполняются атомарно через RPC без прямой записи в таблицу repair_services', async () => {
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    let directTableWrites = 0;
+
+    const rpcSpy = vi.spyOn(supabase, 'rpc').mockImplementation((async (
+      fn: string,
+      args: Record<string, unknown>,
+    ) => {
+      rpcCalls.push({ fn, args });
+      if (fn === 'repair_work_add') {
+        return {
+          data: {
+            id: 901,
+            repair_id: args.p_repair,
+            service_id: '00000000-0000-4000-8000-000000000901',
+            name: args.p_name,
+            price: args.p_price,
+            qty: args.p_qty,
+          },
+          error: null,
+        };
+      }
+      if (fn === 'repair_work_update') {
+        return {
+          data: {
+            id: args.p_line_id,
+            repair_id: args.p_repair,
+            service_id: '00000000-0000-4000-8000-000000000901',
+            name: args.p_name,
+            price: args.p_price,
+            qty: args.p_qty,
+          },
+          error: null,
+        };
+      }
+      if (fn === 'repair_work_delete') {
+        return { data: null, error: null };
+      }
+      return { data: null, error: null };
+    }) as unknown as typeof supabase.rpc);
+
+    const fromSpy = vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+      if (table === 'repair_services') {
+        return {
+          insert: () => {
+            directTableWrites += 1;
+            throw new Error('Старая вкладка. Запрос отклонён.');
+          },
+          update: () => {
+            directTableWrites += 1;
+            throw new Error('Старая вкладка. Запрос отклонён.');
+          },
+          delete: () => {
+            directTableWrites += 1;
+            throw new Error('Старая вкладка. Запрос отклонён.');
+          },
+          select: () => ({ eq: async () => ({ data: [{ price: 6000, qty: 1 }], error: null }) }),
+        };
+      }
+      if (table === 'repairs') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: 'rep-rpc-5250', status: 'work', appearance: '', estimate: 0 },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+    }) as unknown as typeof supabase.from);
+
+    try {
+      await addRepairWorkAction({
+        repairId: 'rep-rpc-5250',
+        name: 'Восстановление сети / модема',
+        price: 6000,
+        qty: 1,
+        persistToServicesCatalog: true,
+      });
+
+      await updateRepairWorkAction({
+        workLineId: 901,
+        repairId: 'rep-rpc-5250',
+        name: 'Восстановление сети / модема iPhone',
+        price: 6500,
+        qty: 1,
+      });
+
+      await deleteRepairWorkAction({
+        workLineId: 901,
+        repairId: 'rep-rpc-5250',
+      });
+
+      expect(directTableWrites).toBe(0);
+      expect(rpcCalls.find((c) => c.fn === 'repair_work_add')?.args).toEqual({
+        p_repair: 'rep-rpc-5250',
+        p_name: 'Восстановление сети / модема',
+        p_price: 6000,
+        p_qty: 1,
+        p_service: null,
+        p_persist_catalog: true,
+      });
+      expect(rpcCalls.find((c) => c.fn === 'repair_work_update')?.args).toEqual({
+        p_line_id: 901,
+        p_repair: 'rep-rpc-5250',
+        p_name: 'Восстановление сети / модема iPhone',
+        p_price: 6500,
+        p_qty: 1,
+      });
+      expect(rpcCalls.find((c) => c.fn === 'repair_work_delete')?.args).toEqual({
+        p_line_id: 901,
+        p_repair: 'rep-rpc-5250',
+      });
+    } finally {
+      rpcSpy.mockRestore();
+      fromSpy.mockRestore();
+    }
   });
 });
