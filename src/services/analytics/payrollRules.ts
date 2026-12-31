@@ -37,6 +37,11 @@ export interface CategoryRule {
   value: number;
 }
 
+export interface StaffCategoryOverrideRule {
+  mode: CommissionMode;
+  value: number;
+}
+
 export interface StaffPayrollOverride {
   /** Индивидуальная ставка за выход/смену (₽). Если null — используется общая ставка shiftFixRate */
   customShiftFixRate: number | null;
@@ -44,6 +49,10 @@ export interface StaffPayrollOverride {
   commissionMultiplierPct: number;
   /** Исключить конкретного сотрудника из ведомости ФОТ */
   excludedFromPayroll: boolean;
+  /** Индивидуальные ставки сотрудника по категориям (Аксессуары %, Техника %, Б/У %, Услуги %, Ремонт %) */
+  categoryOverrides?: Partial<Record<PayrollCategoryKey, StaffCategoryOverrideRule>>;
+  /** Индивидуальный % продавцу за приём/оформление ремонта */
+  customRepairSellerPercent?: number | null;
 }
 
 export interface PayrollRulesConfig {
@@ -57,6 +66,12 @@ export interface PayrollRulesConfig {
   monthlyPlanTargetRub: number;
   /** Премия каждому активному сотруднику ведомости при выполнении плана точки за период (₽) */
   planCompletionBonusRub: number;
+  /** Автоматически вычитать себестоимость запчастей из стоимости ремонта перед расчётом % зарплаты мастера */
+  deductRepairPartsCost?: boolean;
+  /** Дополнительный % продавцу/приёмщику за принятый и выданный заказ на ремонт (0 = отключено) */
+  repairSellerPercent?: number;
+  /** Вычитать ли себестоимость запчастей перед расчётом % продавца за ремонт */
+  repairSellerDeductPartsCost?: boolean;
   /** Индивидуальные условия по сотрудникам (ключ — staffId) */
   staffOverrides: Record<string, StaffPayrollOverride>;
   /** Правила расчёта комиссии по 5 категориям */
@@ -170,15 +185,53 @@ function sanitizeStaffOverrides(raw: unknown): Record<string, StaffPayrollOverri
         : 100;
     const excludedFromPayroll = Boolean(v.excludedFromPayroll);
 
+    let customRepairSellerPercent: number | null = null;
+    if (
+      v.customRepairSellerPercent !== null &&
+      v.customRepairSellerPercent !== undefined &&
+      v.customRepairSellerPercent !== ''
+    ) {
+      const rpNum = Number(v.customRepairSellerPercent);
+      if (Number.isFinite(rpNum) && rpNum >= 0) {
+        customRepairSellerPercent = Math.min(100, Math.round(rpNum * 100) / 100);
+      }
+    }
+
+    const categoryOverrides: Partial<Record<PayrollCategoryKey, StaffCategoryOverrideRule>> = {};
+    if (v.categoryOverrides && typeof v.categoryOverrides === 'object') {
+      const rawCatOv = v.categoryOverrides as Record<string, unknown>;
+      for (const catKey of PAYROLL_CATEGORY_ORDER) {
+        const entry = rawCatOv[catKey];
+        if (entry && typeof entry === 'object') {
+          const eObj = entry as Record<string, unknown>;
+          const mode: CommissionMode = isValidCommissionMode(eObj.mode)
+            ? eObj.mode
+            : 'percent_revenue';
+          const valNum = Number(eObj.value);
+          if (Number.isFinite(valNum) && valNum >= 0) {
+            categoryOverrides[catKey] = {
+              mode,
+              value: clampRuleValue(mode, valNum, 0),
+            };
+          }
+        }
+      }
+    }
+    const hasCatOverrides = Object.keys(categoryOverrides).length > 0;
+
     if (
       customShiftFixRate !== null ||
       commissionMultiplierPct !== 100 ||
-      excludedFromPayroll
+      excludedFromPayroll ||
+      customRepairSellerPercent !== null ||
+      hasCatOverrides
     ) {
       out[cleanId] = {
         customShiftFixRate,
         commissionMultiplierPct,
         excludedFromPayroll,
+        ...(hasCatOverrides ? { categoryOverrides } : {}),
+        ...(customRepairSellerPercent !== null ? { customRepairSellerPercent } : {}),
       };
     }
   }
@@ -240,12 +293,31 @@ export function sanitizePayrollRules(raw: unknown): PayrollRulesConfig {
     }
   }
 
+  const deductRepairPartsCost =
+    typeof obj.deductRepairPartsCost === 'boolean'
+      ? obj.deductRepairPartsCost
+      : categories.repairs.mode === 'percent_margin';
+
+  const rawSellerRepairPct = Number(obj.repairSellerPercent);
+  const repairSellerPercent =
+    Number.isFinite(rawSellerRepairPct) && rawSellerRepairPct >= 0
+      ? Math.min(100, Math.round(rawSellerRepairPct * 100) / 100)
+      : 0;
+
+  const repairSellerDeductPartsCost =
+    typeof obj.repairSellerDeductPartsCost === 'boolean'
+      ? obj.repairSellerDeductPartsCost
+      : true;
+
   return {
     shiftFixRate,
     deductRefunds,
     includeOwnerInPayroll,
     monthlyPlanTargetRub,
     planCompletionBonusRub,
+    deductRepairPartsCost,
+    repairSellerPercent,
+    repairSellerDeductPartsCost,
     staffOverrides,
     categories,
   };
@@ -419,4 +491,110 @@ export function computeRuleCommissionKopeks(params: {
 
   if (multiplierPct === 100) return baseK;
   return Math.max(0, Math.round((baseK * Math.max(0, multiplierPct)) / 100));
+}
+
+/**
+ * Возвращает эффективное правило категории для конкретного сотрудника с учётом
+ * индивидуальных ставок и флага вычета себестоимости запчастей для ремонтов.
+ */
+export function resolveEffectiveStaffCategoryRule(
+  rules: PayrollRulesConfig,
+  sellerId: string | null | undefined,
+  category: PayrollCategoryKey,
+): { rule: CategoryRule; hasPersonalOverride: boolean } {
+  const baseRule = rules.categories[category];
+  const ov = sellerId ? rules.staffOverrides?.[sellerId]?.categoryOverrides?.[category] : undefined;
+  let mode: CommissionMode = ov ? ov.mode : baseRule.mode;
+  const value: number = ov ? ov.value : baseRule.value;
+
+  if (category === 'repairs' && rules.deductRepairPartsCost && mode === 'percent_revenue') {
+    mode = 'percent_margin';
+  }
+
+  return {
+    rule: {
+      ...baseRule,
+      mode,
+      value,
+    },
+    hasPersonalOverride: Boolean(ov),
+  };
+}
+
+/**
+ * Рассчитывает предпросмотр экономики и зарплаты по заказу на ремонт:
+ * Выручка ремонта − Себестоимость запчастей = Чистая база → ЗП мастеру и ЗП продавцу.
+ */
+export function computeRepairOrderPayrollPreview(params: {
+  rules: PayrollRulesConfig;
+  grossRepairRub: number;
+  partsPurchaseCostRub: number;
+  masterId?: string | null;
+  sellerId?: string | null;
+}): {
+  grossRepairRub: number;
+  partsPurchaseCostRub: number;
+  netAfterPartsRub: number;
+  masterPayRub: number;
+  masterRuleBadge: string;
+  sellerPayRub: number;
+  sellerRuleBadge: string;
+} {
+  const grossK = Math.max(0, toKopeks(params.grossRepairRub));
+  const partsCostK = Math.max(0, toKopeks(params.partsPurchaseCostRub));
+  const netAfterPartsK = grossK - partsCostK;
+
+  const { rule: masterRule, hasPersonalOverride: masterPersonal } =
+    resolveEffectiveStaffCategoryRule(params.rules, params.masterId, 'repairs');
+  const masterMult =
+    !masterPersonal && params.masterId && params.rules.staffOverrides?.[params.masterId]
+      ? params.rules.staffOverrides[params.masterId].commissionMultiplierPct
+      : 100;
+
+  const masterPayK = computeRuleCommissionKopeks({
+    rule: masterRule,
+    qty: grossK > 0 ? 1 : 0,
+    revenueKopeks: grossK,
+    costKopeks: partsCostK,
+    multiplierPct: masterMult,
+  });
+
+  const sellerCustomPct =
+    params.sellerId && params.rules.staffOverrides?.[params.sellerId]?.customRepairSellerPercent != null
+      ? params.rules.staffOverrides[params.sellerId].customRepairSellerPercent!
+      : null;
+  const effectiveSellerPct = sellerCustomPct ?? (params.rules.repairSellerPercent ?? 0);
+  const sellerDeductParts = params.rules.repairSellerDeductPartsCost !== false;
+  const sellerRule: CategoryRule = {
+    category: 'repairs',
+    label: 'Приём / сопровождение ремонта',
+    shortLabel: 'Продавец (ремонт)',
+    description: '',
+    mode: sellerDeductParts ? 'percent_margin' : 'percent_revenue',
+    value: Math.max(0, effectiveSellerPct),
+  };
+
+  const sellerPayK =
+    effectiveSellerPct > 0
+      ? computeRuleCommissionKopeks({
+          rule: sellerRule,
+          qty: grossK > 0 ? 1 : 0,
+          revenueKopeks: grossK,
+          costKopeks: partsCostK,
+          multiplierPct: 100,
+        })
+      : 0;
+
+  return {
+    grossRepairRub: fromKopeks(grossK),
+    partsPurchaseCostRub: fromKopeks(partsCostK),
+    netAfterPartsRub: fromKopeks(netAfterPartsK),
+    masterPayRub: fromKopeks(masterPayK),
+    masterRuleBadge:
+      masterMult !== 100
+        ? `${formatCategoryRuleBadge(masterRule)} (×${masterMult}%)`
+        : formatCategoryRuleBadge(masterRule),
+    sellerPayRub: fromKopeks(sellerPayK),
+    sellerRuleBadge: effectiveSellerPct > 0 ? formatCategoryRuleBadge(sellerRule) : '0%',
+  };
 }

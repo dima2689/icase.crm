@@ -32,6 +32,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Coins,
   Copy,
   Cpu,
   Droplets,
@@ -63,6 +64,7 @@ import {
   useRecordRepairPrepayment,
   useRepairDetails,
   useRepairStaffOptions,
+  useRepairSuppliers,
   useReturnRepairPart,
   useServicePriceCatalog,
   useUpdateRepairPricing,
@@ -71,6 +73,7 @@ import {
 } from '../../api/repairs';
 import {
   REPAIR_STATUS_META,
+  type RepairCustomPartLine,
   type RepairRecord,
   type RepairServiceLine,
   type RepairStatusKey,
@@ -106,7 +109,16 @@ import {
 } from '../../services/printing/presets';
 import { printByTemplateType, printRepairActA4 } from '../../services/printing/printEngine';
 import { useServicesCatalog } from '../../services/servicesCatalog';
+import { pushSpaHistoryUrl } from '../../hooks/useUrlEntityId';
 import {
+  computeRepairOrderPayrollPreview,
+  loadStoredPayrollState,
+  PAYROLL_STORAGE_KEY,
+  PAYROLL_UPDATED_EVENT,
+  type StoredPayrollStateV1,
+} from '../../services/analytics/payrollRules';
+import {
+  extractPhone10,
   formatDateTime,
   formatMoney,
   fromKopeks,
@@ -157,7 +169,8 @@ export function RepairDetailsDrawer({
   const shopSettingsQuery = useShopSettings();
 
   const detailsQuery = useRepairDetails(repairId, points);
-  const repair = detailsQuery.data ?? fallbackRepair;
+  const repair =
+    detailsQuery.data && detailsQuery.data.id === repairId ? detailsQuery.data : fallbackRepair;
 
   const repairPoint = useMemo(
     () => points.find((p) => p.id === repair?.pointId) ?? points[0] ?? null,
@@ -169,7 +182,24 @@ export function RepairDetailsDrawer({
 
   const serviceCatalogQuery = useServicePriceCatalog();
   const staffOptionsQuery = useRepairStaffOptions(Boolean(repairId));
+  const suppliersQuery = useRepairSuppliers(Boolean(repairId));
   const { activeServices: localCatalogServices } = useServicesCatalog();
+
+  const [payrollState, setPayrollState] = useState<StoredPayrollStateV1>(() =>
+    loadStoredPayrollState(),
+  );
+  useEffect(() => {
+    const syncPayroll = () => setPayrollState(loadStoredPayrollState());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === PAYROLL_STORAGE_KEY) syncPayroll();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(PAYROLL_UPDATED_EVENT, syncPayroll);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(PAYROLL_UPDATED_EVENT, syncPayroll);
+    };
+  }, []);
 
   const [quickCatalogPickId, setQuickCatalogPickId] = useState<string | null>(null);
   const [saveCustomWorkToCatalog, setSaveCustomWorkToCatalog] = useState<boolean>(true);
@@ -190,6 +220,24 @@ export function RepairDetailsDrawer({
   const [prepayBoxOpen, setPrepayBoxOpen] = useState<boolean>(false);
   const [prepayAmountDraft, setPrepayAmountDraft] = useState<number>(0);
   const [prepayMethodDraft, setPrepayMethodDraft] = useState<'cash' | 'card' | 'sbp'>('cash');
+
+  // Дополнительный контакт в карточке ремонта
+  const [extraContactEditOpen, setExtraContactEditOpen] = useState<boolean>(false);
+  const [extraContactDraft, setExtraContactDraft] = useState<string>('');
+
+  // Произвольные запчасти с поставщиком и себестоимостью
+  const [customPartName, setCustomPartName] = useState<string>('');
+  const [customPartSupplier, setCustomPartSupplier] = useState<string>('');
+  const [customPartCost, setCustomPartCost] = useState<number>(0);
+  const [customPartClientPrice, setCustomPartClientPrice] = useState<number>(0);
+  const [customPartQty, setCustomPartQty] = useState<number>(1);
+
+  const [editingCustomPartId, setEditingCustomPartId] = useState<string | null>(null);
+  const [editPartName, setEditPartName] = useState<string>('');
+  const [editPartSupplier, setEditPartSupplier] = useState<string>('');
+  const [editPartCost, setEditPartCost] = useState<number>(0);
+  const [editPartClientPrice, setEditPartClientPrice] = useState<number>(0);
+  const [editPartQty, setEditPartQty] = useState<number>(1);
 
   const [cancelModalOpen, setCancelModalOpen] = useState<boolean>(false);
 
@@ -250,6 +298,7 @@ export function RepairDetailsDrawer({
   const isManagerOrOwner = isOwnerOrAdminUser(staff);
   const perms = usePermissions(staff);
   const canInstallParts = perms.canInstallRepairParts;
+  const canViewCost = perms.canViewCostPrice || perms.canInstallRepairParts;
   const canEditOrder = !isClosed || isManagerOrOwner;
 
   const extraConditionChips = useMemo(
@@ -274,18 +323,25 @@ export function RepairDetailsDrawer({
     ],
   );
 
+  // Сбрасываем открытые инлайн-панели ТОЛЬКО при переключении на другой заказ, чтобы вёрстка не прыгала при фоновом refetch!
+  useEffect(() => {
+    setPasscodeRevealed(false);
+    setEditingWorkId(null);
+    setEditingCustomPartId(null);
+    setPrepayBoxOpen(false);
+    setPrepayAmountDraft(0);
+    setExtraContactEditOpen(false);
+  }, [repair?.id]);
+
   useEffect(() => {
     if (!repair) return;
     setDiagnosisDraft(repair.diagnosis ?? '');
-    setPasscodeRevealed(false);
-    setEditingWorkId(null);
-    setPrepayBoxOpen(false);
-    setPrepayAmountDraft(0);
     const activeEstimate =
       repair.approvedSum && repair.approvedSum > 0 ? repair.approvedSum : repair.estimate ?? 0;
     setEstimateDraft(activeEstimate);
     setApprovedChecked(Boolean(repair.approved));
     setExternalPartsDraft(intakeSnapshot?.partsCostRub ?? 0);
+    setExtraContactDraft(intakeSnapshot?.extraContact ?? '');
     setWarrantyDaysDraft(repair.warrantyDays ?? 90);
     setClosedFinalPriceDraft(repair.finalPrice > 0 ? repair.finalPrice : repair.computedTotal);
   }, [
@@ -298,10 +354,12 @@ export function RepairDetailsDrawer({
     repair?.finalPrice,
     repair?.computedTotal,
     intakeSnapshot?.partsCostRub,
+    intakeSnapshot?.extraContact,
   ]);
 
   const services = repair?.services ?? [];
   const activeParts = (repair?.parts ?? []).filter((p) => !p.returned);
+  const customParts = intakeSnapshot?.customParts ?? [];
 
   const worksTotalK = services.reduce(
     (acc, s) => acc + toKopeks(s.price) * Math.max(1, Number(s.qty) || 1),
@@ -311,11 +369,16 @@ export function RepairDetailsDrawer({
     (acc, p) => acc + toKopeks(p.price) * Math.max(1, Number(p.qty) || 1),
     0,
   );
+  const customPartsClientK = customParts.reduce(
+    (acc, cp) => acc + toKopeks(cp.clientPrice) * Math.max(1, Number(cp.qty) || 1),
+    0,
+  );
   const intakePartsOnlyK =
     partsTotalK === 0 && intakeSnapshot && intakeSnapshot.partsCostRub > 0
       ? toKopeks(intakeSnapshot.partsCostRub)
-      : 0;
+      : customPartsClientK;
   const linesSumK = worksTotalK + partsTotalK + intakePartsOnlyK;
+  const totalPartsPurchaseCostRub = intakeSnapshot?.totalPartsPurchaseCostRub ?? 0;
 
   const baseTotalRub =
     linesSumK > 0
@@ -349,6 +412,47 @@ export function RepairDetailsDrawer({
     }
     return opts;
   }, [staffOptionsQuery.data, repair?.masterId, repair?.masterName]);
+
+  const sellerSelectData = useMemo(() => {
+    const list = staffOptionsQuery.data ?? [];
+    const opts = [{ value: '__none__', label: 'Не указан' }];
+    const seen = new Set<string>();
+    if (intakeSnapshot?.sellerId && intakeSnapshot.sellerName) {
+      seen.add(intakeSnapshot.sellerId);
+      opts.push({ value: intakeSnapshot.sellerId, label: intakeSnapshot.sellerName });
+    }
+    if (staff.id && !seen.has(staff.id)) {
+      seen.add(staff.id);
+      opts.push({ value: staff.id, label: staff.fullName });
+    }
+    for (const st of list) {
+      if (seen.has(st.id)) continue;
+      seen.add(st.id);
+      opts.push({ value: st.id, label: st.fullName });
+    }
+    return opts;
+  }, [staffOptionsQuery.data, intakeSnapshot?.sellerId, intakeSnapshot?.sellerName, staff.id, staff.fullName]);
+
+  const effectiveGrossForPreviewRub =
+    isClosed && (repair?.finalPrice ?? 0) > 0 ? repair!.finalPrice : baseTotalRub;
+
+  const payrollPreview = useMemo(
+    () =>
+      computeRepairOrderPayrollPreview({
+        rules: payrollState.rules,
+        grossRepairRub: effectiveGrossForPreviewRub,
+        partsPurchaseCostRub: totalPartsPurchaseCostRub,
+        masterId: repair?.masterId,
+        sellerId: intakeSnapshot?.sellerId,
+      }),
+    [
+      payrollState.rules,
+      effectiveGrossForPreviewRub,
+      totalPartsPurchaseCostRub,
+      repair?.masterId,
+      intakeSnapshot?.sellerId,
+    ],
+  );
 
   const quickServiceChips = useMemo(() => {
     const existingNamesLower = new Set(services.map((s) => s.name.trim().toLowerCase()));
@@ -426,6 +530,181 @@ export function RepairDetailsDrawer({
       notifications.show({
         color: 'red',
         title: 'Не удалось назначить мастера',
+        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+      });
+    }
+  };
+
+  const handleSellerChange = async (nextVal: string | null) => {
+    if (!repair || !nextVal) return;
+    const nextSellerId = nextVal === '__none__' ? null : nextVal;
+    const currentSellerId = intakeSnapshot?.sellerId ?? null;
+    if (currentSellerId === nextSellerId) return;
+    const chosenLabel =
+      nextSellerId ? sellerSelectData.find((s) => s.value === nextSellerId)?.label || '' : '';
+    try {
+      await updatePricingMutation.mutateAsync({
+        repairId: repair.id,
+        sellerId: nextSellerId,
+        sellerName: chosenLabel,
+        currentAppearance: repair.appearance,
+        extraConditionChips,
+      });
+      notifications.show({
+        color: 'teal',
+        title: 'Продавец / приёмщик обновлён',
+        message: nextSellerId ? `Назначен: ${chosenLabel}` : 'Приёмщик снят',
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось сохранить продавца',
+        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+      });
+    }
+  };
+
+  const handleSaveExtraContact = async () => {
+    if (!repair) return;
+    const cleanContact = extraContactDraft.trim();
+    try {
+      await updatePricingMutation.mutateAsync({
+        repairId: repair.id,
+        extraContact: cleanContact,
+        currentAppearance: repair.appearance,
+        extraConditionChips,
+      });
+      setExtraContactEditOpen(false);
+      notifications.show({
+        color: 'teal',
+        title: cleanContact ? 'Дополнительный контакт сохранён' : 'Дополнительный контакт удалён',
+        message: cleanContact || `Заказ №${repair.num}`,
+      });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Ошибка сохранения контакта',
+        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+      });
+    }
+  };
+
+  const persistCustomPartsList = async (
+    nextList: RepairCustomPartLine[],
+    toastTitle: string,
+    toastMessage: string,
+  ) => {
+    if (!repair) return;
+    const nextClientPartsK = nextList.reduce(
+      (acc, item) => acc + toKopeks(item.clientPrice) * Math.max(1, Number(item.qty) || 1),
+      0,
+    );
+    const nextEst =
+      worksTotalK > 0 || partsTotalK > 0 || nextClientPartsK > 0
+        ? fromKopeks(worksTotalK + partsTotalK + nextClientPartsK)
+        : undefined;
+    await updatePricingMutation.mutateAsync({
+      repairId: repair.id,
+      customParts: nextList,
+      ...(nextList.length > 0 && nextClientPartsK >= 0
+        ? { externalPartsCost: fromKopeks(nextClientPartsK) }
+        : {}),
+      ...(nextEst !== undefined ? { estimate: nextEst } : {}),
+      currentAppearance: repair.appearance,
+      extraConditionChips,
+    });
+    notifications.show({
+      color: 'teal',
+      title: toastTitle,
+      message: toastMessage,
+    });
+  };
+
+  const handleAddCustomPart = async () => {
+    if (!repair) return;
+    const cleanName = customPartName.trim();
+    if (!cleanName) {
+      notifications.show({
+        color: 'orange',
+        title: 'Укажите название запчасти',
+        message: 'Введите наименование детали (например: Дисплей Original)',
+      });
+      return;
+    }
+    const line: RepairCustomPartLine = {
+      id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      supplier: customPartSupplier.trim(),
+      cost: Math.max(0, Number(customPartCost) || 0),
+      clientPrice: Math.max(0, Number(customPartClientPrice) || 0),
+      qty: Math.max(1, Math.min(999, Math.round(Number(customPartQty) || 1))),
+    };
+    try {
+      await persistCustomPartsList(
+        [...customParts, line],
+        'Запчасть добавлена в заказ',
+        `${line.name}${line.supplier ? ` (${line.supplier})` : ''} · себестоимость ${formatMoney(line.cost * line.qty)}`,
+      );
+      setCustomPartName('');
+      setCustomPartCost(0);
+      setCustomPartClientPrice(0);
+      setCustomPartQty(1);
+      void suppliersQuery.refetch();
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось добавить запчасть',
+        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+      });
+    }
+  };
+
+  const handleStartEditCustomPart = (cp: RepairCustomPartLine) => {
+    setEditingCustomPartId(cp.id);
+    setEditPartName(cp.name);
+    setEditPartSupplier(cp.supplier);
+    setEditPartCost(cp.cost);
+    setEditPartClientPrice(cp.clientPrice);
+    setEditPartQty(cp.qty);
+  };
+
+  const handleSaveEditedCustomPart = async (cpId: string) => {
+    const cleanName = editPartName.trim();
+    if (!cleanName) return;
+    const nextList = customParts.map((item) =>
+      item.id === cpId
+        ? {
+            ...item,
+            name: cleanName,
+            supplier: editPartSupplier.trim(),
+            cost: Math.max(0, Number(editPartCost) || 0),
+            clientPrice: Math.max(0, Number(editPartClientPrice) || 0),
+            qty: Math.max(1, Math.min(999, Math.round(Number(editPartQty) || 1))),
+          }
+        : item,
+    );
+    try {
+      await persistCustomPartsList(nextList, 'Запчасть обновлена', `${cleanName} — сохранено`);
+      setEditingCustomPartId(null);
+      void suppliersQuery.refetch();
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось обновить запчасть',
+        message: err instanceof Error ? err.message : 'Проверьте права доступа',
+      });
+    }
+  };
+
+  const handleDeleteCustomPart = async (cp: RepairCustomPartLine) => {
+    const nextList = customParts.filter((item) => item.id !== cp.id);
+    try {
+      await persistCustomPartsList(nextList, 'Запчасть удалена', cp.name);
+      if (editingCustomPartId === cp.id) setEditingCustomPartId(null);
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Не удалось удалить запчасть',
         message: err instanceof Error ? err.message : 'Проверьте права доступа',
       });
     }
@@ -787,7 +1066,9 @@ export function RepairDetailsDrawer({
                   После влаги
                 </Badge>
               )}
-              {detailsQuery.isFetching && <Loader size={14} color="blue" />}
+              <Box w={16} h={16} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {detailsQuery.isFetching && <Loader size={13} color="blue" />}
+              </Box>
             </Group>
           ) : (
             <Text fw={700}>Карточка ремонта</Text>
@@ -947,14 +1228,14 @@ export function RepairDetailsDrawer({
                       </Box>
                     )}
 
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'center' }}>
-                      <Text size="11px" c="dimmed">
-                        Принят: {formatDateTime(repair.createdAt)} · Точка: {repair.pointName}
-                      </Text>
+                    <Text size="11px" c="dimmed">
+                      Принят: {formatDateTime(repair.createdAt)} · Точка: {repair.pointName}
+                    </Text>
 
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
                       <SafeSelect
                         size="xs"
-                        label="Ответственный мастер"
+                        label="Мастер (выполнил работу — в ЗП)"
                         disabled={!canEditOrder || updateStatusMutation.isPending}
                         data={masterSelectData}
                         value={repair.masterId || '__none__'}
@@ -962,15 +1243,26 @@ export function RepairDetailsDrawer({
                         allowDeselect={false}
                         data-testid="repair-master-select"
                       />
+
+                      <SafeSelect
+                        size="xs"
+                        label="Продавец / приёмщик (в ЗП)"
+                        disabled={!canEditOrder || updatePricingMutation.isPending}
+                        data={sellerSelectData}
+                        value={intakeSnapshot.sellerId || '__none__'}
+                        onChange={(val) => void handleSellerChange(val)}
+                        allowDeselect={false}
+                        data-testid="repair-seller-select"
+                      />
                     </SimpleGrid>
                   </Stack>
                 </Paper>
 
-                {/* 2. Блок «Клиент и уведомление о готовности (WhatsApp / Telegram)» */}
+                {/* 2. Блок «Клиент, дополнительный контакт и связь (WhatsApp / Telegram)» */}
                 <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
-                  <Stack gap={6}>
-                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                      <Group gap={6} align="center">
+                  <Stack gap={8}>
+                    <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                      <Group gap={6} align="center" style={{ minWidth: 0 }}>
                         <User size={14} color="#2563EB" />
                         <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                           Клиент и связь
@@ -1021,6 +1313,112 @@ export function RepairDetailsDrawer({
                         </Text>
                       )}
                     </Group>
+
+                    {/* Дополнительный контакт клиента */}
+                    <Paper
+                      px="xs"
+                      py={6}
+                      radius="sm"
+                      style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
+                      data-testid="repair-extra-contact-card"
+                    >
+                      {extraContactEditOpen && canEditOrder ? (
+                        <Group gap={6} align="flex-end" wrap="nowrap">
+                          <TextInput
+                            size="xs"
+                            style={{ flex: 1, minWidth: 0 }}
+                            label="Дополнительный контакт (телефон / чей номер / @telegram)"
+                            placeholder="+7 (920) 036-67-73 (муж Андрей)"
+                            value={extraContactDraft}
+                            data-testid="repair-drawer-extra-contact-input"
+                            onChange={(e) => setExtraContactDraft(e.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleSaveExtraContact();
+                              } else if (e.key === 'Escape') {
+                                setExtraContactEditOpen(false);
+                                setExtraContactDraft(intakeSnapshot.extraContact);
+                              }
+                            }}
+                          />
+                          <Button
+                            size="xs"
+                            color="blue"
+                            loading={updatePricingMutation.isPending}
+                            data-testid="repair-drawer-save-extra-contact-btn"
+                            onClick={() => void handleSaveExtraContact()}
+                          >
+                            Сохранить
+                          </Button>
+                        </Group>
+                      ) : (
+                        <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                          <Box style={{ minWidth: 0, flex: 1 }}>
+                            <Text size="10px" fw={700} c="dimmed" tt="uppercase">
+                              Дополнительный контакт
+                            </Text>
+                            {intakeSnapshot.extraContact ? (
+                              <Group gap={6} align="center" wrap="wrap" mt={1}>
+                                {extractPhone10(intakeSnapshot.extraContact).length === 10 ? (
+                                  <Anchor
+                                    href={`tel:+7${extractPhone10(intakeSnapshot.extraContact)}`}
+                                    size="xs"
+                                    fw={600}
+                                    className="tabular-nums"
+                                  >
+                                    {intakeSnapshot.extraContact}
+                                  </Anchor>
+                                ) : (
+                                  <Text size="xs" fw={600}>
+                                    {intakeSnapshot.extraContact}
+                                  </Text>
+                                )}
+                                <CopyButton value={intakeSnapshot.extraContact} timeout={1500}>
+                                  {({ copied, copy }) => (
+                                    <ActionIcon
+                                      size="xs"
+                                      variant="subtle"
+                                      color={copied ? 'teal' : 'gray'}
+                                      onClick={copy}
+                                      aria-label="Скопировать доп. контакт"
+                                    >
+                                      {copied ? <Check size={11} /> : <Copy size={11} />}
+                                    </ActionIcon>
+                                  )}
+                                </CopyButton>
+                              </Group>
+                            ) : (
+                              <Text size="xs" c="dimmed">
+                                Не указан
+                              </Text>
+                            )}
+                          </Box>
+
+                          {canEditOrder && (
+                            <Button
+                              size="compact-xs"
+                              variant="subtle"
+                              color="blue"
+                              leftSection={
+                                intakeSnapshot.extraContact ? (
+                                  <Pencil size={11} />
+                                ) : (
+                                  <Plus size={11} />
+                                )
+                              }
+                              data-testid="repair-drawer-edit-extra-contact-btn"
+                              onClick={() => {
+                                setExtraContactDraft(intakeSnapshot.extraContact);
+                                setExtraContactEditOpen(true);
+                              }}
+                            >
+                              {intakeSnapshot.extraContact ? 'Изменить' : 'Указать доп. контакт'}
+                            </Button>
+                          )}
+                        </Group>
+                      )}
+                    </Paper>
                   </Stack>
                 </Paper>
 
@@ -1205,30 +1603,38 @@ export function RepairDetailsDrawer({
                       </Box>
                     </SimpleGrid>
 
-                    {/* Диагностика мастера */}
+                    {/* Диагностика мастера (кнопка сохранения всегда на месте — без прыжка высоты при вводе) */}
                     <Stack gap={4}>
+                      <Group justify="space-between" align="center" wrap="nowrap">
+                        <Text size="xs" fw={600}>
+                          Результат диагностики / заметки мастера
+                        </Text>
+                        {canEditOrder && (
+                          <Button
+                            size="compact-xs"
+                            variant={
+                              diagnosisDraft.trim() !== (repair.diagnosis ?? '').trim()
+                                ? 'filled'
+                                : 'subtle'
+                            }
+                            color="blue"
+                            disabled={diagnosisDraft.trim() === (repair.diagnosis ?? '').trim()}
+                            loading={updateStatusMutation.isPending}
+                            onClick={() => void handleSaveDiagnosis()}
+                          >
+                            Сохранить
+                          </Button>
+                        )}
+                      </Group>
                       <Textarea
                         size="xs"
-                        label="Результат диагностики / заметки мастера"
+                        aria-label="Результат диагностики / заметки мастера"
                         placeholder="Укажите выявленную причину поломки и рекомендации…"
                         minRows={2}
-                        autosize
                         disabled={!canEditOrder}
                         value={diagnosisDraft}
                         onChange={(e) => setDiagnosisDraft(e.currentTarget.value)}
                       />
-                      {diagnosisDraft.trim() !== (repair.diagnosis ?? '').trim() && (
-                        <Group justify="flex-end">
-                          <Button
-                            size="compact-xs"
-                            variant="light"
-                            loading={updateStatusMutation.isPending}
-                            onClick={() => void handleSaveDiagnosis()}
-                          >
-                            Сохранить диагностику
-                          </Button>
-                        </Group>
-                      )}
                     </Stack>
 
                     {/* Галерея фото до ремонта */}
@@ -1572,7 +1978,7 @@ export function RepairDetailsDrawer({
                   </Stack>
                 </Paper>
 
-                {/* 5. Запчасти (списание со склада + редактирование стоимости внешних запчастей) */}
+                {/* 5. Запчасти: произвольное добавление (поставщик + себестоимость) и списание со склада */}
                 <Paper
                   p="sm"
                   radius="md"
@@ -1581,30 +1987,41 @@ export function RepairDetailsDrawer({
                   data-testid="repair-parts-section"
                 >
                   <Stack gap="xs">
-                    <Group justify="space-between" align="center">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
                       <Group gap={6}>
                         <Cpu size={15} color="#0D9488" />
                         <Text size="xs" fw={700} tt="uppercase">
-                          Запчасти ({activeParts.length})
+                          Запчасти ({activeParts.length + customParts.length})
                         </Text>
                       </Group>
-                      <Text size="xs" fw={700} className="tabular-nums">
-                        {formatMoney(fromKopeks(partsTotalK + intakePartsOnlyK))}
-                      </Text>
+                      <Group gap={8} align="center">
+                        {canViewCost && totalPartsPurchaseCostRub > 0 && (
+                          <Badge size="xs" color="teal" variant="light" className="tabular-nums">
+                            Себестоимость: {formatMoney(totalPartsPurchaseCostRub)}
+                          </Badge>
+                        )}
+                        <Text size="xs" fw={700} className="tabular-nums">
+                          {formatMoney(fromKopeks(partsTotalK + intakePartsOnlyK))}
+                        </Text>
+                      </Group>
                     </Group>
 
+                    {/* Списанные со склада запчасти */}
                     {activeParts.length > 0 && (
                       <Stack gap={6}>
                         {activeParts.map((pt) => (
-                          <Paper key={pt.id} p="xs" style={{ backgroundColor: '#F8FAFC' }}>
+                          <Paper key={pt.id} p="xs" withBorder style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}>
                             <Group justify="space-between" wrap="nowrap" gap="xs">
                               <Box style={{ minWidth: 0, flex: 1 }}>
                                 <Text size="xs" fw={600} lineClamp={1}>
                                   {pt.name}
                                 </Text>
-                                <Text size="10px" c="dimmed">
-                                  Списано: {pt.qty} шт.
-                                  {pt.price === 0 ? ' · Включено в стоимость работы' : ''}
+                                <Text size="10px" c="dimmed" className="tabular-nums">
+                                  Со склада: {pt.qty} шт.
+                                  {canViewCost && (pt.cost ?? 0) > 0
+                                    ? ` · Себестоимость: ${formatMoney((pt.cost ?? 0) * pt.qty)}`
+                                    : ''}
+                                  {pt.price === 0 ? ' · Входит в стоимость ремонта' : ''}
                                 </Text>
                               </Box>
                               <Group gap={6} wrap="nowrap">
@@ -1632,35 +2049,257 @@ export function RepairDetailsDrawer({
                       </Stack>
                     )}
 
-                    {/* Если со склада ничего не списано — разрешаем задать/изменить стоимость внешних запчастей напрямую */}
-                    {activeParts.length === 0 && canEditOrder && (
+                    {/* Произвольно добавленные запчасти с поставщиком и себестоимостью */}
+                    {customParts.length > 0 && (
+                      <Stack gap={6} data-testid="repair-custom-parts-list">
+                        {customParts.map((cp) => {
+                          const isEditingThisPart = editingCustomPartId === cp.id && canEditOrder;
+                          return (
+                            <Paper
+                              key={cp.id}
+                              p="xs"
+                              radius="sm"
+                              withBorder
+                              style={{
+                                backgroundColor: isEditingThisPart ? '#F0FDFA' : '#F8FAFC',
+                                borderColor: isEditingThisPart ? '#5EEAD4' : '#E2E8F0',
+                              }}
+                              data-testid={`repair-custom-part-row-${cp.id}`}
+                            >
+                              {isEditingThisPart ? (
+                                <Stack gap={6}>
+                                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing={6} style={{ alignItems: 'end' }}>
+                                    <TextInput
+                                      size="xs"
+                                      label="Название запчасти"
+                                      value={editPartName}
+                                      onChange={(e) => setEditPartName(e.currentTarget.value)}
+                                    />
+                                    <Autocomplete
+                                      size="xs"
+                                      label="Поставщик (от кого)"
+                                      data={suppliersQuery.data ?? []}
+                                      value={editPartSupplier}
+                                      onChange={setEditPartSupplier}
+                                    />
+                                  </SimpleGrid>
+                                  <Group gap={6} align="flex-end" wrap="wrap">
+                                    {canViewCost && (
+                                      <MoneyInput
+                                        size="xs"
+                                        style={{ flex: '1 1 115px' }}
+                                        label="Себестоимость (₽)"
+                                        value={editPartCost}
+                                        onChange={setEditPartCost}
+                                      />
+                                    )}
+                                    <MoneyInput
+                                      size="xs"
+                                      style={{ flex: '1 1 115px' }}
+                                      label="Доп. клиенту (₽)"
+                                      value={editPartClientPrice}
+                                      onChange={setEditPartClientPrice}
+                                    />
+                                    <SafeNumberInput
+                                      size="xs"
+                                      w={64}
+                                      label="Шт."
+                                      min={1}
+                                      max={999}
+                                      allowDecimal={false}
+                                      hideControls
+                                      value={editPartQty}
+                                      onChange={(v) =>
+                                        setEditPartQty(Math.max(1, Math.round(Number(v) || 1)))
+                                      }
+                                    />
+                                    <Group gap={4} wrap="nowrap">
+                                      <Button
+                                        size="xs"
+                                        color="teal"
+                                        loading={updatePricingMutation.isPending}
+                                        onClick={() => void handleSaveEditedCustomPart(cp.id)}
+                                      >
+                                        Сохранить
+                                      </Button>
+                                      <Button
+                                        size="xs"
+                                        variant="default"
+                                        onClick={() => setEditingCustomPartId(null)}
+                                      >
+                                        Отмена
+                                      </Button>
+                                    </Group>
+                                  </Group>
+                                </Stack>
+                              ) : (
+                                <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                                  <Box style={{ minWidth: 0, flex: 1 }}>
+                                    <Group gap={6} align="center" wrap="wrap">
+                                      <Text size="xs" fw={700} lineClamp={1}>
+                                        {cp.name}
+                                        {cp.qty > 1 ? ` × ${cp.qty}` : ''}
+                                      </Text>
+                                      {cp.supplier && (
+                                        <Badge size="xs" variant="light" color="indigo">
+                                          {cp.supplier}
+                                        </Badge>
+                                      )}
+                                    </Group>
+                                    <Text size="10px" c="dimmed" className="tabular-nums">
+                                      {canViewCost
+                                        ? `Себестоимость: ${formatMoney(cp.cost * cp.qty)} (вычитается из ремонта)`
+                                        : 'Внешняя запчасть'}
+                                      {cp.clientPrice > 0
+                                        ? ` · Наценка клиенту: +${formatMoney(cp.clientPrice * cp.qty)}`
+                                        : ' · Включена в стоимость ремонта'}
+                                    </Text>
+                                  </Box>
+                                  {canEditOrder && (
+                                    <Group gap={4} wrap="nowrap">
+                                      <Tooltip label="Изменить запчасть / поставщика / себестоимость">
+                                        <ActionIcon
+                                          size="xs"
+                                          variant="subtle"
+                                          color="blue"
+                                          onClick={() => handleStartEditCustomPart(cp)}
+                                          aria-label={`Изменить запчасть ${cp.name}`}
+                                        >
+                                          <Pencil size={13} />
+                                        </ActionIcon>
+                                      </Tooltip>
+                                      <Tooltip label="Удалить запчасть">
+                                        <ActionIcon
+                                          size="xs"
+                                          variant="subtle"
+                                          color="red"
+                                          onClick={() => void handleDeleteCustomPart(cp)}
+                                          aria-label={`Удалить запчасть ${cp.name}`}
+                                        >
+                                          <Trash2 size={13} />
+                                        </ActionIcon>
+                                      </Tooltip>
+                                    </Group>
+                                  )}
+                                </Group>
+                              )}
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
+                    )}
+
+                    {/* Форма добавления произвольной запчасти с поставщиком и себестоимостью */}
+                    {canEditOrder && (
+                      <Paper
+                        p="xs"
+                        radius="sm"
+                        withBorder
+                        style={{ backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }}
+                        data-testid="repair-add-custom-part-form"
+                      >
+                        <Stack gap={6}>
+                          <Text size="11px" fw={700} c="dimmed">
+                            + Добавить произвольную запчасть (поставщик и себестоимость)
+                          </Text>
+                          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing={6} style={{ alignItems: 'end' }}>
+                            <TextInput
+                              size="xs"
+                              label="Название запчасти"
+                              placeholder="Дисплей, АКБ, шлейф…"
+                              value={customPartName}
+                              data-testid="repair-custom-part-name"
+                              onChange={(e) => setCustomPartName(e.currentTarget.value)}
+                            />
+                            <Autocomplete
+                              size="xs"
+                              label="Поставщик (от кого)"
+                              placeholder="Выберите или введите поставщика…"
+                              data={suppliersQuery.data ?? []}
+                              value={customPartSupplier}
+                              data-testid="repair-custom-part-supplier"
+                              onChange={setCustomPartSupplier}
+                            />
+                          </SimpleGrid>
+
+                          <Group gap={6} align="flex-end" wrap="wrap">
+                            {canViewCost && (
+                              <MoneyInput
+                                size="xs"
+                                style={{ flex: '1 1 125px' }}
+                                label="Себестоимость (закуп ₽)"
+                                placeholder="0"
+                                value={customPartCost}
+                                data-testid="repair-custom-part-cost"
+                                onChange={setCustomPartCost}
+                              />
+                            )}
+                            <MoneyInput
+                              size="xs"
+                              style={{ flex: '1 1 125px' }}
+                              label="Доп. цена клиенту (₽)"
+                              placeholder="0 (входит в ремонт)"
+                              value={customPartClientPrice}
+                              data-testid="repair-custom-part-client-price"
+                              onChange={setCustomPartClientPrice}
+                            />
+                            <SafeNumberInput
+                              size="xs"
+                              w={58}
+                              label="Шт."
+                              min={1}
+                              max={999}
+                              allowDecimal={false}
+                              hideControls
+                              value={customPartQty}
+                              data-testid="repair-custom-part-qty"
+                              onChange={(v) =>
+                                setCustomPartQty(Math.max(1, Math.round(Number(v) || 1)))
+                              }
+                            />
+                            <Button
+                              size="xs"
+                              color="teal"
+                              leftSection={<Plus size={13} />}
+                              loading={updatePricingMutation.isPending}
+                              data-testid="repair-custom-part-submit"
+                              onClick={() => void handleAddCustomPart()}
+                            >
+                              Добавить
+                            </Button>
+                          </Group>
+                        </Stack>
+                      </Paper>
+                    )}
+
+                    {/* Быстрая сумма внешних запчастей в счёт клиента (кнопка всегда смонтирована — вёрстка не прыгает) */}
+                    {activeParts.length === 0 && customParts.length === 0 && canEditOrder && (
                       <Paper
                         p="xs"
                         radius="sm"
                         style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
                       >
-                        <Group gap="xs" align="flex-end" wrap="wrap">
+                        <Group gap="xs" align="flex-end" wrap="nowrap">
                           <MoneyInput
                             size="xs"
-                            style={{ flex: '1 1 180px' }}
-                            label="Стоимость запчастей без списания со склада (₽)"
+                            style={{ flex: 1, minWidth: 0 }}
+                            label="Сумма запчастей в счёте клиента (₽)"
                             placeholder="0"
                             value={externalPartsDraft}
                             data-testid="repair-external-parts-cost-input"
                             onChange={(val) => setExternalPartsDraft(val)}
                           />
-                          {externalPartsDirty && (
-                            <Button
-                              size="xs"
-                              color="teal"
-                              variant="light"
-                              loading={updatePricingMutation.isPending}
-                              data-testid="repair-save-external-parts-btn"
-                              onClick={() => void handleSaveExternalPartsCost()}
-                            >
-                              Сохранить запчасти
-                            </Button>
-                          )}
+                          <Button
+                            size="xs"
+                            color="teal"
+                            variant={externalPartsDirty ? 'filled' : 'light'}
+                            disabled={!externalPartsDirty}
+                            loading={updatePricingMutation.isPending}
+                            data-testid="repair-save-external-parts-btn"
+                            onClick={() => void handleSaveExternalPartsCost()}
+                          >
+                            Сохранить
+                          </Button>
                         </Group>
                       </Paper>
                     )}
@@ -1736,7 +2375,7 @@ export function RepairDetailsDrawer({
                   </Stack>
                 </Paper>
 
-                {/* 6. Управление стоимостью, согласованием, гарантией и предоплатой */}
+                {/* 6. Управление стоимостью, вычет себестоимости запчастей, зарплата и предоплата */}
                 <Paper
                   p="sm"
                   radius="md"
@@ -1752,45 +2391,62 @@ export function RepairDetailsDrawer({
                           Стоимость, согласование и расчёты
                         </Text>
                       </Group>
-                      {repair.approved && (
-                        <Badge size="xs" color="teal" variant="light">
-                          Согласовано с клиентом
-                        </Badge>
-                      )}
+                      <Group gap={6}>
+                        {repair.approved && (
+                          <Badge size="xs" color="teal" variant="light">
+                            Согласовано с клиентом
+                          </Badge>
+                        )}
+                        {perms.canManageSettings && (
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            color="blue"
+                            leftSection={<Coins size={12} />}
+                            data-testid="repair-open-payroll-constructor-btn"
+                            onClick={() => {
+                              try {
+                                window.localStorage.setItem(
+                                  'crm_page_settings_tab',
+                                  JSON.stringify('payroll'),
+                                );
+                              } catch {
+                                // ignore storage errors
+                              }
+                              onClose();
+                              pushSpaHistoryUrl('/settings#settings');
+                              window.dispatchEvent(new PopStateEvent('popstate'));
+                            }}
+                          >
+                            Конструктор ЗП
+                          </Button>
+                        )}
+                      </Group>
                     </Group>
 
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                    {/* Ровная однострочная сетка без разновысотных подписей и без смены типа компонента */}
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
                       {isClosed && isManagerOrOwner ? (
                         <MoneyInput
                           size="xs"
-                          label="Итоговая сумма закрытого заказа (₽)"
+                          label="Итоговая сумма заказа (₽)"
                           value={closedFinalPriceDraft}
                           data-testid="repair-closed-final-price-input"
                           onChange={(val) => setClosedFinalPriceDraft(val)}
                         />
-                      ) : services.length > 0 || activeParts.length > 0 ? (
-                        <Box>
-                          <Text size="xs" fw={600} mb={4}>
-                            Сумма по работам и запчастям
-                          </Text>
-                          <Paper
-                            px="xs"
-                            py={6}
-                            radius="sm"
-                            style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
-                          >
-                            <Text size="sm" fw={800} c="blue.7" className="tabular-nums">
-                              {formatMoney(fromKopeks(linesSumK))}
-                            </Text>
-                            <Text size="10px" c="dimmed">
-                              Складывается автоматически из строк работ и запчастей выше
-                            </Text>
-                          </Paper>
-                        </Box>
+                      ) : linesSumK > 0 ? (
+                        <MoneyInput
+                          size="xs"
+                          label="Стоимость ремонта клиенту (₽)"
+                          value={fromKopeks(linesSumK)}
+                          disabled
+                          data-testid="repair-pricing-lines-sum-input"
+                          onChange={() => {}}
+                        />
                       ) : (
                         <MoneyInput
                           size="xs"
-                          label="Стоимость ремонта / согласованная оценка (₽)"
+                          label="Стоимость ремонта (₽)"
                           placeholder="0"
                           disabled={!canEditOrder}
                           value={estimateDraft}
@@ -1801,7 +2457,7 @@ export function RepairDetailsDrawer({
 
                       <SafeNumberInput
                         size="xs"
-                        label="Гарантия на ремонт (дней)"
+                        label="Гарантия (дней)"
                         min={0}
                         max={1095}
                         allowDecimal={false}
@@ -1814,6 +2470,60 @@ export function RepairDetailsDrawer({
                       />
                     </SimpleGrid>
 
+                    {/* Автоматический вычет себестоимости запчастей из стоимости ремонта + расчёт ЗП */}
+                    {canViewCost && (effectiveGrossForPreviewRub > 0 || totalPartsPurchaseCostRub > 0) && (
+                      <Paper
+                        p="xs"
+                        radius="sm"
+                        style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}
+                        data-testid="repair-net-margin-payroll-card"
+                      >
+                        <SimpleGrid cols={{ base: 2, sm: 3 }} spacing={6}>
+                          <Box>
+                            <Text size="10px" c="dimmed" tt="uppercase" fw={700}>
+                              Закуп запчастей
+                            </Text>
+                            <Text size="xs" fw={700} c="red.7" className="tabular-nums">
+                              − {formatMoney(payrollPreview.partsPurchaseCostRub)}
+                            </Text>
+                          </Box>
+
+                          <Box>
+                            <Text size="10px" c="dimmed" tt="uppercase" fw={700}>
+                              Чистая база (минус запчасти)
+                            </Text>
+                            <Text
+                              size="xs"
+                              fw={800}
+                              c={payrollPreview.netAfterPartsRub >= 0 ? 'teal.8' : 'red.7'}
+                              className="tabular-nums"
+                              data-testid="repair-net-after-parts-value"
+                            >
+                              {formatMoney(payrollPreview.netAfterPartsRub)}
+                            </Text>
+                          </Box>
+
+                          <Box>
+                            <Text size="10px" c="dimmed" tt="uppercase" fw={700}>
+                              Начисление в ЗП
+                            </Text>
+                            <Text
+                              size="xs"
+                              fw={700}
+                              c="blue.8"
+                              className="tabular-nums"
+                              data-testid="repair-payroll-preview-value"
+                            >
+                              Мастер: {formatMoney(payrollPreview.masterPayRub)}
+                              {payrollPreview.sellerPayRub > 0
+                                ? ` · Прод.: ${formatMoney(payrollPreview.sellerPayRub)}`
+                                : ''}
+                            </Text>
+                          </Box>
+                        </SimpleGrid>
+                      </Paper>
+                    )}
+
                     {canEditOrder && (
                       <Group justify="space-between" align="center" wrap="wrap" gap="xs">
                         <Checkbox
@@ -1824,18 +2534,18 @@ export function RepairDetailsDrawer({
                           onChange={(e) => setApprovedChecked(e.currentTarget.checked)}
                         />
 
-                        {pricingDirty && (
-                          <Button
-                            size="xs"
-                            color="blue"
-                            leftSection={<Save size={13} />}
-                            loading={updatePricingMutation.isPending}
-                            data-testid="repair-save-pricing-btn"
-                            onClick={() => void handleSavePricingCard()}
-                          >
-                            Сохранить стоимость
-                          </Button>
-                        )}
+                        <Button
+                          size="xs"
+                          color="blue"
+                          variant={pricingDirty ? 'filled' : 'light'}
+                          disabled={!pricingDirty}
+                          leftSection={<Save size={13} />}
+                          loading={updatePricingMutation.isPending}
+                          data-testid="repair-save-pricing-btn"
+                          onClick={() => void handleSavePricingCard()}
+                        >
+                          Сохранить стоимость
+                        </Button>
                       </Group>
                     )}
 

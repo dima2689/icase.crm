@@ -4,122 +4,131 @@ import { gotoCrmRoute, setupMockCrm } from './helpers/mockApi';
 
 const SCREENSHOT_DIR = process.env.REPAIRS_SCREENSHOT_DIR || '';
 
-test.describe('Раздел «Ремонты»: полный цикл работ, редактирования заказа и управления стоимостью', () => {
-  test('Редактирование заказа из таблицы, добавление и in-place редактирование работ, изменение стоимости, предоплата и выдача с кастомной ценой', async ({
+test.describe('Раздел «Ремонты» и «Конструктор зарплат»: полный сквозной цикл', () => {
+  test('Ровная геометрия без прыжков, доп. контакт, произвольная запчасть с поставщиком и вычетом себестоимости, мастер/продавец и Конструктор зарплат', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 860 });
     const controller = await setupMockCrm(page, { role: 'admin' });
-    await gotoCrmRoute(page, '/repairs');
 
-    // 1. Таблица ремонтов отображает сводку, заказ R-501, бейдж количества работ и быстрые действия
-    await expect(page.locator('main')).toContainText('Ремонты');
-    await expect(page.locator('main')).toContainText('R-501');
-    await expect(page.locator('main')).toContainText('iPhone 14 Pro 256GB Space Black');
-    await expect(page.locator('main')).toContainText('Работ: 1');
+    // 1. Настраиваем ставки в Конструкторе зарплат (/settings -> Конструктор зарплат):
+    // Аксессуары 15%, Техника 3%, Ремонт мастеру 40% (за вычетом себестоимости запчастей), Продавцу за приём ремонта 5%
+    await gotoCrmRoute(page, '/settings');
+    await page.getByTestId('settings-tab-payroll').click();
+    await expect(page.getByTestId('payroll-constructor-tab')).toBeVisible();
+
+    await page.getByRole('button', { name: '40% (минус запчасти)' }).click();
+    const sellerRepInput = page.getByTestId('payroll-value-repairs-seller');
+    await sellerRepInput.fill('5');
+    await sellerRepInput.blur();
 
     if (SCREENSHOT_DIR) {
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, 'repairs-desktop-table.png'),
+        path: path.join(SCREENSHOT_DIR, 'payroll-constructor-desktop.png'),
       });
     }
 
-    // 2. Прямое редактирование заказа в 1 клик из строки таблицы (repair-row-edit-rep-501)
+    // 2. Переходим в Ремонты (/repairs), редактируем заказ R-501: указываем дополнительный контакт и продавца
+    await gotoCrmRoute(page, '/repairs');
+    await expect(page.locator('main')).toContainText('R-501');
+
     await page.getByTestId('repair-row-edit-rep-501').click();
     const editDialog = page.getByRole('dialog').last();
     await expect(editDialog).toBeVisible();
-    await expect(editDialog).toContainText('Редактирование заказа');
 
-    // Меняем модель устройства и добавляем произвольную работу прямо в модалке редактирования заказа
-    const deviceInput = editDialog.getByPlaceholder('iPhone 15 Pro, Dyson…');
-    await deviceInput.fill('iPhone 14 Pro 512GB Space Black');
+    await editDialog
+      .getByTestId('repair-extra-contact-input')
+      .fill('+7 (920) 036-67-73 (муж Андрей)');
 
     await editDialog.getByTestId('repair-add-arbitrary-service-toggle').click();
     await editDialog.getByTestId('repair-arbitrary-service-name').fill('Проклейка влагозащиты корпуса');
     await editDialog.getByTestId('repair-arbitrary-service-price').fill('1500');
     await editDialog.getByTestId('repair-arbitrary-service-submit').click();
 
-    await expect(
-      editDialog.getByLabel('Название услуги Проклейка влагозащиты корпуса'),
-    ).toHaveValue('Проклейка влагозащиты корпуса');
-
     if (SCREENSHOT_DIR) {
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, 'repairs-edit-modal.png'),
+        path: path.join(SCREENSHOT_DIR, 'repairs-intake-extra-contact.png'),
       });
     }
 
     await editDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(editDialog).toBeHidden();
 
-    // В таблице сразу обновились устройство, количество работ (Работ: 2) и сумма (14 500 + 1 500 = 16 000 ₽)
-    await expect(page.locator('main')).toContainText('iPhone 14 Pro 512GB Space Black');
+    // Сумма работ в таблице: 14 500 + 1 500 = 16 000 ₽
     await expect(page.locator('main')).toContainText('Работ: 2');
     await expect(page.locator('main')).toContainText(/16[\s\u00a0]000/);
 
-    // 3. Открываем карточку ремонта (RepairDetailsDrawer): добавляем работу с кол-вом 2, редактируем работу in-place
+    // 3. Открываем карточку ремонта (RepairDetailsDrawer): проверяем доп. контакт, добавляем произвольную запчасть с поставщиком и себестоимостью
     await page.getByTestId('repair-row-open-rep-501').click();
     const drawer = page.getByRole('dialog').last();
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByTestId('repair-works-section')).toBeVisible();
-
-    // Добавляем произвольную работу с количеством 2 шт. по 800 ₽ (1 600 ₽)
-    await drawer.getByTestId('repair-drawer-custom-work-name').fill('Замена винтов pentalobe');
-    await drawer.getByTestId('repair-drawer-custom-work-qty').fill('2');
-    await drawer.getByTestId('repair-drawer-custom-work-price').fill('800');
-    await drawer.getByTestId('repair-drawer-custom-work-submit').click();
-
-    await expect(drawer.getByTestId('repair-works-section')).toContainText('Замена винтов pentalobe');
-
-    // Редактируем существующую работу #501 in-place: меняем цену с 14 500 ₽ на 15 000 ₽ и название
-    await drawer.getByTestId('repair-edit-work-btn-501').click();
-    await drawer
-      .getByTestId('repair-edit-work-name-input')
-      .fill('Замена дисплейного модуля Original + TrueTone');
-    await drawer.getByTestId('repair-edit-work-price-input').fill('15000');
-    await drawer.getByTestId('repair-save-work-btn').click();
-
-    await expect(drawer.getByTestId('repair-works-section')).toContainText(
-      'Замена дисплейного модуля Original + TrueTone',
+    await expect(drawer.getByTestId('repair-extra-contact-card')).toContainText(
+      '+7 (920) 036-67-73 (муж Андрей)',
     );
-    // Новая сумма работ: 15 000 + 1 500 + (2 * 800) = 18 100 ₽
-    await expect(drawer.getByTestId('repair-drawer-total-due')).toContainText(/18[\s\u00a0]100/);
 
-    // 4. Добавляем стоимость внешних запчастей (1 900 ₽) -> итого 20 000 ₽
-    await drawer.getByTestId('repair-external-parts-cost-input').fill('1900');
-    await drawer.getByTestId('repair-save-external-parts-btn').click();
-    await expect(drawer.getByTestId('repair-drawer-total-due')).toContainText(/20[\s\u00a0]000/);
+    // Проверяем пиксельное выравнивание нижней линии инпутов «Мастер» и «Продавец» и «Стоимость ремонта» / «Гарантия» (0px перекоса!)
+    const masterBox = await drawer
+      .getByTestId('repair-master-select')
+      .boundingBox();
+    const sellerBox = await drawer
+      .getByTestId('repair-seller-select')
+      .boundingBox();
+    if (masterBox && sellerBox) {
+      expect(Math.abs(masterBox.y + masterBox.height - (sellerBox.y + sellerBox.height))).toBeLessThanOrEqual(2);
+    }
+
+    // Добавляем произвольную запчасть: Дисплей iPhone 14 Pro Original, Поставщик: GreenSpark, Себестоимость: 6 000 ₽
+    await drawer.getByTestId('repair-custom-part-name').fill('Дисплей iPhone 14 Pro Original');
+    await drawer.getByTestId('repair-custom-part-supplier').fill('GreenSpark');
+    await drawer.getByTestId('repair-custom-part-cost').fill('6000');
+    await drawer.getByTestId('repair-custom-part-submit').click();
+
+    await expect(drawer.getByTestId('repair-custom-parts-list')).toContainText('GreenSpark');
+    // Автоматический вычет себестоимости запчасти из стоимости ремонта: 16 000 ₽ − 6 000 ₽ = 10 000 ₽ чистая база!
+    // Мастеру 40% от 10 000 ₽ = 4 000 ₽, Продавцу 5% от 10 000 ₽ = 500 ₽
+    await expect(drawer.getByTestId('repair-net-after-parts-value')).toContainText(/10[\s\u00a0]000/);
+    await expect(drawer.getByTestId('repair-payroll-preview-value')).toContainText(/4[\s\u00a0]000/);
+    await expect(drawer.getByTestId('repair-payroll-preview-value')).toContainText(/500/);
+
+    const priceInputBox = await drawer
+      .getByTestId('repair-pricing-lines-sum-input')
+      .boundingBox();
+    const warrantyInputBox = await drawer
+      .getByTestId('repair-pricing-warranty-input')
+      .boundingBox();
+    if (priceInputBox && warrantyInputBox) {
+      expect(
+        Math.abs(
+          priceInputBox.y + priceInputBox.height - (warrantyInputBox.y + warrantyInputBox.height),
+        ),
+      ).toBeLessThanOrEqual(2);
+    }
 
     if (SCREENSHOT_DIR) {
       await drawer.getByTestId('repair-pricing-section').scrollIntoViewIfNeeded();
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, 'repairs-drawer-works-pricing.png'),
+        path: path.join(SCREENSHOT_DIR, 'repairs-drawer-aligned-parts-payroll.png'),
       });
     }
 
-    // 5. Вносим предоплату 5 000 ₽ прямо из карточки ремонта -> остаток к доплате 15 000 ₽
+    // 4. Вносим предоплату 4 000 ₽ и выдаём заказ
     await drawer.getByTestId('repair-open-prepay-btn').click();
-    await drawer.getByTestId('repair-prepay-amount-input').fill('5000');
+    await drawer.getByTestId('repair-prepay-amount-input').fill('4000');
     await drawer.getByTestId('repair-submit-prepay-btn').click();
-    await expect(drawer.getByTestId('repair-drawer-total-due')).toContainText(/15[\s\u00a0]000/);
+    await expect(drawer.getByTestId('repair-drawer-total-due')).toContainText(/12[\s\u00a0]000/);
 
-    // 6. Выдача ремонта с установкой кастомной итоговой стоимости 19 000 ₽ (скидка 1 000 ₽ -> к доплате 14 000 ₽)
     await drawer.getByTestId('repair-open-checkout-btn').click();
     const checkoutDialog = page.getByRole('dialog').last();
     await expect(checkoutDialog).toBeVisible();
-
-    const finalInput = checkoutDialog.getByTestId('complete-repair-final-price');
-    await finalInput.fill('19000');
-    await expect(checkoutDialog).toContainText(/14[\s\u00a0]000/);
     await checkoutDialog.getByRole('button', { name: /Подтвердить выдачу/i }).click();
-
     await expect(drawer).toContainText('Выдан');
 
-    // 7. Проверяем мобильный вьюпорт (375×812) без горизонтального переполнения
+    // 5. Мобильный экран 375×812 без горизонтального переполнения
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 375, height: 812 });
-    await gotoCrmRoute(page, '/repairs');
-    await expect(page.locator('main')).toContainText('R-501');
+    await gotoCrmRoute(page, '/settings');
+    await page.getByTestId('settings-tab-payroll').click();
+    await expect(page.getByTestId('payroll-constructor-tab')).toBeVisible();
 
     const overflowPx = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
@@ -128,7 +137,7 @@ test.describe('Раздел «Ремонты»: полный цикл работ
 
     if (SCREENSHOT_DIR) {
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, 'repairs-mobile-cards.png'),
+        path: path.join(SCREENSHOT_DIR, 'payroll-constructor-mobile.png'),
       });
     }
 

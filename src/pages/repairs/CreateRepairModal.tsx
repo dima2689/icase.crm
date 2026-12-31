@@ -50,6 +50,7 @@ import {
   persistCustomServiceToDbIfPermitted,
   useCreateRepair,
   useRepairStaffOptions,
+  useRepairSuppliers,
   useServicePriceCatalog,
   useUpdateRepairIntake,
   useUploadRepairPhoto,
@@ -57,12 +58,14 @@ import {
 import {
   REPAIR_STATUS_META,
   type PendingClientContext,
+  type RepairCustomPartLine,
   type RepairRecord,
   type RepairStatusKey,
   type StaffProfile,
   type StorePoint,
   type UploadedDevicePhoto,
 } from '../../api/types';
+import { usePermissions } from '../../auth/permissions';
 import { MaskedTextInput } from '../../components/MaskedTextInput';
 import { CameraScannerModal } from '../../components/scanner/CameraScannerModal';
 import {
@@ -104,6 +107,8 @@ import {
   REPAIR_FAULT_GROUPS,
   serializeAppearanceField,
   serializeDevicePassField,
+  sumCustomPartsClientPriceRub,
+  sumCustomPartsPurchaseCostRub,
   serializeKitField,
   toggleFaultChipInProblemText,
   toggleKitChipSelection,
@@ -347,8 +352,21 @@ export function CreateRepairModal({
   const [prepaymentRub, setPrepaymentRub] = useState<number>(0);
   const [prepayMethod, setPrepayMethod] = useState<'cash' | 'card' | 'sbp'>('cash');
 
+  const perms = usePermissions(staff);
+  const canViewCost = perms.canViewCostPrice || perms.canInstallRepairParts;
+
+  const [extraContact, setExtraContact] = useState<string>('');
+  const [customParts, setCustomParts] = useState<RepairCustomPartLine[]>([]);
+  const [customPartFormOpen, setCustomPartFormOpen] = useState<boolean>(false);
+  const [customPartName, setCustomPartName] = useState<string>('');
+  const [customPartSupplier, setCustomPartSupplier] = useState<string>('');
+  const [customPartCost, setCustomPartCost] = useState<number>(0);
+  const [customPartClientPrice, setCustomPartClientPrice] = useState<number>(0);
+  const [customPartQty, setCustomPartQty] = useState<number>(1);
+
   const [editStatus, setEditStatus] = useState<Exclude<RepairStatusKey, 'done' | 'cancel'>>('new');
   const [editMasterId, setEditMasterId] = useState<string>('__none__');
+  const [editSellerId, setEditSellerId] = useState<string>(staff.id || '__none__');
   const [editDiagnosis, setEditDiagnosis] = useState<string>('');
   const [editWarrantyDays, setEditWarrantyDays] = useState<number>(90);
   const [editApproved, setEditApproved] = useState<boolean>(false);
@@ -364,6 +382,7 @@ export function CreateRepairModal({
   const { activeServices: localCatalogServices } = useServicesCatalog();
   const dbServicesQuery = useServicePriceCatalog();
   const staffOptionsQuery = useRepairStaffOptions(opened);
+  const suppliersQuery = useRepairSuppliers(opened);
 
   const createRepairMutation = useCreateRepair(staff);
   const updateRepairIntakeMutation = useUpdateRepairIntake();
@@ -475,6 +494,22 @@ export function CreateRepairModal({
     ],
   );
 
+  const resolvedSellerOption = useMemo(() => {
+    if (!editSellerId || editSellerId === '__none__') return { id: null, name: '' };
+    if (editSellerId === staff.id) return { id: staff.id, name: staff.fullName };
+    const found = (staffOptionsQuery.data ?? []).find((s) => s.id === editSellerId);
+    if (found) return { id: found.id, name: found.fullName };
+    if (editingRepair?.sellerId === editSellerId) {
+      return { id: editSellerId, name: editingRepair.sellerName || '' };
+    }
+    return { id: editSellerId, name: '' };
+  }, [editSellerId, staff.id, staff.fullName, staffOptionsQuery.data, editingRepair]);
+
+  const customPartsPurchaseTotalRub = useMemo(
+    () => sumCustomPartsPurchaseCostRub(customParts),
+    [customParts],
+  );
+
   const serializedAppearance = useMemo(
     () =>
       serializeAppearanceField({
@@ -482,6 +517,10 @@ export function CreateRepairModal({
         customAppearanceNote: appearanceNoteWithCustomFields,
         fmiDisabled,
         partsCost: totals.partsCostRub,
+        customParts,
+        extraContact,
+        sellerId: resolvedSellerOption.id,
+        sellerName: resolvedSellerOption.name,
         prepayment: totals.prepaymentRub,
         duePresetLabel,
         extraConditionChips: visibleConditionChips,
@@ -491,6 +530,10 @@ export function CreateRepairModal({
       appearanceNoteWithCustomFields,
       fmiDisabled,
       totals.partsCostRub,
+      customParts,
+      extraContact,
+      resolvedSellerOption.id,
+      resolvedSellerOption.name,
       totals.prepaymentRub,
       duePresetLabel,
       visibleConditionChips,
@@ -642,7 +685,11 @@ export function CreateRepairModal({
           ? editingRepair.status
           : 'ready',
       );
+      setExtraContact(snap.extraContact || '');
+      setCustomParts(snap.customParts ?? []);
+      setCustomPartFormOpen(false);
       setEditMasterId(editingRepair.masterId || '__none__');
+      setEditSellerId(snap.sellerId || '__none__');
       setEditDiagnosis(editingRepair.diagnosis || '');
       setEditWarrantyDays(editingRepair.warrantyDays ?? 90);
       setEditApproved(Boolean(editingRepair.approved));
@@ -691,7 +738,11 @@ export function CreateRepairModal({
       setServicesCostRub(0);
       setPartsCostRub(0);
       setPrepaymentRub(0);
+      setExtraContact('');
+      setCustomParts([]);
+      setCustomPartFormOpen(false);
       setEditMasterId('__none__');
+      setEditSellerId(staff.id || '__none__');
       setEditDiagnosis('');
       setEditWarrantyDays(90);
       setEditApproved(false);
@@ -720,7 +771,11 @@ export function CreateRepairModal({
       setServicesCostRub(0);
       setPartsCostRub(0);
       setPrepaymentRub(0);
+      setExtraContact('');
+      setCustomParts([]);
+      setCustomPartFormOpen(false);
       setEditMasterId('__none__');
+      setEditSellerId(staff.id || '__none__');
       setEditDiagnosis('');
       setEditWarrantyDays(90);
       setEditApproved(false);
@@ -994,6 +1049,44 @@ export function CreateRepairModal({
       shouldDirty: true,
       shouldValidate: true,
     });
+  };
+
+  const commitCustomPartsUpdate = (nextCustomParts: RepairCustomPartLine[]) => {
+    setCustomParts(nextCustomParts);
+    const nextClientPartsRub = sumCustomPartsClientPriceRub(nextCustomParts);
+    if (nextCustomParts.length > 0 && nextClientPartsRub > 0) {
+      setPartsCostRub(nextClientPartsRub);
+      setValue('estimate', servicesCostRub + nextClientPartsRub, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  };
+
+  const handleAddIntakeCustomPart = () => {
+    const cleanName = customPartName.trim();
+    if (!cleanName) {
+      notifications.show({
+        color: 'orange',
+        title: 'Укажите название запчасти',
+        message: 'Введите наименование детали (например: Дисплей iPhone 14 Pro)',
+      });
+      return;
+    }
+    const newLine: RepairCustomPartLine = {
+      id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      supplier: customPartSupplier.trim(),
+      cost: Math.max(0, customPartCost),
+      clientPrice: Math.max(0, customPartClientPrice),
+      qty: Math.max(1, Math.round(customPartQty || 1)),
+    };
+    commitCustomPartsUpdate([...customParts, newLine]);
+    setCustomPartName('');
+    setCustomPartCost(0);
+    setCustomPartClientPrice(0);
+    setCustomPartQty(1);
+    setCustomPartFormOpen(false);
   };
 
   const handleSelectCatalogServices = (nextIds: string[]) => {
@@ -1923,7 +2016,7 @@ export function CreateRepairModal({
                     </Group>
                   </Group>
 
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
                     <Controller
                       control={control}
                       name="customerPhone"
@@ -1949,6 +2042,15 @@ export function CreateRepairModal({
                       error={errors.customerName?.message}
                     />
                   </SimpleGrid>
+
+                  <TextInput
+                    size="xs"
+                    label="Дополнительный контакт (второй телефон / чей номер / @telegram)"
+                    placeholder="Напр.: +7 (920) 036-67-73 (муж Андрей) или @username"
+                    value={extraContact}
+                    data-testid="repair-extra-contact-input"
+                    onChange={(e) => setExtraContact(e.currentTarget.value)}
+                  />
                 </Stack>
               </Paper>
 
@@ -2549,7 +2651,165 @@ export function CreateRepairModal({
                     </Stack>
                   )}
 
-                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                  {/* Произвольные запчасти с поставщиком и себестоимостью (вычитается из суммы ремонта) */}
+                  <Paper
+                    p="xs"
+                    radius="sm"
+                    withBorder
+                    style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+                    data-testid="repair-intake-custom-parts-block"
+                  >
+                    <Stack gap={6}>
+                      <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                        <Box>
+                          <Text size="xs" fw={700}>
+                            Запчасти и себестоимость
+                          </Text>
+                          {canViewCost && customPartsPurchaseTotalRub > 0 && (
+                            <Text size="10px" c="teal.8" className="tabular-nums">
+                              Себестоимость запчастей: {formatMoney(customPartsPurchaseTotalRub)}{' '}
+                              (автоматически вычитается из стоимости ремонта)
+                            </Text>
+                          )}
+                        </Box>
+                        <Button
+                          type="button"
+                          size="compact-xs"
+                          variant={customPartFormOpen ? 'filled' : 'light'}
+                          color="teal"
+                          leftSection={<Plus size={12} />}
+                          onClick={() => setCustomPartFormOpen((o) => !o)}
+                          data-testid="repair-intake-add-custom-part-toggle"
+                        >
+                          Добавить запчасть
+                        </Button>
+                      </Group>
+
+                      {customPartFormOpen && (
+                        <Paper
+                          p="xs"
+                          radius="sm"
+                          withBorder
+                          style={{ borderColor: '#99F6E4', backgroundColor: '#F0FDFA' }}
+                        >
+                          <Stack gap={6}>
+                            <SimpleGrid
+                              cols={{ base: 1, sm: 2 }}
+                              spacing={6}
+                              style={{ alignItems: 'end' }}
+                            >
+                              <TextInput
+                                size="xs"
+                                label="Название запчасти"
+                                placeholder="Дисплей iPhone 14 Pro Original"
+                                value={customPartName}
+                                data-testid="repair-intake-part-name"
+                                onChange={(e) => setCustomPartName(e.currentTarget.value)}
+                              />
+                              <Autocomplete
+                                size="xs"
+                                label="Поставщик (от кого)"
+                                placeholder="GreenSpark, Профи, Донор…"
+                                data={suppliersQuery.data ?? []}
+                                value={customPartSupplier}
+                                data-testid="repair-intake-part-supplier"
+                                onChange={setCustomPartSupplier}
+                              />
+                            </SimpleGrid>
+                            <Group gap={6} align="flex-end" wrap="wrap">
+                              {canViewCost && (
+                                <MoneyInput
+                                  size="xs"
+                                  style={{ flex: '1 1 120px' }}
+                                  label="Себестоимость (закуп ₽)"
+                                  placeholder="0"
+                                  value={customPartCost}
+                                  data-testid="repair-intake-part-cost"
+                                  onChange={setCustomPartCost}
+                                />
+                              )}
+                              <MoneyInput
+                                size="xs"
+                                style={{ flex: '1 1 120px' }}
+                                label="Доп. цена клиенту (₽)"
+                                placeholder="0 (вкл. в работу)"
+                                value={customPartClientPrice}
+                                onChange={setCustomPartClientPrice}
+                              />
+                              <SafeNumberInput
+                                size="xs"
+                                w={64}
+                                label="Шт."
+                                min={1}
+                                max={999}
+                                allowDecimal={false}
+                                hideControls
+                                value={customPartQty}
+                                onChange={(v) =>
+                                  setCustomPartQty(Math.max(1, Math.round(Number(v) || 1)))
+                                }
+                              />
+                              <Button
+                                type="button"
+                                size="xs"
+                                color="teal"
+                                onClick={handleAddIntakeCustomPart}
+                                data-testid="repair-intake-part-submit"
+                              >
+                                Добавить
+                              </Button>
+                            </Group>
+                          </Stack>
+                        </Paper>
+                      )}
+
+                      {customParts.length > 0 && (
+                        <Stack gap={4}>
+                          {customParts.map((cp) => (
+                            <Paper
+                              key={cp.id}
+                              px="xs"
+                              py={4}
+                              radius="sm"
+                              withBorder
+                              style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+                            >
+                              <Group justify="space-between" align="center" wrap="nowrap" gap={6}>
+                                <Box style={{ minWidth: 0, flex: 1 }}>
+                                  <Text size="xs" fw={600} lineClamp={1}>
+                                    {cp.name} {cp.qty > 1 ? `× ${cp.qty}` : ''}
+                                  </Text>
+                                  <Text size="10px" c="dimmed" className="tabular-nums">
+                                    {cp.supplier ? `Поставщик: ${cp.supplier}` : 'Без поставщика'}
+                                    {canViewCost ? ` · Закуп: ${formatMoney(cp.cost * cp.qty)}` : ''}
+                                    {cp.clientPrice > 0
+                                      ? ` · Клиенту: +${formatMoney(cp.clientPrice * cp.qty)}`
+                                      : ' · Входит в стоимость ремонта'}
+                                  </Text>
+                                </Box>
+                                <ActionIcon
+                                  type="button"
+                                  size="xs"
+                                  color="red"
+                                  variant="subtle"
+                                  aria-label={`Удалить запчасть ${cp.name}`}
+                                  onClick={() =>
+                                    commitCustomPartsUpdate(
+                                      customParts.filter((item) => item.id !== cp.id),
+                                    )
+                                  }
+                                >
+                                  <X size={13} />
+                                </ActionIcon>
+                              </Group>
+                            </Paper>
+                          ))}
+                        </Stack>
+                      )}
+                    </Stack>
+                  </Paper>
+
+                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs" style={{ alignItems: 'end' }}>
                     <MoneyInput
                       size="xs"
                       label="Работы / услуги"
@@ -2613,6 +2873,51 @@ export function CreateRepairModal({
                     </Group>
                   )}
 
+                  <Paper
+                    p="xs"
+                    radius="sm"
+                    withBorder
+                    style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+                    data-testid="repair-staff-payroll-card"
+                  >
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
+                      <SafeSelect
+                        size="xs"
+                        label="Мастер (кто выполняет работу — в ЗП)"
+                        allowDeselect={false}
+                        value={editMasterId}
+                        data-testid="repair-intake-master-select"
+                        onChange={(val) => setEditMasterId(val || '__none__')}
+                        data={[
+                          { value: '__none__', label: 'Не назначен' },
+                          ...(staffOptionsQuery.data ?? []).map((s) => ({
+                            value: s.id,
+                            label: s.fullName,
+                          })),
+                        ]}
+                      />
+                      <SafeSelect
+                        size="xs"
+                        label="Продавец / приёмщик (в ЗП)"
+                        allowDeselect={false}
+                        value={editSellerId}
+                        data-testid="repair-intake-seller-select"
+                        onChange={(val) => setEditSellerId(val || '__none__')}
+                        data={[
+                          { value: '__none__', label: 'Не указан' },
+                          ...(staff.id &&
+                          !(staffOptionsQuery.data ?? []).some((s) => s.id === staff.id)
+                            ? [{ value: staff.id, label: staff.fullName }]
+                            : []),
+                          ...(staffOptionsQuery.data ?? []).map((s) => ({
+                            value: s.id,
+                            label: s.fullName,
+                          })),
+                        ]}
+                      />
+                    </SimpleGrid>
+                  </Paper>
+
                   {isEditMode && editingRepair && (
                     <Paper
                       p="xs"
@@ -2623,9 +2928,9 @@ export function CreateRepairModal({
                     >
                       <Stack gap="xs">
                         <Text size="11px" fw={700} c="dimmed" tt="uppercase">
-                          Статус, мастер, диагностика и гарантия
+                          Статус, диагностика и гарантия
                         </Text>
-                        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+                        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
                           {editingRepair.status !== 'done' && editingRepair.status !== 'cancel' ? (
                             <SafeSelect
                               size="xs"
@@ -2656,20 +2961,7 @@ export function CreateRepairModal({
                             </Box>
                           )}
 
-                          <SafeSelect
-                            size="xs"
-                            label="Мастер"
-                            allowDeselect={false}
-                            value={editMasterId}
-                            onChange={(val) => setEditMasterId(val || '__none__')}
-                            data={[
-                              { value: '__none__', label: 'Не назначен' },
-                              ...(staffOptionsQuery.data ?? []).map((s) => ({
-                                value: s.id,
-                                label: s.fullName,
-                              })),
-                            ]}
-                          />
+
 
                           <SafeNumberInput
                             size="xs"

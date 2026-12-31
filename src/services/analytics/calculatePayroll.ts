@@ -3,6 +3,8 @@ import {
   computeRuleCommissionKopeks,
   formatCategoryRuleBadge,
   PAYROLL_CATEGORY_ORDER,
+  resolveEffectiveStaffCategoryRule,
+  type CategoryRule,
   type CommissionMode,
   type PayrollCategoryKey,
   type PayrollRulesConfig,
@@ -28,6 +30,10 @@ export interface PayrollReceiptInput {
   id: string;
   num: string;
   sourceType?: 'sale' | 'repair';
+  /** Роль участника по ремонту: 'master' (выполнил работу) или 'repair_seller' (принял/оформил заказ) */
+  repairRole?: 'master' | 'repair_seller';
+  /** Если true — запись начисляет комиссию второму участнику (продавцу ремонта) без повторного сложения выручки магазина и смен */
+  excludeFromStoreRevenue?: boolean;
   createdAt: string;
   pointId: string | null;
   pointName: string;
@@ -414,11 +420,22 @@ export function calculatePayroll({
   // 2. Обрабатываем чеки и закрытые ремонты
   for (const rec of receipts) {
     const sourceType = rec.sourceType === 'repair' ? 'repair' : 'sale';
+    const isRepairSellerShare = sourceType === 'repair' && rec.repairRole === 'repair_seller';
+    if (isRepairSellerShare) {
+      const ovPct = staffOverrides[rec.sellerId.trim()]?.customRepairSellerPercent;
+      const effSellerPct = ovPct != null ? ovPct : (rules.repairSellerPercent ?? 0);
+      if (!(effSellerPct > 0)) {
+        continue;
+      }
+    }
+
     const sellerAcc = ensureSeller(rec.sellerId, rec.sellerName, rec.isOwnerAccount);
     const multPct = getCommissionMult(sellerAcc.sellerId);
 
     if (sourceType === 'repair') {
-      sellerAcc.repairsCount += 1;
+      if (!rec.excludeFromStoreRevenue) {
+        sellerAcc.repairsCount += 1;
+      }
     } else {
       sellerAcc.receiptsCount += 1;
     }
@@ -435,7 +452,12 @@ export function calculatePayroll({
     const isCoveredByRetailShift = Boolean(
       recDayKey && coveredSet && coveredSet.includes(recDayKey),
     );
-    if (recDayKey && !isCoveredByRetailShift && !sellerAcc.workedDaysMap.has(recDayKey)) {
+    if (
+      !rec.excludeFromStoreRevenue &&
+      recDayKey &&
+      !isCoveredByRetailShift &&
+      !sellerAcc.workedDaysMap.has(recDayKey)
+    ) {
       sellerAcc.workedDaysMap.set(recDayKey, {
         firstIso: rec.createdAt,
         pointName: rec.pointName || 'Точка',
@@ -445,7 +467,9 @@ export function calculatePayroll({
     const recGrossTotalK = Math.max(0, toKopeks(rec.grossTotal));
     const recReturnedTotalK = Math.min(recGrossTotalK, Math.max(0, toKopeks(rec.returnedTotal)));
     const recNetK = Math.max(0, recGrossTotalK - recReturnedTotalK);
-    allReceiptsNetRevenueK += recNetK;
+    if (!rec.excludeFromStoreRevenue) {
+      allReceiptsNetRevenueK += recNetK;
+    }
 
     const linePrelims = rec.items.map((line) => {
       const soldQty = Math.max(1, Math.round(Number(line.qty) || 1));
@@ -498,9 +522,33 @@ export function calculatePayroll({
       const afterReturnQty = Math.max(0, soldQty - effectiveReturnedQty);
       const afterReturnRevK = Math.max(0, lineGrossK - totalLineRetK);
 
-      const rule = rules.categories[line.category];
+      let rule: CategoryRule;
+      let effectiveMultPct = multPct;
+      if (isRepairSellerShare) {
+        const ovPct = staffOverrides[sellerAcc.sellerId]?.customRepairSellerPercent;
+        const effSellerPct = ovPct != null ? ovPct : (rules.repairSellerPercent ?? 0);
+        rule = {
+          ...rules.categories.repairs,
+          label: 'Приём ремонта (продавец)',
+          shortLabel: 'Приём ремонта',
+          mode: rules.repairSellerDeductPartsCost !== false ? 'percent_margin' : 'percent_revenue',
+          value: Math.max(0, effSellerPct),
+        };
+        effectiveMultPct = 100;
+      } else {
+        const resolved = resolveEffectiveStaffCategoryRule(
+          rules,
+          sellerAcc.sellerId,
+          line.category,
+        );
+        rule = resolved.rule;
+        if (resolved.hasPersonalOverride) {
+          effectiveMultPct = 100;
+        }
+      }
       const baseBadge = formatCategoryRuleBadge(rule);
-      const ruleBadge = multPct !== 100 ? `${baseBadge} (×${multPct}%)` : baseBadge;
+      const ruleBadge =
+        effectiveMultPct !== 100 ? `${baseBadge} (×${effectiveMultPct}%)` : baseBadge;
 
       const unitCostK = line.unitCost != null ? Math.max(0, toKopeks(line.unitCost)) : null;
       const grossCostK = unitCostK != null ? unitCostK * soldQty : null;
@@ -523,7 +571,7 @@ export function calculatePayroll({
         qty: soldQty,
         revenueKopeks: lineGrossK,
         costKopeks: grossCostK,
-        multiplierPct: multPct,
+        multiplierPct: effectiveMultPct,
       });
 
       const commissionAfterReturnK =
@@ -534,7 +582,7 @@ export function calculatePayroll({
               qty: afterReturnQty,
               revenueKopeks: afterReturnRevK,
               costKopeks: afterReturnCostK,
-              multiplierPct: multPct,
+              multiplierPct: effectiveMultPct,
             });
 
       const rawRefundCommK = Math.max(0, grossCommissionK - commissionAfterReturnK);
@@ -597,17 +645,19 @@ export function calculatePayroll({
       recRefundDeductionK += appliedRefundDeductionK;
 
       const catAcc = sellerAcc.categories[line.category];
-      catAcc.soldQty += soldQty;
-      catAcc.returnedQty += effectiveReturnedQty;
-      catAcc.effectiveQty += effectiveQtyForStats;
-      catAcc.grossRevenueK += lineGrossK;
-      catAcc.returnedRevenueK += totalLineRetK;
-      catAcc.effectiveRevenueK += effectiveRevKForStats;
-      if (effectiveCostKForStats != null) {
-        catAcc.hasAnyCost = true;
-        catAcc.effectiveCostK += effectiveCostKForStats;
-        sellerAcc.hasAnyCost = true;
-        sellerAcc.netCostK += effectiveCostKForStats;
+      if (!rec.excludeFromStoreRevenue) {
+        catAcc.soldQty += soldQty;
+        catAcc.returnedQty += effectiveReturnedQty;
+        catAcc.effectiveQty += effectiveQtyForStats;
+        catAcc.grossRevenueK += lineGrossK;
+        catAcc.returnedRevenueK += totalLineRetK;
+        catAcc.effectiveRevenueK += effectiveRevKForStats;
+        if (effectiveCostKForStats != null) {
+          catAcc.hasAnyCost = true;
+          catAcc.effectiveCostK += effectiveCostKForStats;
+          sellerAcc.hasAnyCost = true;
+          sellerAcc.netCostK += effectiveCostKForStats;
+        }
       }
       catAcc.grossCommissionK += grossCommissionK;
       catAcc.refundDeductionK += appliedRefundDeductionK;
@@ -616,9 +666,11 @@ export function calculatePayroll({
 
     const recEffectiveTotalK = rules.deductRefunds ? recNetK : recGrossTotalK;
 
-    sellerAcc.grossRevenueK += recGrossTotalK;
-    sellerAcc.returnedRevenueK += recReturnedTotalK;
-    sellerAcc.netRevenueK += recNetK;
+    if (!rec.excludeFromStoreRevenue) {
+      sellerAcc.grossRevenueK += recGrossTotalK;
+      sellerAcc.returnedRevenueK += recReturnedTotalK;
+      sellerAcc.netRevenueK += recNetK;
+    }
     sellerAcc.totalCommissionK += recGrossCommK;
     sellerAcc.refundDeductionK += recRefundDeductionK;
 

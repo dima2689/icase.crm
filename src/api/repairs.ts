@@ -10,7 +10,9 @@ import {
 } from '@tanstack/react-query';
 import { normalizeUserRole } from '../auth/permissions';
 import {
+  loadSavedRepairSuppliers,
   parseAppearanceField,
+  rememberRepairSupplier,
   serializeAppearanceField,
 } from '../services/repairs/repairIntakeCodec';
 import { SERVICES_CATALOG_UPDATED_EVENT } from '../services/servicesCatalog';
@@ -31,6 +33,7 @@ import {
 } from './client';
 import type {
   AvailableServicePart,
+  RepairCustomPartLine,
   RepairPartLine,
   RepairPhotoItem,
   RepairRecord,
@@ -167,14 +170,31 @@ export function computeRepairTotal(params: {
     (acc, p) => acc + toKopeks(p.price) * Math.max(1, Number(p.qty) || 1),
     0,
   );
-  const externalPartsK =
-    partsK === 0 && params.appearance
-      ? toKopeks(parseAppearanceField(params.appearance).partsCost)
-      : 0;
+  const parsedApp = params.appearance ? parseAppearanceField(params.appearance) : null;
+  const externalPartsK = parsedApp
+    ? partsK === 0
+      ? toKopeks(parsedApp.partsCost)
+      : toKopeks(parsedApp.customPartsClientPrice)
+    : 0;
   const linesK = worksK + partsK + externalPartsK;
   if (linesK > 0) return fromKopeks(linesK);
   if (params.approvedSum != null && params.approvedSum > 0) return params.approvedSum;
   return params.estimate;
+}
+
+export function computeRepairPartsPurchaseCost(params: {
+  appearance?: string;
+  parts: RepairPartLine[];
+}): number {
+  const activeParts = params.parts.filter((p) => !p.returned);
+  const whCostK = activeParts.reduce(
+    (acc, p) => acc + toKopeks(Number(p.cost ?? 0)) * Math.max(1, Number(p.qty) || 1),
+    0,
+  );
+  const customCostK = params.appearance
+    ? toKopeks(parseAppearanceField(params.appearance).customPartsPurchaseCost)
+    : 0;
+  return fromKopeks(whCostK + customCostK);
 }
 
 async function syncRepairEstimateWithLines(repairId: string): Promise<void> {
@@ -205,10 +225,12 @@ async function syncRepairEstimateWithLines(repairId: string): Promise<void> {
       (acc, p) => acc + toKopeks(Number(p.price ?? 0)) * Math.max(1, Number(p.qty) || 1),
       0,
     );
-    const extPartsK =
-      partsK === 0 && rep.appearance
-        ? toKopeks(parseAppearanceField(rep.appearance).partsCost)
-        : 0;
+    const parsedAppSync = rep.appearance ? parseAppearanceField(rep.appearance) : null;
+    const extPartsK = parsedAppSync
+      ? partsK === 0
+        ? toKopeks(parsedAppSync.partsCost)
+        : toKopeks(parsedAppSync.customPartsClientPrice)
+      : 0;
     const totalLinesRub = fromKopeks(worksK + partsK + extPartsK);
 
     if (svcRows.length > 0 || activeParts.length > 0 || extPartsK > 0) {
@@ -339,18 +361,44 @@ export async function fetchRepairsList(params: {
     servicesByRepair.set(rid, list);
   }
 
+  const partProductIds = Array.from(
+    new Set(
+      partRes
+        .map((p) => (p.product_id ? String(p.product_id) : ''))
+        .filter((pid) => pid.length > 0),
+    ),
+  );
+  const productCostById = new Map<string, number>();
+  if (partProductIds.length > 0) {
+    const prodCostRows = await supabase
+      .from('products')
+      .select('id,cost')
+      .in('id', partProductIds)
+      .then(
+        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
+        () => [] as Array<Record<string, unknown>>,
+      );
+    for (const pr of prodCostRows) {
+      if (pr.cost !== undefined && pr.cost !== null) {
+        productCostById.set(String(pr.id ?? ''), Math.max(0, Number(pr.cost) || 0));
+      }
+    }
+  }
+
   const partsByRepair = new Map<string, RepairPartLine[]>();
   for (const p of partRes) {
     const rid = String(p.repair_id ?? '');
+    const pid = String(p.product_id ?? '');
     const list = partsByRepair.get(rid) ?? [];
     list.push({
       id: Number(p.id ?? 0),
       repairId: rid,
-      productId: String(p.product_id ?? ''),
+      productId: pid,
       warehouseId: String(p.warehouse_id ?? ''),
       name: String(p.name ?? ''),
       qty: Math.max(1, Number(p.qty ?? 1)),
       price: Number(p.price ?? 0),
+      cost: productCostById.get(pid) ?? 0,
       returned: Boolean(p.returned),
     });
     partsByRepair.set(rid, list);
@@ -409,6 +457,16 @@ export async function fetchRepairsList(params: {
       warrantyDays: Number(r.warranty_days ?? 90),
       cancelReason: String(r.cancel_reason ?? ''),
       createdAt: String(r.created_at ?? ''),
+      ...(() => {
+        const parsedApp = parseAppearanceField(appearance);
+        return {
+          extraContact: parsedApp.extraContact,
+          sellerId: parsedApp.sellerId,
+          sellerName: parsedApp.sellerName,
+          customParts: parsedApp.customParts,
+          partsPurchaseCost: computeRepairPartsPurchaseCost({ appearance, parts }),
+        };
+      })(),
       services,
       parts,
     });
@@ -492,16 +550,44 @@ export async function fetchRepairDetails(
     qty: Math.max(1, Number(s.qty ?? 1)),
   }));
 
-  const parts: RepairPartLine[] = partRes.map((p) => ({
-    id: Number(p.id ?? 0),
-    repairId,
-    productId: String(p.product_id ?? ''),
-    warehouseId: String(p.warehouse_id ?? ''),
-    name: String(p.name ?? ''),
-    qty: Math.max(1, Number(p.qty ?? 1)),
-    price: Number(p.price ?? 0),
-    returned: Boolean(p.returned),
-  }));
+  const detPartProdIds = Array.from(
+    new Set(
+      partRes
+        .map((p) => (p.product_id ? String(p.product_id) : ''))
+        .filter((pid) => pid.length > 0),
+    ),
+  );
+  const detProdCostMap = new Map<string, number>();
+  if (detPartProdIds.length > 0) {
+    const prodCostRows = await supabase
+      .from('products')
+      .select('id,cost')
+      .in('id', detPartProdIds)
+      .then(
+        (res) => (Array.isArray(res.data) ? (res.data as Array<Record<string, unknown>>) : []),
+        () => [] as Array<Record<string, unknown>>,
+      );
+    for (const pr of prodCostRows) {
+      if (pr.cost !== undefined && pr.cost !== null) {
+        detProdCostMap.set(String(pr.id ?? ''), Math.max(0, Number(pr.cost) || 0));
+      }
+    }
+  }
+
+  const parts: RepairPartLine[] = partRes.map((p) => {
+    const pid = String(p.product_id ?? '');
+    return {
+      id: Number(p.id ?? 0),
+      repairId,
+      productId: pid,
+      warehouseId: String(p.warehouse_id ?? ''),
+      name: String(p.name ?? ''),
+      qty: Math.max(1, Number(p.qty ?? 1)),
+      price: Number(p.price ?? 0),
+      cost: detProdCostMap.get(pid) ?? 0,
+      returned: Boolean(p.returned),
+    };
+  });
 
   const storagePaths = photoRes
     .map((ph) => String(ph.path ?? ''))
@@ -588,6 +674,16 @@ export async function fetchRepairDetails(
     warrantyDays: Number(r.warranty_days ?? 90),
     cancelReason: String(r.cancel_reason ?? ''),
     createdAt: String(r.created_at ?? ''),
+    ...(() => {
+      const parsedApp = parseAppearanceField(appearance);
+      return {
+        extraContact: parsedApp.extraContact,
+        sellerId: parsedApp.sellerId,
+        sellerName: parsedApp.sellerName,
+        customParts: parsedApp.customParts,
+        partsPurchaseCost: computeRepairPartsPurchaseCost({ appearance, parts }),
+      };
+    })(),
     services,
     parts,
     photos,
@@ -725,7 +821,28 @@ export async function createRepairOrder(
     imei: input.imei.trim() || null,
     problem: input.problem.trim(),
     kit: input.kit.trim() || 'Только устройство',
-    appearance: input.appearance.trim() || null,
+    appearance: (() => {
+      const rawApp = input.appearance.trim();
+      const parsed = parseAppearanceField(rawApp);
+      for (const cp of parsed.customParts) {
+        if (cp.supplier) rememberRepairSupplier(cp.supplier);
+      }
+      if (parsed.sellerId) return rawApp || null;
+      return (
+        serializeAppearanceField({
+          conditionChips: parsed.conditionChips,
+          customAppearanceNote: parsed.customAppearanceNote,
+          fmiDisabled: parsed.fmiDisabled,
+          partsCost: parsed.partsCost,
+          customParts: parsed.customParts,
+          extraContact: parsed.extraContact,
+          sellerId: staff.id,
+          sellerName: staff.fullName,
+          prepayment: parsed.prepayment,
+          duePresetLabel: parsed.duePresetLabel,
+        }) || null
+      );
+    })(),
     device_pass: input.devicePass.trim() || null,
     master_id: resolvedMasterId,
     estimate: estimateRub,
@@ -838,7 +955,8 @@ export async function createRepairOrder(
     if (row.master) masterName = row.master;
   }
 
-  const appearanceStr = input.appearance.trim();
+  const appearanceStr = String(basePayload.appearance ?? '').trim();
+  const createdParsedApp = parseAppearanceField(appearanceStr);
   const computedTotal = computeRepairTotal({
     status: 'new',
     finalPrice: 0,
@@ -879,6 +997,11 @@ export async function createRepairOrder(
     warrantyDays: input.warrantyDays ?? 90,
     cancelReason: '',
     createdAt,
+    extraContact: createdParsedApp.extraContact,
+    sellerId: createdParsedApp.sellerId,
+    sellerName: createdParsedApp.sellerName,
+    customParts: createdParsedApp.customParts,
+    partsPurchaseCost: computeRepairPartsPurchaseCost({ appearance: appearanceStr, parts: [] }),
     services: insertedServices,
     parts: [],
     photos: input.uploadedPhotos.map((ph) => ({
@@ -1051,12 +1174,16 @@ export async function updateRepairIntakeAction(input: {
   const dueDateVal =
     input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : '';
 
+  const cleanApp = input.appearance.trim();
+  for (const cp of parseAppearanceField(cleanApp).customParts) {
+    if (cp.supplier) rememberRepairSupplier(cp.supplier);
+  }
   const patch: Record<string, unknown> = {
     device: input.device.trim(),
     imei: input.imei.trim(),
     problem: input.problem.trim(),
     kit: input.kit.trim() || 'Только устройство',
-    appearance: input.appearance.trim(),
+    appearance: cleanApp,
     device_pass: input.devicePass.trim(),
     estimate: estimateRub,
     due_date: dueDateVal,
@@ -1125,6 +1252,11 @@ export async function updateRepairPricingAction(input: {
   approved?: boolean | null;
   approvedSum?: number | null;
   externalPartsCost?: number;
+  customParts?: readonly RepairCustomPartLine[];
+  extraContact?: string;
+  sellerId?: string | null;
+  sellerName?: string;
+  masterId?: string | null;
   currentAppearance?: string;
   warrantyDays?: number;
   finalPrice?: number;
@@ -1133,17 +1265,43 @@ export async function updateRepairPricingAction(input: {
 }): Promise<void> {
   const patch: Record<string, unknown> = {};
 
-  if (input.externalPartsCost !== undefined && input.currentAppearance !== undefined) {
+  const wantsAppearancePatch =
+    input.externalPartsCost !== undefined ||
+    input.customParts !== undefined ||
+    input.extraContact !== undefined ||
+    input.sellerId !== undefined ||
+    input.sellerName !== undefined;
+
+  if (wantsAppearancePatch && input.currentAppearance !== undefined) {
     const parsedApp = parseAppearanceField(input.currentAppearance, input.extraConditionChips);
+    const nextCustomParts =
+      input.customParts !== undefined ? input.customParts : parsedApp.customParts;
+    for (const cp of nextCustomParts) {
+      if (cp.supplier) rememberRepairSupplier(cp.supplier);
+    }
+    const nextPartsCost =
+      input.externalPartsCost !== undefined
+        ? Math.max(0, toKopeks(input.externalPartsCost)) / 100
+        : parsedApp.partsCost;
+
     patch.appearance = serializeAppearanceField({
       conditionChips: parsedApp.conditionChips,
       customAppearanceNote: parsedApp.customAppearanceNote,
       fmiDisabled: parsedApp.fmiDisabled,
-      partsCost: Math.max(0, toKopeks(input.externalPartsCost)) / 100,
+      partsCost: nextPartsCost,
+      customParts: nextCustomParts,
+      extraContact:
+        input.extraContact !== undefined ? input.extraContact : parsedApp.extraContact,
+      sellerId: input.sellerId !== undefined ? input.sellerId : parsedApp.sellerId,
+      sellerName: input.sellerName !== undefined ? input.sellerName : parsedApp.sellerName,
       prepayment: parsedApp.prepayment,
       duePresetLabel: parsedApp.duePresetLabel,
       extraConditionChips: input.extraConditionChips,
     });
+  }
+
+  if (input.masterId !== undefined) {
+    patch.master_id = input.masterId || '';
   }
 
   if (input.estimate !== undefined) {
@@ -1436,6 +1594,7 @@ export async function fetchAvailableServiceParts(
       sku: String(p.sku ?? ''),
       qty,
       price: Number(p.price ?? 0),
+      cost: p.cost !== undefined && p.cost !== null ? Number(p.cost) || 0 : 0,
     });
   }
 
@@ -1585,6 +1744,48 @@ export function useRepairDetails(repairId: string | null, points: StorePoint[]) 
     queryFn: () => fetchRepairDetails(repairId!, points),
     enabled: Boolean(repairId),
     staleTime: 5_000,
+  });
+}
+
+export async function fetchRepairSuppliers(): Promise<string[]> {
+  const local = loadSavedRepairSuppliers();
+  const seen = new Set<string>();
+  const merged: string[] = [];
+
+  try {
+    const { data, error } = await supabase
+      .from('suppliers')
+      .select('name')
+      .order('name', { ascending: true })
+      .limit(200);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as Array<{ name?: string }>) {
+        const clean = String(row.name ?? '').trim();
+        if (!clean || seen.has(clean.toLowerCase())) continue;
+        seen.add(clean.toLowerCase());
+        merged.push(clean);
+      }
+    }
+  } catch {
+    // ignore offline/table errors
+  }
+
+  for (const item of local) {
+    const clean = item.trim();
+    if (!clean || seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    merged.push(clean);
+  }
+
+  return merged;
+}
+
+export function useRepairSuppliers(enabled = true) {
+  return useQuery({
+    queryKey: ['repairs', 'suppliers'],
+    queryFn: fetchRepairSuppliers,
+    enabled,
+    staleTime: 120_000,
   });
 }
 
