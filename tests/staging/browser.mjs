@@ -68,6 +68,14 @@ export async function inspect(stage, version) {
       }
     });
     step = 'HTTPS login';
+    const premature = [];
+    let signedIn = false;
+    page.on('request', request => {
+      if (!signedIn && request.url().startsWith(api + '/rest/v1/points?')) premature.push('points');
+    });
+    page.on('response', r => {
+      if (r.url().startsWith(api + '/auth/v1/token') && r.ok()) signedIn = true;
+    });
     await page.goto(crm + '/#summary', { waitUntil: 'domcontentloaded' });
     await page.locator('input[type=email]').waitFor();
     assert.equal(await page.evaluate(() => window.ICASE_CONFIG.supabaseUrl), api);
@@ -77,6 +85,9 @@ export async function inspect(stage, version) {
     await button(page, 'Войти в систему').click();
     await expect(page.getByText(/Операционная панель точки/)).toBeVisible({ timeout: 20000 });
     await expect(button(page, 'Центр управления')).toHaveCount(0);
+    step = 'authenticated location access';
+    assert.deepEqual(premature, [], 'Location query before authentication');
+    assert.ok(!failures.has('401 /rest/v1/points'));
     step = 'point selection';
     await selectPoint(page, pointName);
     await page.evaluate(data => {
@@ -161,6 +172,7 @@ export async function inspect(stage, version) {
     await expect(page).toHaveURL(/repair/);
     await expect(page.getByRole('dialog').getByText(repairName, { exact: false }).first()).toBeVisible({ timeout: 15000 });
     assert.equal(errors.length, 0, 'Uncaught page errors');
+    assert.ok(!failures.has('401 /rest/v1/points'), 'Unauthenticated location request on reload');
     console.log('PASS QA6 two-point isolation, repair handoff and no uncaught browser errors');
   } catch (error) {
     // Limit diagnostics to the failing step and synthetic business values. No HTTP headers or page dumps.

@@ -183,3 +183,34 @@ test('Стоимость запчасти 251-го ремонта включен
   await expect(d.getByText('Себестоимость с запчастями').locator('..')).toContainText(/34\s*₽/);
   expect(lengths).toEqual([80, 80, 80, 11]);
 });
+
+test('Поручение, введённое до загрузки списка, можно отправить без повторного ввода', async ({ page }) => {
+  const { db } = await setupMockCrm(page, { role: 'owner' });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const isList = (url: string) => {
+    const u = new URL(url);
+    return u.pathname === '/rest/v1/tasks' && u.searchParams.has('assignee');
+  };
+  await page.route('**/rest/v1/tasks*', async route => {
+    if (route.request().method() === 'GET' && isList(route.request().url())) await gate;
+    await route.fallback();
+  });
+  const loading = page.waitForRequest(r => r.method() === 'GET' && isList(r.url()));
+  const d = await launch(page);
+  const title = 'Сверить новую приёмку';
+  try {
+    await loading;
+    await d.getByLabel('Поручение').fill(title);
+    await expect(d.getByLabel('Поручение')).toHaveValue(title);
+    await expect(button(d, 'Добавить задачу')).toBeDisabled();
+    expect(db.tasks).toHaveLength(0);
+  } finally {
+    release();
+  }
+  await expect(d.getByText('В этом списке пока нет задач')).toBeVisible();
+  await expect(button(d, 'Добавить задачу')).toBeEnabled();
+  await button(d, 'Добавить задачу').click();
+  await expect(d.getByText(title, { exact: true })).toBeVisible();
+  expect(db.tasks).toHaveLength(1);
+});
