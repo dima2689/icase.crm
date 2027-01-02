@@ -23,11 +23,19 @@ async function forLocalStack(route) {
   return route.abort('blockedbyclient');
 }
 
+async function pointOptions(page) {
+  const name = 'Выбор торговой точки для сводки дня';
+  await page.getByRole('textbox', { name, exact: true }).click();
+  const options = page.getByRole('listbox', { name, exact: true });
+  await expect(options).toBeVisible();
+  return options;
+}
+
 async function selectPoint(page, name) {
   const label = page.getByText('Операционная панель точки «' + name + '»', { exact: true });
   if (!await label.isVisible()) {
-    await page.getByLabel('Выбор торговой точки для сводки дня').click();
-    await page.getByRole('option', { name, exact: true }).click();
+    const options = await pointOptions(page);
+    await options.getByRole('option', { name, exact: true }).click();
   }
   await expect(label).toBeVisible();
 }
@@ -150,8 +158,8 @@ export async function inspect(stage, version) {
     step = 'point isolation';
     await page.keyboard.press('Escape');
     await expect(d).toHaveCount(0);
-    await page.getByLabel('Выбор торговой точки для сводки дня').click();
-    const other = page.getByRole('option', { name: /^Smoke-точка-/ }).first();
+    const options = await pointOptions(page);
+    const other = options.getByRole('option', { name: /^Smoke-точка-/ }).first();
     const otherName = await other.innerText();
     await other.click();
     await expect(page.getByText('Операционная панель точки «' + otherName.trim() + '»')).toBeVisible();
