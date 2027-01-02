@@ -1,3 +1,4 @@
+import { repairBalance, splitAmountKopeks } from '../core/money/settlement';
 import { z } from 'zod';
 import { extractPhone10, toKopeks } from '../utils/format';
 
@@ -82,8 +83,8 @@ export function createCompleteRepairSchema(params: {
     })
     .superRefine((data, ctx) => {
       const baseK = toKopeks(params.baseTotal);
-      const finalK = Math.max(0, toKopeks(data.finalPrice));
-      const paidK = toKopeks(params.alreadyPaid);
+      const { finalKopeks: finalK, netDueKopeks: netDueK, dueKopeks: dueK } =
+        repairBalance(data.finalPrice, params.alreadyPaid);
 
       if (!params.allowDiscount && baseK > 0 && finalK < baseK) {
         ctx.addIssue({
@@ -92,9 +93,6 @@ export function createCompleteRepairSchema(params: {
           message: 'Скидку ниже суммы работ оформляет управляющий или владелец',
         });
       }
-
-      const netDueK = finalK - paidK;
-      const dueK = Math.max(0, netDueK);
 
       if (netDueK < 0 && data.paymentMode === 'split') {
         ctx.addIssue({
@@ -105,8 +103,7 @@ export function createCompleteRepairSchema(params: {
       }
 
       if (data.paymentMode === 'split' && dueK > 0) {
-        const splitK =
-          toKopeks(data.splitCash) + toKopeks(data.splitCard) + toKopeks(data.splitSbp);
+        const splitK = splitAmountKopeks(data);
         if (splitK !== dueK) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,

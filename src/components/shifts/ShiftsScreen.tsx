@@ -1,3 +1,5 @@
+import { notifyOperationError } from '../notifyOperationError';
+import { receiptPeriod } from '../../core/money/receiptPeriod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SafeSelect } from '../../core/ui';
 import {
@@ -88,7 +90,7 @@ import {
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUrlEntityId } from '../../hooks/useUrlEntityId';
 import { exportReceiptsToExcel, exportShiftsToExcel } from '../../utils/excelExport';
-import { formatDateTime, formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
 import { ReceiptDrawer } from './ReceiptDrawer';
 import {
   CashOperationModal,
@@ -391,11 +393,7 @@ export function ShiftsScreen({
         message: `Сумма ${formatMoney(record.amount)} возвращена в расчётный остаток кассы`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось отменить запись',
-        message: err instanceof Error ? err.message : 'Ошибка отмены кассовой операции',
-      });
+      notifyOperationError(err, 'Не удалось отменить запись', 'Ошибка отмены кассовой операции');
     } finally {
       setCancellingOpId(null);
     }
@@ -422,11 +420,7 @@ export function ShiftsScreen({
         message: `Экспортировано чеков: ${filteredReceipts.length}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка экспорта чеков',
-        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
-      });
+      notifyOperationError(err, 'Ошибка экспорта чеков', 'Не удалось сформировать .xlsx файл');
     } finally {
       setExportingReceiptsExcel(false);
     }
@@ -453,11 +447,7 @@ export function ShiftsScreen({
         message: `Экспортировано смен: ${list.length}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка экспорта смен',
-        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
-      });
+      notifyOperationError(err, 'Ошибка экспорта смен', 'Не удалось сформировать .xlsx файл');
     } finally {
       setExportingShiftsExcel(false);
     }
@@ -834,53 +824,10 @@ export function ShiftsScreen({
     ),
   });
 
-  const closedPeriodMetrics = useMemo(() => {
-    let netRevK = 0;
-    let cashK = 0;
-    let cardK = 0;
-    let sbpK = 0;
-    let refundsK = 0;
-    let tradeInK = 0;
-    let validCount = 0;
-
-    for (const rec of allReceipts) {
-      const totalK = toKopeks(rec.total);
-      const retK = toKopeks(rec.returnedAmountTotal);
-      netRevK += Math.max(0, totalK - retK);
-      refundsK += retK;
-      tradeInK += toKopeks(rec.tradeInAmount);
-      if (rec.status !== 'returned') {
-        validCount += 1;
-      }
-      if (rec.payments && rec.payments.length > 0) {
-        for (const p of rec.payments) {
-          const pk = toKopeks(p.amount);
-          if (p.method === 'cash') cashK += pk;
-          else if (p.method === 'card') cardK += pk;
-          else if (p.method === 'sbp' || p.method === 'transfer') sbpK += pk;
-        }
-      } else if (rec.paymentSummaryMode === 'cash') {
-        cashK += totalK;
-      } else if (rec.paymentSummaryMode === 'card') {
-        cardK += totalK;
-      } else if (rec.paymentSummaryMode === 'sbp') {
-        sbpK += totalK;
-      }
-    }
-
-    const avgK = validCount > 0 ? Math.round(netRevK / validCount) : 0;
-    return {
-      ...EMPTY_SHIFT_METRICS,
-      receiptsCount: validCount,
-      revenueTotal: fromKopeks(netRevK),
-      averageCheck: fromKopeks(avgK),
-      cashSales: fromKopeks(cashK),
-      cardSales: fromKopeks(cardK),
-      sbpSales: fromKopeks(sbpK),
-      refundsTotal: fromKopeks(refundsK),
-      tradeInTotal: fromKopeks(tradeInK),
-    };
-  }, [allReceipts]);
+  const closedPeriodMetrics = useMemo(
+    () => ({ ...EMPTY_SHIFT_METRICS, ...receiptPeriod(allReceipts) }),
+    [allReceipts],
+  );
 
   const displayMetrics = currentShift ? metrics : closedPeriodMetrics;
   const isMidnightOverdueShift = useMemo(() => {

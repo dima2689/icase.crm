@@ -1,3 +1,6 @@
+import { notifyOperationError } from '../../components/notifyOperationError';
+import { usePreorderCheckout } from '../../hooks/usePreorderCheckout';
+import { PreorderUnitScanField } from '../../components/preorders/PreorderUnitScanField';
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
@@ -40,26 +43,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import {
-  findMatchingPreorderUnitByScan,
-  matchPreorderQuery,
-  parsePreorderNote,
-  useCancelPreorder,
-  usePreorders,
-  useTogglePreorderReady,
-} from '../../api/preorders';
+import { matchPreorderQuery, useCancelPreorder, usePreorders, useTogglePreorderReady } from '../../api/preorders';
 import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
-import {
-  PREORDER_PAYMENT_METHOD_LABELS,
-  PREORDER_STATUS_META,
-  type PendingPreorderCheckoutContext,
-  type PreorderAvailableUnitOption,
-  type PreorderDepositMethod,
-  type PreorderRecord,
-  type ShiftRecord,
-  type StaffProfile,
-  type StorePoint,
-} from '../../api/types';
+import { PREORDER_PAYMENT_METHOD_LABELS, PREORDER_STATUS_META, type PendingPreorderCheckoutContext, type PreorderDepositMethod, type PreorderRecord, type ShiftRecord, type StaffProfile, type StorePoint } from '../../api/types';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
@@ -143,9 +129,10 @@ export function PreordersPage({
   const [refundAmount, setRefundAmount] = useState<number>(0);
   const [refundMethod, setRefundMethod] = useState<PreorderDepositMethod>('cash');
   const [cancelReason, setCancelReason] = useState('');
-  const [unitPickerOrder, setUnitPickerOrder] = useState<PreorderRecord | null>(null);
-  const [selectedUnitIdForPos, setSelectedUnitIdForPos] = useState<string>('');
-  const [unitScanQuery, setUnitScanQuery] = useState<string>('');
+  const {
+    issue: handleIssueClick, confirm: confirmIssue, close: closeUnitPicker,
+    unitPickerOrder, selectedUnitIdForPos, setSelectedUnitIdForPos, unitScanQuery, setUnitScanQuery,
+  } = usePreorderCheckout(onIssueInPos);
   const lastWarnedPreorderEidRef = useRef<string>('');
 
   const preordersQuery = usePreorders(currentStore?.id ?? null, currentStore?.cashWh ?? null);
@@ -237,11 +224,7 @@ export function PreordersPage({
           : order.displayModelName,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось обновить статус',
-        message: err instanceof Error ? err.message : 'Ошибка обновления предзаказа',
-      });
+      notifyOperationError(err, 'Не удалось обновить статус', 'Ошибка обновления предзаказа');
     }
   };
 
@@ -252,50 +235,6 @@ export function PreordersPage({
     } catch {
       // Уведомление об ошибке показывает printEngine
     }
-  };
-
-  const buildCheckoutContext = (
-    order: PreorderRecord,
-    chosenUnit: PreorderAvailableUnitOption | null,
-  ): PendingPreorderCheckoutContext => {
-    const parsed = parsePreorderNote(order.rawNote);
-    return {
-      preorderId: order.id,
-      preorderNum: order.num,
-      dbStatus: order.dbStatus,
-      rawNote: order.rawNote,
-      cleanComment: parsed.cleanComment,
-      noteMeta: parsed.meta,
-      productId: chosenUnit?.productId || order.productId,
-      productName: order.displayModelName,
-      unitId: chosenUnit?.unitId ?? order.unitId,
-      imei: chosenUnit?.imei ?? order.reservedImei,
-      serialNo: chosenUnit?.serialNo ?? order.reservedSerialNo,
-      trackSerial: order.trackSerial,
-      availableStockQty: order.availableStockQty,
-      agreedPrice: order.price,
-      depositPaid: order.depositPaid,
-      customerId: order.customerId,
-      customerName: order.customerName,
-      customerPhone: order.customerPhoneDisplay !== '—' ? order.customerPhoneDisplay : order.customerPhone,
-    };
-  };
-
-  const handleIssueClick = (order: PreorderRecord) => {
-    if (order.availableUnits.length > 1) {
-      const defaultUnit =
-        order.availableUnits.find((u) => u.unitId === order.unitId) ?? order.availableUnits[0];
-      setSelectedUnitIdForPos(defaultUnit?.unitId ?? '');
-      setUnitScanQuery('');
-      setUnitPickerOrder(order);
-      return;
-    }
-
-    const singleUnit =
-      order.availableUnits.find((u) => u.unitId === order.unitId) ??
-      order.availableUnits[0] ??
-      null;
-    onIssueInPos(buildCheckoutContext(order, singleUnit));
   };
 
   const openCancelDialog = (order: PreorderRecord) => {
@@ -335,11 +274,7 @@ export function PreordersPage({
       });
       setCancellingOrder(null);
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка отмены предзаказа',
-        message: err instanceof Error ? err.message : 'Не удалось отменить предзаказ',
-      });
+      notifyOperationError(err, 'Ошибка отмены предзаказа', 'Не удалось отменить предзаказ');
     }
   };
 
@@ -1006,7 +941,7 @@ export function PreordersPage({
       {/* Модалка выбора поступившего IMEI перед выдачей в POS */}
       <SafeModal
         opened={Boolean(unitPickerOrder)}
-        onClose={() => setUnitPickerOrder(null)}
+        onClose={closeUnitPicker}
         fullScreen={isMobile}
         centered
         size="md"
@@ -1026,61 +961,11 @@ export function PreordersPage({
               Отсканируйте штрихкод IMEI / S/N с коробки или выберите вручную:
             </Text>
 
-            <TextInput
-              size="sm"
-              data-autofocus
-              leftSection={<Search size={15} color="#64748B" />}
-              placeholder="Сканируйте IMEI / IMEI 2 / S/N с коробки…"
-              value={unitScanQuery}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
-                setUnitScanQuery(val);
-                const trimmed = val.trim();
-                if (!trimmed) return;
-                if (isEsimEidBarcode(trimmed)) {
-                  notifications.show({
-                    color: 'orange',
-                    title: 'Это 32-значный EID чипа eSIM',
-                    message: 'Отсканируйте 15-значный IMEI или серийный номер S/N с коробки.',
-                  });
-                  setUnitScanQuery('');
-                  return;
-                }
-                const exactHit = findMatchingPreorderUnitByScan(
-                  unitPickerOrder.availableUnits,
-                  trimmed,
-                  false,
-                );
-                if (exactHit) {
-                  setSelectedUnitIdForPos(exactHit.unitId);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const hit = findMatchingPreorderUnitByScan(
-                    unitPickerOrder.availableUnits,
-                    unitScanQuery,
-                    true,
-                  );
-                  if (hit) {
-                    setSelectedUnitIdForPos(hit.unitId);
-                  }
-                }
-              }}
-              rightSection={
-                unitScanQuery ? (
-                  <ActionIcon
-                    size="xs"
-                    variant="subtle"
-                    color="gray"
-                    aria-label="Очистить скан"
-                    onClick={() => setUnitScanQuery('')}
-                  >
-                    <X size={13} />
-                  </ActionIcon>
-                ) : undefined
-              }
+            <PreorderUnitScanField
+              unitPickerOrder={unitPickerOrder}
+              unitScanQuery={unitScanQuery}
+              setUnitScanQuery={setUnitScanQuery}
+              setSelectedUnitIdForPos={setSelectedUnitIdForPos}
             />
 
             <Radio.Group value={selectedUnitIdForPos} onChange={setSelectedUnitIdForPos}>
@@ -1129,21 +1014,13 @@ export function PreordersPage({
             </Radio.Group>
 
             <Group justify="flex-end" gap="xs" grow={isMobile} className="crm-sticky-modal-footer">
-              <Button variant="default" onClick={() => setUnitPickerOrder(null)}>
+              <Button variant="default" onClick={closeUnitPicker}>
                 Отмена
               </Button>
               <Button
                 color="blue"
                 leftSection={<ShoppingCart size={15} />}
-                onClick={() => {
-                  const chosen =
-                    unitPickerOrder.availableUnits.find((u) => u.unitId === selectedUnitIdForPos) ??
-                    unitPickerOrder.availableUnits[0] ??
-                    null;
-                  const ctx = buildCheckoutContext(unitPickerOrder, chosen);
-                  setUnitPickerOrder(null);
-                  onIssueInPos(ctx);
-                }}
+                onClick={confirmIssue}
               >
                 Перенести в POS-чек
               </Button>

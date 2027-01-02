@@ -1,3 +1,12 @@
+import { catalogAvailability, indexCart, preorderFromCatalog } from '../../core/pos/cartAvailability';
+import { buildSaleInput } from '../../core/pos/saleInput';
+import { PosCatalogResults } from './PosCatalogResults';
+import { usePosCatalogView, type QuickFilterValue } from './usePosCatalogView';
+import {
+  buildSaleLineFromQuickReceived, INITIAL_FORM_VALUES, sanitizeHydratedPosFormValues,
+  type PosPersistedCartDraftV1,
+} from './posDraft';
+import { notifyOperationError } from '../notifyOperationError';
 import { useWorkspace } from '../../core/workspace/Workspace';
 import { OfflineQueuedOperationError } from '../../services/offlineOutbox';
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
@@ -8,8 +17,7 @@ import {
 } from '../../core/api/idempotencyGuard';
 import { appendCustomFieldsToText, getVisibleDictionaryItems, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags';
-import { DynamicCustomFields, HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal, SectionSettingsButton } from '../../core/ui';
-import { canonicalCategoryMergeKey, normalizeCatalogCategoryLabel } from '../../utils/categoryLabel';
+import { DynamicCustomFields, HorizontalPillBar, MoneyInput, SafeDrawer, SafeModal, SectionSettingsButton } from '../../core/ui';
 import {
   areProductBarcodesEquivalent,
   areSerialOrImeiCodesEquivalent,
@@ -19,80 +27,21 @@ import {
 import { useDuplicatePosTabGuard } from '../../utils/tabSyncChannel';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Box,
-  Button,
-  Collapse,
-  Group,
-  Kbd,
-  NumberInput,
-  Paper,
-  SegmentedControl,
-  SimpleGrid,
-  Skeleton,
-  Stack,
-  Text,
-  TextInput,
-  Tooltip,
-} from '@mantine/core';
-import { useDebouncedValue, useHotkeys, useMediaQuery } from '@mantine/hooks';
+import { ActionIcon, Alert, Badge, Box, Button, Collapse, Group, Kbd, NumberInput, Paper, SegmentedControl, SimpleGrid, Stack, Text, TextInput, Tooltip } from '@mantine/core';
+import { useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm, type FieldErrors } from 'react-hook-form';
-import {
-  AlertCircle,
-  ArrowRight,
-  ArrowRightLeft,
-  Barcode,
-  BatteryCharging,
-  Calculator,
-  CalendarCheck,
-  ChevronDown,
-  ChevronUp,
-  CreditCard,
-  Globe,
-  Clock,
-  Minus,
-  Monitor,
-  PackageOpen,
-  PackagePlus,
-  PauseCircle,
-  Pencil,
-  Plus,
-  QrCode,
-  RefreshCw,
-  Search,
-  ShoppingBag,
-  Trash2,
-  User,
-  UserCheck,
-  Wallet,
-  Wrench,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ArrowRight, ArrowRightLeft, Barcode, Calculator, CalendarCheck, ChevronDown, ChevronUp, CreditCard, Globe, Clock, Minus, Monitor, PackagePlus, PauseCircle, Pencil, Plus, QrCode, RefreshCw, Search, ShoppingBag, Trash2, User, UserCheck, Wallet, Wrench, X } from 'lucide-react';
 import {
   useCreateSale,
   useCustomerLookup,
   usePosCatalog,
   useShopSettings,
 } from '../../api/pos';
-import type {
-  CatalogItem,
-  CreatedSaleReceipt,
-  PendingClientContext,
-  PendingPosCartItem,
-  PendingPreorderCheckoutContext,
-  ProductUnit,
-  SalePaymentPayload,
-  ShiftRecord,
-  StaffProfile,
-  StorePoint,
-} from '../../api/types';
+import type { CatalogItem, CreatedSaleReceipt, PendingClientContext, PendingPosCartItem, PendingPreorderCheckoutContext, ProductUnit, ShiftRecord, StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { cleanImeiDigits, extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { playScanError, playScanSuccess, playScanWarning } from '../../utils/scannerAudio';
@@ -105,7 +54,6 @@ import {
 } from '../../hooks/usePersistedState';
 import { parkedCartToFormValues, useParkedCarts } from '../../hooks/useParkedCarts';
 import { displayId, DEFAULT_CUSTOMER_DISPLAY_STATE, publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
-import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
 import {
   calculateReceiptTotals,
   computeDiscountRubles,
@@ -123,7 +71,7 @@ import {
 } from '../../features/pos/CrossSellChips';
 import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { ServicesManagerModal } from '../../features/services/ServicesManagerModal';
-import { useServicesCatalog, type ServiceItem } from '../../services/servicesCatalog';
+import { useServicesCatalog } from '../../services/servicesCatalog';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
@@ -163,10 +111,7 @@ import {
   notifyTelegramHighDiscount,
   notifyTelegramTradeIn,
 } from '../../services/telegramBotService';
-import {
-  PosSerialInputModal,
-  type ExistingCartSerialRef,
-} from '../../features/pos/PosSerialInputModal';
+import { PosSerialInputModal } from '../../features/pos/PosSerialInputModal';
 import {
   normalizeSerialComparisonKey,
   shouldPromptSerialForItem,
@@ -176,8 +121,6 @@ import {
 import { SaleSuccessModal } from './SaleSuccessModal';
 import { SiteOrdersDrawer } from './SiteOrdersDrawer';
 
-type QuickFilterValue = 'all' | 'new' | 'used' | 'accessories' | 'services';
-
 type PosSerialModalState =
   | { kind: 'add-catalog'; item: CatalogItem }
   | { kind: 'add-pending'; pendingItem: PendingPosCartItem }
@@ -185,76 +128,6 @@ type PosSerialModalState =
   | { kind: 'edit-line'; lineIndex: number };
 
 const POS_ACTIVE_CART_STORAGE_KEY = 'crm_pos_active_cart_v1';
-const POS_CATALOG_PAGE_STEP = 60;
-
-interface PosPersistedCartDraftV1 {
-  operationId?: string;
-  customFields?: CustomFieldValuesMap;
-  storeId: string | null;
-  formValues: SaleFormValues;
-  activePreorderCheckout: PendingPreorderCheckoutContext | null;
-}
-
-const INITIAL_FORM_VALUES: SaleFormValues = {
-  items: [],
-  customerPhone: '',
-  customerName: '',
-  tradeIn: {
-    enabled: false,
-    device: '',
-    imei: '',
-    amount: 0,
-  },
-  prepaidDeposit: 0,
-  paymentMode: 'cash',
-  cashReceived: '',
-  splitCash: 0,
-  splitCard: 0,
-  splitSbp: 0,
-};
-
-function sanitizeHydratedPosFormValues(
-  raw: Partial<SaleFormValues> | null | undefined,
-  allowCost = false,
-): SaleFormValues {
-  if (!raw || typeof raw !== 'object') return INITIAL_FORM_VALUES;
-  const rawTrade = raw.tradeIn && typeof raw.tradeIn === 'object' ? raw.tradeIn : null;
-  return {
-    items: Array.isArray(raw.items)
-      ? raw.items.map((it) => ({
-          ...it,
-          cost: allowCost ? (it.cost ?? null) : null,
-        }))
-      : [],
-    customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
-    customerName: typeof raw.customerName === 'string' ? raw.customerName : '',
-    tradeIn: {
-      enabled: Boolean(rawTrade?.enabled),
-      device: typeof rawTrade?.device === 'string' ? rawTrade.device : '',
-      imei: typeof rawTrade?.imei === 'string' ? rawTrade.imei : '',
-      amount: typeof rawTrade?.amount === 'number' && Number.isFinite(rawTrade.amount) ? rawTrade.amount : 0,
-      alreadyReceivedToStock: Boolean(rawTrade?.alreadyReceivedToStock),
-    },
-    prepaidDeposit:
-      typeof raw.prepaidDeposit === 'number' && Number.isFinite(raw.prepaidDeposit)
-        ? raw.prepaidDeposit
-        : 0,
-    paymentMode:
-      raw.paymentMode === 'cash' ||
-      raw.paymentMode === 'card' ||
-      raw.paymentMode === 'sbp' ||
-      raw.paymentMode === 'split'
-        ? raw.paymentMode
-        : 'cash',
-    cashReceived:
-      typeof raw.cashReceived === 'string' || typeof raw.cashReceived === 'number'
-        ? raw.cashReceived
-        : '',
-    splitCash: typeof raw.splitCash === 'number' && Number.isFinite(raw.splitCash) ? raw.splitCash : 0,
-    splitCard: typeof raw.splitCard === 'number' && Number.isFinite(raw.splitCard) ? raw.splitCard : 0,
-    splitSbp: typeof raw.splitSbp === 'number' && Number.isFinite(raw.splitSbp) ? raw.splitSbp : 0,
-  };
-}
 
 interface PosScreenProps {
   staff: StaffProfile;
@@ -842,238 +715,15 @@ export function PosScreen({
     return undefined;
   }, [totalItemCount]);
 
-  const selectedUnitIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const item of watchedItems) {
-      if (item.unitId) ids.add(item.unitId);
-    }
-    return ids;
-  }, [watchedItems]);
-
-  const existingCartSerials = useMemo<ExistingCartSerialRef[]>(() => {
-    const list: ExistingCartSerialRef[] = [];
-    for (const item of watchedItems) {
-      const code = String(item.imei || item.serialNo || '').trim();
-      if (code) {
-        list.push({
-          code,
-          itemName: item.name,
-          lineId: item.lineId,
-        });
-      }
-    }
-    return list;
-  }, [watchedItems]);
-
-  const cartQtyMaps = useMemo(() => {
-    const byProduct = new Map<string, number>();
-    const byService = new Map<string, number>();
-    for (const line of watchedItems) {
-      const q = Number(line.qty) || 0;
-      if (q <= 0) continue;
-      if (!line.isCustom && line.kind === 'product' && line.productId) {
-        byProduct.set(line.productId, (byProduct.get(line.productId) ?? 0) + q);
-      } else if (line.kind === 'service') {
-        const key = line.name.trim().toLowerCase();
-        byService.set(key, (byService.get(key) ?? 0) + q);
-      }
-    }
-    return { byProduct, byService };
-  }, [watchedItems]);
-
-  const catalogItems = useMemo<CatalogItem[]>(() => {
-    const base = stockQuery.data ?? [];
-    const localIds = new Set(localActiveServices.map((svc) => String(svc.id)));
-    const localNames = new Set(
-      localActiveServices.map((svc) => svc.name.trim().toLowerCase()),
-    );
-    const withoutOverriddenDbServices = base.filter(
-      (it) =>
-        it.kind !== 'service' ||
-        (!localIds.has(String(it.serviceId ?? '')) &&
-          !localNames.has(it.name.trim().toLowerCase())),
-    );
-    const localCatalogServices: CatalogItem[] = localActiveServices.map((svc: ServiceItem) => ({
-      key: `local-service:${svc.id}`,
-      kind: 'service',
-      filterGroup: 'services',
-      productId: null,
-      serviceId: svc.id,
-      name: svc.name,
-      brand: '',
-      model: svc.description || '',
-      memory: '',
-      color: '',
-      sku: '',
-      barcode: '',
-      categoryId: '',
-      parentCategoryId: '',
-      categoryName: svc.category,
-      conditionLabel: 'Услуга',
-      rawCondition: 'Услуга',
-      batteryHealth: null,
-      trackSerial: false,
-      availableQty: 999,
-      price: svc.price,
-      cost: canViewCostPrice ? (svc.costPrice ?? null) : null,
-      units: [],
-      imeis: [],
-      imeisText: '',
-    }));
-    return [...withoutOverriddenDbServices, ...localCatalogServices];
-  }, [stockQuery.data, localActiveServices, canViewCostPrice]);
-  const [debouncedSearchQuery] = useDebouncedValue(searchQuery, 150);
-  const [instantSubmittedPosQuery, setInstantSubmittedPosQuery] = useState<string | null>(null);
-  const effectiveCatalogSearchQuery =
-    searchQuery === ''
-      ? ''
-      : instantSubmittedPosQuery !== null && instantSubmittedPosQuery === searchQuery
-        ? instantSubmittedPosQuery
-        : debouncedSearchQuery;
-  const catalogFuse = useMemo(() => createCatalogFuse(catalogItems), [catalogItems]);
-
-  const posCategoryModel = useMemo(() => {
-    const groups: Array<{ primaryId: string; label: string }> = [];
-    const primaryByKey = new Map<string, string>();
-    const memberIdsByPrimary = new Map<string, Set<string>>();
-    const primaryByMember = new Map<string, string>();
-    const countsByPrimary = new Map<string, number>();
-    let totalCount = 0;
-
-    for (const it of catalogItems) {
-      if (it.kind !== 'product') continue;
-      const cid = String(it.categoryId ?? '').trim();
-      const cname = normalizeCatalogCategoryLabel(it.categoryName);
-      if (cid && cname) {
-        const key = canonicalCategoryMergeKey(cname) || cid;
-        let primaryId = primaryByKey.get(key);
-        if (!primaryId) {
-          primaryId = cid;
-          primaryByKey.set(key, primaryId);
-          memberIdsByPrimary.set(primaryId, new Set([cid]));
-          groups.push({ primaryId, label: cname });
-        } else {
-          memberIdsByPrimary.get(primaryId)?.add(cid);
-        }
-        primaryByMember.set(cid, primaryId);
-      }
-
-      if (quickFilter !== 'all' && it.filterGroup !== quickFilter) continue;
-      const units = Math.max(1, it.availableQty ?? 1);
-      totalCount += units;
-      if (cid) {
-        const pId = primaryByMember.get(cid) ?? cid;
-        countsByPrimary.set(pId, (countsByPrimary.get(pId) ?? 0) + units);
-      }
-    }
-
-    const activePrimarySelection =
-      selectedCategory === 'all'
-        ? 'all'
-        : (primaryByMember.get(selectedCategory) ?? selectedCategory);
-
-    const pills: HorizontalPillItem[] = [
-      { value: 'all', label: 'Все', count: totalCount },
-      ...groups
-        .map((g) => ({
-          value: g.primaryId,
-          label: g.label,
-          count: countsByPrimary.get(g.primaryId) ?? 0,
-        }))
-        .filter((opt) => opt.count > 0 || opt.value === activePrimarySelection),
-    ];
-
-    return {
-      options: pills,
-      memberIdsByPrimary,
-      primaryByMember,
-    };
-  }, [catalogItems, quickFilter, selectedCategory]);
-
-  const posCategoryOptions = posCategoryModel.options;
-
-  useEffect(() => {
-    if (selectedCategory === 'all' || posCategoryOptions.length <= 1) return;
-    const mappedPrimary = posCategoryModel.primaryByMember.get(selectedCategory);
-    if (mappedPrimary && mappedPrimary !== selectedCategory) {
-      setSelectedCategory(mappedPrimary);
-      return;
-    }
-    if (!posCategoryOptions.some((opt) => opt.value === selectedCategory)) {
-      setSelectedCategory('all');
-    }
-  }, [posCategoryModel.primaryByMember, posCategoryOptions, selectedCategory, setSelectedCategory]);
-
-  const catalogSearchOutcome = useMemo(() => {
-    const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, effectiveCatalogSearchQuery);
-    const byTab =
-      quickFilter === 'all'
-        ? outcome.items
-        : outcome.items.filter((item) => item.filterGroup === quickFilter);
-    const activeCatSet =
-      selectedCategory !== 'all'
-        ? posCategoryModel.memberIdsByPrimary.get(selectedCategory) ?? null
-        : null;
-    const filtered =
-      selectedCategory === 'all' || quickFilter === 'services'
-        ? byTab
-        : byTab.filter((item) => {
-            const itemCid = String(item.categoryId ?? '');
-            return activeCatSet ? activeCatSet.has(itemCid) : itemCid === String(selectedCategory);
-          });
-    return {
-      items: filtered,
-      correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
-    };
-  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter, selectedCategory, posCategoryModel.memberIdsByPrimary]);
-
-  const visibleCatalog = catalogSearchOutcome.items;
-  const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
-
-  const [renderedCatalogLimit, setRenderedCatalogLimit] = useState<number>(POS_CATALOG_PAGE_STEP);
-  useEffect(() => {
-    setRenderedCatalogLimit(POS_CATALOG_PAGE_STEP);
-  }, [effectiveCatalogSearchQuery, quickFilter, selectedCategory, currentStore?.id]);
-
-  const renderedCatalog = useMemo(
-    () =>
-      visibleCatalog.length <= renderedCatalogLimit
-        ? visibleCatalog
-        : visibleCatalog.slice(0, renderedCatalogLimit),
-    [visibleCatalog, renderedCatalogLimit],
-  );
-
-  const handleCatalogScroll = useCallback(
-    (event: UIEvent<HTMLDivElement>) => {
-      if (renderedCatalogLimit >= visibleCatalog.length) return;
-      const target = event.currentTarget;
-      if (target.scrollTop + target.clientHeight >= target.scrollHeight - 360) {
-        setRenderedCatalogLimit((prev) =>
-          prev >= visibleCatalog.length
-            ? prev
-            : Math.min(visibleCatalog.length, prev + POS_CATALOG_PAGE_STEP),
-        );
-      }
-    },
-    [renderedCatalogLimit, visibleCatalog.length],
-  );
-
-  const crossSellCatalogPool = useMemo(
-    () =>
-      catalogItems.filter(
-        (it) =>
-          (it.kind === 'service' && it.price >= 0) ||
-          (it.kind === 'product' &&
-            it.availableQty > 0 &&
-            it.price > 0 &&
-            !isPrimaryDeviceForCrossSell({
-              name: it.name,
-              kind: it.kind,
-              categoryName: it.categoryName,
-            })),
-      ),
-    [catalogItems],
-  );
+  const cartIndex = useMemo(() => indexCart(watchedItems), [watchedItems]);
+  const { selectedUnitIds, existingCartSerials, cartQtyMaps } = cartIndex;
+  const {
+    catalogItems, posCategoryOptions, visibleCatalog, correctedSearchQuery,
+    effectiveCatalogSearchQuery, setInstantSubmittedPosQuery, crossSellCatalogPool,
+  } = usePosCatalogView({
+    stock: stockQuery.data, localActiveServices, canViewCostPrice, searchQuery,
+    quickFilter, selectedCategory, setSelectedCategory,
+  });
 
   const effectivePinnedQuickServices = useMemo(() => {
     const out: Array<{ id: string; name: string; price: number }> = [];
@@ -1165,26 +815,12 @@ export function PosScreen({
 
   const handleCatalogItemClick = (item: CatalogItem) => {
     if (item.kind === 'product') {
-      const freeUnits =
-        item.units.length > 0
-          ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
-          : item.availableQty;
-      const inCart = cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0;
-      const rem = item.units.length > 0 ? freeUnits : Math.max(0, item.availableQty - inCart);
+      const { remaining: rem } = catalogAvailability(item, cartIndex);
       if (rem <= 0) {
         if (canReceiveStock) {
           openPosQuickReceive({ catalogItem: item });
         } else {
-          openQuickPreorderModal({
-            model: {
-              productId: item.productId,
-              name: item.name,
-              memory: item.memory,
-              color: item.color,
-              price: item.price > 0 ? item.price : undefined,
-            },
-            price: item.price > 0 ? item.price : undefined,
-          });
+          openQuickPreorderModal(preorderFromCatalog(item));
         }
         return;
       }
@@ -1319,11 +955,7 @@ export function PosScreen({
             normUpper.length >= 4)),
     );
     if (barcodeItem) {
-      const inCart = cartQtyMaps.byProduct.get(barcodeItem.productId ?? '') ?? 0;
-      const freeUnits =
-        barcodeItem.units.length > 0
-          ? barcodeItem.units.filter((u) => !selectedUnitIds.has(u.id)).length
-          : Math.max(0, barcodeItem.availableQty - inCart);
+      const { remaining: freeUnits } = catalogAvailability(barcodeItem, cartIndex);
       if (freeUnits <= 0) {
         if (canReceiveStock) {
           emitPosScanSound('warning');
@@ -1956,96 +1588,22 @@ export function PosScreen({
       return;
     }
 
-    const computed = calculateReceiptTotals(values);
-    let payments: SalePaymentPayload[] = [];
-
-    if (values.paymentMode === 'split') {
-      payments = [
-        { method: 'cash' as const, amount: fromKopeks(toKopeks(values.splitCash)) },
-        { method: 'card' as const, amount: fromKopeks(toKopeks(values.splitCard)) },
-        { method: 'sbp' as const, amount: fromKopeks(toKopeks(values.splitSbp)) },
-      ].filter((p) => toKopeks(p.amount) > 0);
-    } else if (computed.totalKopeks > 0) {
-      payments = [
-        {
-          method: values.paymentMode,
-          amount: fromKopeks(computed.totalKopeks),
-        },
-      ];
-    }
-
     const currentSaleOpId = requestIdRef.current;
     try {
-      const receipt = await executeIdempotentOperation(
-        currentSaleOpId,
-        () =>
-          createSaleMutation.mutateAsync({
-            requestId: currentSaleOpId,
+      const { computed, input } = buildSaleInput(values, {
+        requestId: currentSaleOpId,
         point: currentStore,
         shiftId: currentShift?.id ?? null,
         requireShift,
-        customerPhone: values.customerPhone,
-        customerName: values.customerName,
-        items: values.items.map((it, lineIdx) => {
-          const catalogSource = freshCatalogOverride ?? stockQuery.data ?? [];
-          const catItem = !it.isCustom && it.productId
-            ? catalogSource.find((c) => c.productId === it.productId)
-            : undefined;
-          const catUnit = it.unitId
-            ? catItem?.units.find((u) => u.id === it.unitId)
-            : undefined;
-          return {
-            kind: it.kind,
-            isCustom: Boolean(it.isCustom),
-            customKind: it.customKind,
-            productId: it.isCustom ? null : it.productId,
-            unitId: it.isCustom ? null : it.unitId,
-            name: it.name,
-            imei: it.imei || it.serialNo,
-            qty: it.qty,
-            basePrice:
-              it.basePrice != null
-                ? fromKopeks(toKopeks(it.basePrice))
-                : fromKopeks(toKopeks(it.price)),
-            price: fromKopeks(toKopeks(it.price)),
-            discount: fromKopeks(toKopeks(it.discount)),
-            discountMode: it.discountMode,
-            discountInput: it.discountInput,
-            comment:
-              lineIdx === 0 && posCfg.toggles.showCustomFields && posCfg.customFields.length > 0
-                ? appendCustomFieldsToText(
-                    (it.comment ?? '').trim(),
-                    posCfg.customFields,
-                    posCustomFieldValues,
-                  )
-                : (it.comment ?? '').trim(),
-            condition:
-              catUnit?.condition ||
-              catItem?.rawCondition ||
-              (catItem?.conditionLabel && catItem.conditionLabel !== 'Услуга'
-                ? catItem.conditionLabel
-                : undefined),
-            batteryHealth: catUnit?.batteryHealth ?? catItem?.batteryHealth ?? null,
-          };
-        }),
-        payments,
-        tradeIn: {
-          enabled: values.tradeIn.enabled,
-          device: values.tradeIn.device,
-          imei: values.tradeIn.imei,
-          amount: fromKopeks(computed.tradeInKopeks),
-          alreadyReceivedToStock: Boolean(values.tradeIn.alreadyReceivedToStock),
-        },
-        total: fromKopeks(computed.totalKopeks),
-        subtotal: fromKopeks(computed.subtotalKopeks),
-        lineDiscountTotal: fromKopeks(computed.lineDiscountKopeks),
-        cashReceived:
-          values.paymentMode === 'cash' && String(values.cashReceived ?? '').trim() !== ''
-            ? fromKopeks(computed.cashReceivedKopeks)
-            : null,
-        changeAmount: fromKopeks(computed.changeKopeks),
         preorderCheckout: activePreorderCheckout,
-      }),
+      }, freshCatalogOverride ?? stockQuery.data ?? [],
+        posCfg.toggles.showCustomFields && posCfg.customFields.length > 0
+          ? text => appendCustomFieldsToText(text, posCfg.customFields, posCustomFieldValues)
+          : undefined,
+      );
+      const receipt = await executeIdempotentOperation(
+        currentSaleOpId,
+        () => createSaleMutation.mutateAsync(input),
         { kind: 'pos_sale', onDuplicate: 'return-cached' },
       );
 
@@ -2134,67 +1692,8 @@ export function PosScreen({
         });
         return;
       }
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка проведения продажи',
-        message: err instanceof Error ? err.message : 'Не удалось сохранить чек',
-      });
+      notifyOperationError(err, 'Ошибка проведения продажи', 'Не удалось сохранить чек');
     }
-  };
-
-  const buildSaleLineFromQuickReceived = (
-    payload: PosQuickReceivedCartPayload,
-  ): SaleLineItemForm => {
-    if (payload.unit) {
-      const rawImei = /^\d{15}$/.test(payload.unit.imei) ? payload.unit.imei : '';
-      const unitPrice =
-        payload.unit.price != null && payload.unit.price > 0
-          ? payload.unit.price
-          : payload.retailPrice;
-      return {
-        lineId: generateUuid(),
-        kind: 'product',
-        isCustom: false,
-        productId: payload.productId,
-        unitId: payload.unit.id,
-        name: payload.catalogItem.name,
-        imei: rawImei,
-        serialNo: !rawImei ? payload.unit.serialNo || payload.unit.imei : '',
-        trackSerial: true,
-        maxQty: 1,
-        qty: 1,
-        basePrice: unitPrice,
-        price: unitPrice,
-        discount: 0,
-        discountMode: 'rub',
-        discountInput: 0,
-        comment: '',
-        cost: canViewCostPrice ? (payload.unit.cost ?? payload.cost ?? null) : null,
-      };
-    }
-
-    const basePriceVal =
-      payload.catalogItem.price > 0 ? payload.catalogItem.price : payload.retailPrice;
-    return {
-      lineId: generateUuid(),
-      kind: 'product',
-      isCustom: false,
-      productId: payload.productId,
-      unitId: null,
-      name: payload.catalogItem.name,
-      imei: '',
-      serialNo: '',
-      trackSerial: false,
-      maxQty: Math.max(payload.qty, payload.catalogItem.availableQty),
-      qty: payload.qty,
-      basePrice: basePriceVal,
-      price: payload.retailPrice,
-      discount: 0,
-      discountMode: 'rub',
-      discountInput: 0,
-      comment: '',
-      cost: canViewCostPrice ? (payload.cost ?? payload.catalogItem.cost ?? null) : null,
-    };
   };
 
   const syncPosCatalogCache = (freshCatalog: CatalogItem[]) => {
@@ -2214,7 +1713,7 @@ export function PosScreen({
     if (payload.unit) {
       addUnitToReceipt(payload.catalogItem, payload.unit);
     } else {
-      append(buildSaleLineFromQuickReceived(payload));
+      append(buildSaleLineFromQuickReceived(payload, canViewCostPrice));
     }
 
     const codeHint = payload.imei || payload.serialNo;
@@ -2233,7 +1732,7 @@ export function PosScreen({
     payload: PosQuickReceivedInstantSalePayload,
   ): Promise<void> => {
     syncPosCatalogCache(payload.freshCatalog);
-    const newLine = buildSaleLineFromQuickReceived(payload);
+    const newLine = buildSaleLineFromQuickReceived(payload, canViewCostPrice);
     const prevVals = getValues();
     const nextPhone = payload.customerPhone.trim() || prevVals.customerPhone;
     const nextName = payload.customerName.trim() || prevVals.customerName;
@@ -3917,333 +3416,29 @@ export function PosScreen({
           </div>
 
           {/* Независимо прокручиваемый список товаров каталога (flex: 1, minHeight: 0, overflowY: auto, pb=96 на < md) */}
-          <div className="pos-catalog-scroll" onScroll={handleCatalogScroll}>
-            {stockQuery.isError && (
-              <Alert
-                mb="sm"
-                color="red"
-                variant="light"
-                icon={<AlertCircle size={18} />}
-                title="Ошибка загрузки каталога"
-              >
-                {stockQuery.error instanceof Error
-                  ? stockQuery.error.message
-                  : 'Не удалось получить остатки точки'}
-              </Alert>
-            )}
-
-            {stockQuery.isLoading ? (
-              <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="sm">
-                {Array.from({ length: 9 }).map((_, idx) => (
-                  <Paper key={idx} p="md">
-                    <Skeleton height={18} width="78%" mb="sm" />
-                    <Skeleton height={14} width="45%" mb="md" />
-                    <Group justify="space-between">
-                      <Skeleton height={20} width={75} />
-                      <Skeleton height={22} width={90} />
-                    </Group>
-                  </Paper>
-                ))}
-              </SimpleGrid>
-            ) : visibleCatalog.length === 0 ? (
-              <Paper p="xl">
-                <Stack align="center" gap="xs" py="md">
-                  <PackageOpen size={36} color="#94A3B8" />
-                  <Text fw={600} size="sm" ta="center">
-                    {searchQuery
-                      ? `По запросу «${searchQuery}» ничего не найдено`
-                      : 'В выбранной категории нет товаров в наличии на текущей точке'}
-                  </Text>
-                  <Group gap="xs" wrap="wrap" justify="center">
-                    {(searchQuery || quickFilter !== 'all') && (
-                      <Button
-                        size="xs"
-                        variant="light"
-                        onClick={() => {
-                          setSearchQuery('');
-                          setQuickFilter('all');
-                          if (!isTouchDevice) {
-                            searchInputRef.current?.focus();
-                          }
-                        }}
-                      >
-                        Сбросить фильтры
-                      </Button>
-                    )}
-                    {canReceiveStock && (
-                      <Button
-                        size="xs"
-                        variant="filled"
-                        color="teal"
-                        data-testid="pos-empty-quick-receive-btn"
-                        leftSection={<PackagePlus size={14} />}
-                        onClick={() =>
-                          openPosQuickReceive({
-                            searchQuery: searchQuery.trim() || undefined,
-                          })
-                        }
-                      >
-                        {searchQuery.trim()
-                          ? `Принять и продать «${searchQuery.trim()}»`
-                          : 'Принять товар на склад и продать'}
-                      </Button>
-                    )}
-                    {posCfg.toggles.showPreorderBtn &&
-                      (searchQuery.trim() ? (
-                        <Button
-                          size="xs"
-                          variant="light"
-                          color="blue"
-                          leftSection={<CalendarCheck size={14} />}
-                          onClick={() =>
-                            openQuickPreorderModal({
-                              query: searchQuery.trim(),
-                            })
-                          }
-                        >
-                          Оформить предзаказ на «{searchQuery.trim()}»
-                        </Button>
-                      ) : (
-                        <Button
-                          size="xs"
-                          variant="filled"
-                          color="blue"
-                          leftSection={<CalendarCheck size={14} />}
-                          onClick={() => openQuickPreorderModal()}
-                        >
-                          Оформить предзаказ
-                        </Button>
-                      ))}
-                    {posCfg.toggles.showArbitraryItemBtn && (
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="grape"
-                        leftSection={<Plus size={14} />}
-                        onClick={() => setCustomItemModalOpen(true)}
-                      >
-                        Добавить произвольную позицию
-                      </Button>
-                    )}
-                  </Group>
-                </Stack>
-              </Paper>
-            ) : (
-              <>
-              <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
-                {renderedCatalog.map((item) => {
-                  const freeUnitsCount =
-                    item.units.length > 0
-                      ? item.units.filter((u) => !selectedUnitIds.has(u.id)).length
-                      : item.availableQty;
-
-                  const inCartQty =
-                    item.kind === 'product'
-                      ? cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0
-                      : cartQtyMaps.byService.get(item.name.trim().toLowerCase()) ?? 0;
-
-                  const remainingDisplay =
-                    item.units.length > 0
-                      ? freeUnitsCount
-                      : Math.max(0, item.availableQty - inCartQty);
-
-                  return (
-                    <Paper
-                      key={item.key}
-                      p="sm"
-                      className="pos-catalog-card"
-                      data-in-cart={inCartQty > 0 ? 'true' : 'false'}
-                      data-zero-stock={remainingDisplay <= 0 && item.kind === 'product' ? 'true' : 'false'}
-                      onClick={() => handleCatalogItemClick(item)}
-                    >
-                      <Stack gap={6} justify="space-between" h="100%">
-                        <Box>
-                          <Group
-                            justify="space-between"
-                            align="flex-start"
-                            gap={6}
-                            mb={3}
-                            wrap="nowrap"
-                          >
-                            <Group gap={5} wrap="wrap" style={{ minWidth: 0 }}>
-                              <Badge
-                                size="xs"
-                                radius="sm"
-                                variant="light"
-                                color={
-                                  item.conditionLabel === 'Б/У'
-                                    ? 'orange'
-                                    : item.conditionLabel === 'Услуга'
-                                      ? 'grape'
-                                      : 'blue'
-                                }
-                              >
-                                {item.conditionLabel}
-                              </Badge>
-                              {item.batteryHealth != null && (
-                                <Badge
-                                  size="xs"
-                                  radius="sm"
-                                  color={item.batteryHealth >= 85 ? 'teal' : 'yellow'}
-                                  variant="light"
-                                  leftSection={<BatteryCharging size={10} />}
-                                  className="tabular-nums"
-                                >
-                                  {item.batteryHealth}% АКБ
-                                </Badge>
-                              )}
-                              {inCartQty > 0 && (
-                                <Badge
-                                  size="xs"
-                                  radius="sm"
-                                  variant="filled"
-                                  color="blue"
-                                  className="tabular-nums"
-                                >
-                                  В чеке: {inCartQty}
-                                </Badge>
-                              )}
-                              {(() => {
-                                const cardRes = findReservationForCatalogOrUnit({
-                                  productId: item.productId,
-                                  unitIds: item.units.map((u) => u.id),
-                                  map: reservationsMap,
-                                });
-                                const hasDbReserved = item.units.some((u) => u.status === 'reserved');
-                                if (!cardRes && !hasDbReserved) return null;
-                                const tip = cardRes
-                                  ? `Резерв: ${cardRes.customerName}${cardRes.customerPhone ? ` (${cardRes.customerPhone})` : ''}`
-                                  : 'Товар зарезервирован';
-                                const lbl = cardRes
-                                  ? formatReserveUntilBadge(cardRes.expiresAt)
-                                  : 'В резерве';
-                                return (
-                                  <Tooltip label={tip} withArrow>
-                                    <Badge size="xs" radius="sm" variant="filled" color="yellow" c="dark">
-                                      {lbl}
-                                    </Badge>
-                                  </Tooltip>
-                                );
-                              })()}
-                            </Group>
-
-                            {item.kind === 'product' && (
-                              <Text
-                                size="11px"
-                                c="dimmed"
-                                fw={600}
-                                className="tabular-nums"
-                                style={{ flexShrink: 0 }}
-                              >
-                                {remainingDisplay} шт.
-                              </Text>
-                            )}
-                          </Group>
-
-                          <Text fw={600} size="sm" lineClamp={2} lh={1.3}>
-                            {item.name}
-                          </Text>
-
-                          {item.units.length === 1 && item.units[0].imei && (
-                            <Text
-                              size="11px"
-                              c="dimmed"
-                              className="mono-imei"
-                              mt={2}
-                              visibleFrom="sm"
-                            >
-                              IMEI: {item.units[0].imei}
-                            </Text>
-                          )}
-                          {item.units.length > 1 && (
-                            <Text size="11px" c="blue" fw={500} mt={2}>
-                              Выбрать из {item.units.length} IMEI →
-                            </Text>
-                          )}
-                        </Box>
-
-                        <Group justify="space-between" align="center" pt={2} wrap="nowrap" gap={6}>
-                          {item.kind === 'product' && remainingDisplay <= 0 ? (
-                            <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
-                              {canReceiveStock && (
-                                <Button
-                                  type="button"
-                                  size="compact-xs"
-                                  variant="light"
-                                  color="teal"
-                                  data-testid="pos-card-quick-receive-btn"
-                                  leftSection={<PackagePlus size={12} />}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openPosQuickReceive({ catalogItem: item });
-                                  }}
-                                >
-                                  Принять
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                size="compact-xs"
-                                variant={canReceiveStock ? 'subtle' : 'light'}
-                                color="indigo"
-                                leftSection={!canReceiveStock ? <CalendarCheck size={12} /> : undefined}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openQuickPreorderModal({
-                                    model: {
-                                      productId: item.productId,
-                                      name: item.name,
-                                      memory: item.memory,
-                                      color: item.color,
-                                      price: item.price > 0 ? item.price : undefined,
-                                    },
-                                    price: item.price > 0 ? item.price : undefined,
-                                  });
-                                }}
-                              >
-                                {canReceiveStock ? 'ПЗ' : 'Предзаказ'}
-                              </Button>
-                            </Group>
-                          ) : (
-                            <Text size="11px" c="dimmed" lineClamp={1} maw="55%">
-                              {item.categoryName}
-                            </Text>
-                          )}
-                          <Text
-                            fw={700}
-                            size="md"
-                            c={item.kind === 'product' && remainingDisplay <= 0 ? 'dimmed' : 'blue.7'}
-                            className="tabular-nums"
-                            style={{ flexShrink: 0 }}
-                          >
-                            {item.price > 0 ? formatMoney(item.price) : 'Под заказ'}
-                          </Text>
-                        </Group>
-                      </Stack>
-                    </Paper>
-                  );
-                })}
-              </SimpleGrid>
-              {visibleCatalog.length > renderedCatalog.length && (
-                <Group justify="center" mt="sm" mb="xs">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="light"
-                    color="blue"
-                    onClick={() =>
-                      setRenderedCatalogLimit((prev) =>
-                        Math.min(visibleCatalog.length, prev + POS_CATALOG_PAGE_STEP),
-                      )
-                    }
-                  >
-                    Показать ещё ({renderedCatalog.length} из {visibleCatalog.length})
-                  </Button>
-                </Group>
-              )}
-              </>
-            )}
-          </div>
+          <PosCatalogResults
+            stockQuery={stockQuery}
+            visibleCatalog={visibleCatalog}
+            searchQuery={searchQuery}
+            quickFilter={quickFilter}
+            selectedCategory={selectedCategory}
+            effectiveCatalogSearchQuery={effectiveCatalogSearchQuery}
+            storeId={currentStore?.id}
+            cartIndex={cartIndex}
+            reservationsMap={reservationsMap}
+            canReceiveStock={canReceiveStock}
+            showPreorderBtn={posCfg.toggles.showPreorderBtn}
+            showArbitraryItemBtn={posCfg.toggles.showArbitraryItemBtn}
+            handleCatalogItemClick={handleCatalogItemClick}
+            openPosQuickReceive={openPosQuickReceive}
+            openQuickPreorderModal={openQuickPreorderModal}
+            onClear={() => {
+              setSearchQuery('');
+              setQuickFilter('all');
+              if (!isTouchDevice) searchInputRef.current?.focus();
+            }}
+            onCustomItem={() => setCustomItemModalOpen(true)}
+          />
         </div>
 
         {/* ── ПРАВАЯ КОЛОНКА (380–440px / 35% на десктопе >= md): Фиксированный чек ── */}

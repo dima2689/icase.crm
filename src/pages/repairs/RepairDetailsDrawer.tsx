@@ -1,5 +1,8 @@
+import { CancelRepairModal } from './CancelRepairModal';
+import { CompleteRepairModal } from './CompleteRepairModal';
+import { repairLineTotals, repairQuote } from '../../core/money/repairPricing';
+import { notifyOperationError } from '../../components/notifyOperationError';
 import { useEffect, useMemo, useState } from 'react';
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
   ActionIcon,
   Alert,
@@ -25,63 +28,10 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import {
-  AlertCircle,
-  AlertTriangle,
-  Ban,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Coins,
-  Copy,
-  Cpu,
-  Droplets,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Pencil,
-  Phone,
-  Plus,
-  Printer,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-  Trash2,
-  User,
-  Wallet,
-  Wrench,
-  ZoomIn,
-} from 'lucide-react';
-import { Controller, useForm } from 'react-hook-form';
+import { AlertTriangle, Ban, Calendar, Check, CheckCircle2, Coins, Copy, Cpu, Droplets, Eye, EyeOff, KeyRound, Pencil, Phone, Plus, Printer, RotateCcw, Save, ShieldCheck, Trash2, User, Wallet, Wrench, ZoomIn } from 'lucide-react';
 import { useShopSettings } from '../../api/pos';
-import {
-  useAddRepairPart,
-  useAddRepairWork,
-  useAvailableServiceParts,
-  useCancelRepairOrder,
-  useCompleteRepair,
-  useDeleteRepairWork,
-  useRecordRepairPrepayment,
-  useRepairDetails,
-  useRepairStaffOptions,
-  useRepairSuppliers,
-  useReturnRepairPart,
-  useServicePriceCatalog,
-  useUpdateRepairPricing,
-  useUpdateRepairStatus,
-  useUpdateRepairWork,
-} from '../../api/repairs';
-import {
-  REPAIR_STATUS_META,
-  type RepairCustomPartLine,
-  type RepairRecord,
-  type RepairServiceLine,
-  type RepairStatusKey,
-  type SalePaymentPayload,
-  type ShiftRecord,
-  type StaffProfile,
-  type StorePoint,
-} from '../../api/types';
+import { useAddRepairPart, useAddRepairWork, useAvailableServiceParts, useDeleteRepairWork, useRecordRepairPrepayment, useRepairDetails, useRepairStaffOptions, useRepairSuppliers, useReturnRepairPart, useServicePriceCatalog, useUpdateRepairPricing, useUpdateRepairStatus, useUpdateRepairWork } from '../../api/repairs';
+import { REPAIR_STATUS_META, type RepairCustomPartLine, type RepairRecord, type RepairServiceLine, type RepairStatusKey, type ShiftRecord, type StaffProfile, type StorePoint } from '../../api/types';
 import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import {
@@ -125,11 +75,6 @@ import {
   generateUuid,
   toKopeks,
 } from '../../utils/format';
-import {
-  createCompleteRepairSchema,
-  type CompleteRepairFormValues,
-  type RepairPaymentMode,
-} from '../../validators/repair.schema';
 import { EditRepairModal } from './CreateRepairModal';
 
 const WORKFLOW_STATUS_OPTIONS: Array<{
@@ -361,31 +306,14 @@ export function RepairDetailsDrawer({
   const activeParts = (repair?.parts ?? []).filter((p) => !p.returned);
   const customParts = intakeSnapshot?.customParts ?? [];
 
-  const worksTotalK = services.reduce(
-    (acc, s) => acc + toKopeks(s.price) * Math.max(1, Number(s.qty) || 1),
-    0,
-  );
-  const partsTotalK = activeParts.reduce(
-    (acc, p) => acc + toKopeks(p.price) * Math.max(1, Number(p.qty) || 1),
-    0,
-  );
   const customPartsClientK = customParts.reduce(
     (acc, cp) => acc + toKopeks(cp.clientPrice) * Math.max(1, Number(cp.qty) || 1),
     0,
   );
-  const intakePartsOnlyK =
-    partsTotalK === 0 && intakeSnapshot && intakeSnapshot.partsCostRub > 0
-      ? toKopeks(intakeSnapshot.partsCostRub)
-      : customPartsClientK;
-  const linesSumK = worksTotalK + partsTotalK + intakePartsOnlyK;
+  const { worksTotalK, partsTotalK, intakePartsOnlyK, linesSumK } =
+    repairLineTotals(services, activeParts, intakeSnapshot?.partsCostRub, customPartsClientK);
   const totalPartsPurchaseCostRub = intakeSnapshot?.totalPartsPurchaseCostRub ?? 0;
-
-  const baseTotalRub =
-    linesSumK > 0
-      ? fromKopeks(linesSumK)
-      : repair?.approvedSum && repair.approvedSum > 0
-        ? repair.approvedSum
-        : repair?.estimate ?? 0;
+  const baseTotalRub = repairQuote(linesSumK, repair?.approvedSum, repair?.estimate ?? 0);
 
   const cashRecordedPaidRub = repair?.paidAmount ?? 0;
   const displayedPrepayRub =
@@ -480,11 +408,7 @@ export function RepairDetailsDrawer({
         message: `${found.name} (${formatMoney(found.price)})`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось добавить работу',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось добавить работу', 'Проверьте права доступа');
     }
   };
 
@@ -502,11 +426,7 @@ export function RepairDetailsDrawer({
         message: `Заказ №${repair.num} → «${REPAIR_STATUS_META[nextStatus].label}»`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка смены статуса',
-        message: err instanceof Error ? err.message : 'Не удалось обновить статус заказа',
-      });
+      notifyOperationError(err, 'Ошибка смены статуса', 'Не удалось обновить статус заказа');
     }
   };
 
@@ -527,11 +447,7 @@ export function RepairDetailsDrawer({
         message: `Назначен: ${chosenLabel}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось назначить мастера',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось назначить мастера', 'Проверьте права доступа');
     }
   };
 
@@ -556,11 +472,7 @@ export function RepairDetailsDrawer({
         message: nextSellerId ? `Назначен: ${chosenLabel}` : 'Приёмщик снят',
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось сохранить продавца',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось сохранить продавца', 'Проверьте права доступа');
     }
   };
 
@@ -581,11 +493,7 @@ export function RepairDetailsDrawer({
         message: cleanContact || `Заказ №${repair.num}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка сохранения контакта',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Ошибка сохранения контакта', 'Проверьте права доступа');
     }
   };
 
@@ -651,11 +559,7 @@ export function RepairDetailsDrawer({
       setCustomPartQty(1);
       void suppliersQuery.refetch();
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось добавить запчасть',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось добавить запчасть', 'Проверьте права доступа');
     }
   };
 
@@ -688,11 +592,7 @@ export function RepairDetailsDrawer({
       setEditingCustomPartId(null);
       void suppliersQuery.refetch();
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось обновить запчасть',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось обновить запчасть', 'Проверьте права доступа');
     }
   };
 
@@ -702,11 +602,7 @@ export function RepairDetailsDrawer({
       await persistCustomPartsList(nextList, 'Запчасть удалена', cp.name);
       if (editingCustomPartId === cp.id) setEditingCustomPartId(null);
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось удалить запчасть',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось удалить запчасть', 'Проверьте права доступа');
     }
   };
 
@@ -723,11 +619,7 @@ export function RepairDetailsDrawer({
         message: `Комментарий мастера по заказу №${repair.num} обновлён`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка сохранения',
-        message: err instanceof Error ? err.message : 'Проверьте доступ',
-      });
+      notifyOperationError(err, 'Ошибка сохранения', 'Проверьте доступ');
     }
   };
 
@@ -770,11 +662,7 @@ export function RepairDetailsDrawer({
         message: `${cleanName} · ${cleanQty > 1 ? `${cleanQty} × ` : ''}${formatMoney(cleanPrice)}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось добавить работу',
-        message: err instanceof Error ? err.message : 'Проверьте статус ремонта',
-      });
+      notifyOperationError(err, 'Не удалось добавить работу', 'Проверьте статус ремонта');
     }
   };
 
@@ -811,11 +699,7 @@ export function RepairDetailsDrawer({
         message: `${cleanName} — сохранено`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось обновить работу',
-        message: err instanceof Error ? err.message : 'Проверьте соединение',
-      });
+      notifyOperationError(err, 'Не удалось обновить работу', 'Проверьте соединение');
     }
   };
 
@@ -830,11 +714,7 @@ export function RepairDetailsDrawer({
         setEditingWorkId(null);
       }
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось удалить работу',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось удалить работу', 'Проверьте права доступа');
     }
   };
 
@@ -856,11 +736,7 @@ export function RepairDetailsDrawer({
         message: safeParts > 0 ? formatMoney(safeParts) : 'Оценка внешних запчастей сброшена',
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось обновить стоимость запчастей',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось обновить стоимость запчастей', 'Проверьте права доступа');
     }
   };
 
@@ -894,11 +770,7 @@ export function RepairDetailsDrawer({
           : `Сумма: ${formatMoney(safeEst)}${approvedChecked ? ' (согласовано)' : ''} · Гарантия: ${safeWarranty} дн.`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось сохранить стоимость',
-        message: err instanceof Error ? err.message : 'Проверьте права доступа',
-      });
+      notifyOperationError(err, 'Не удалось сохранить стоимость', 'Проверьте права доступа');
     }
   };
 
@@ -937,11 +809,7 @@ export function RepairDetailsDrawer({
         message: `Внесено ${formatMoney(amount)} по заказу №${repair.num}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка приёма предоплаты',
-        message: err instanceof Error ? err.message : 'Проверьте остаток по заказу и кассовую смену',
-      });
+      notifyOperationError(err, 'Ошибка приёма предоплаты', 'Проверьте остаток по заказу и кассовую смену');
     }
   };
 
@@ -968,11 +836,7 @@ export function RepairDetailsDrawer({
         message: `${part.name} (1 шт.) списана со склада «${part.warehouseName}»`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось списать запчасть',
-        message: err instanceof Error ? err.message : 'Проверьте склад сервиса точки',
-      });
+      notifyOperationError(err, 'Не удалось списать запчасть', 'Проверьте склад сервиса точки');
     }
   };
 
@@ -986,11 +850,7 @@ export function RepairDetailsDrawer({
         message: `«${partName}» (+1 шт.) возвращена в остатки склада`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка возврата запчасти',
-        message: err instanceof Error ? err.message : 'Не удалось отменить списание',
-      });
+      notifyOperationError(err, 'Ошибка возврата запчасти', 'Не удалось отменить списание');
     }
   };
 
@@ -2753,657 +2613,5 @@ export function RepairDetailsDrawer({
         />
       )}
     </>
-  );
-}
-
-/* ── Модалка отмены / отказа от ремонта (`repair_cancel`) ──────────────────── */
-
-interface CancelRepairModalProps {
-  opened: boolean;
-  onClose: () => void;
-  repair: RepairRecord;
-  alreadyPaid: number;
-  currentShift: ShiftRecord | null;
-  onRequestOpenShift: () => void;
-}
-
-function CancelRepairModal({
-  opened,
-  onClose,
-  repair,
-  alreadyPaid,
-  currentShift,
-  onRequestOpenShift,
-}: CancelRepairModalProps) {
-  const { isMobile } = useResponsive();
-  const settingsQuery = useShopSettings();
-  const requireShift = settingsQuery.data?.requireShift ?? true;
-  const cancelMutation = useCancelRepairOrder();
-
-  const [reason, setReason] = useState('Отказ клиента от ремонта');
-  const [diagFee, setDiagFee] = useState<number>(0);
-  const [method, setMethod] = useState<'cash' | 'card' | 'sbp'>('cash');
-
-  useEffect(() => {
-    if (opened) {
-      setReason('Отказ клиента от ремонта');
-      setDiagFee(0);
-      setMethod('cash');
-    }
-  }, [opened, repair.id]);
-
-  const netCashDiffK = toKopeks(alreadyPaid) - toKopeks(diagFee);
-  const hasCashMovement = netCashDiffK !== 0;
-  const shiftMissing = (requireShift || method === 'cash') && hasCashMovement && !currentShift;
-
-  const handleConfirmCancel = async () => {
-    if (!reason.trim()) {
-      notifications.show({
-        color: 'orange',
-        title: 'Укажите причину отмены',
-        message: 'Введите причину отказа для истории заказа',
-      });
-      return;
-    }
-    if (shiftMissing) {
-      notifications.show({
-        color: 'red',
-        title: 'Кассовая смена закрыта',
-        message: 'Откройте смену на точке для проведения возврата аванса или оплаты диагностики',
-      });
-      onRequestOpenShift();
-      return;
-    }
-
-    try {
-      await cancelMutation.mutateAsync({
-        repairId: repair.id,
-        reason: reason.trim(),
-        diagnosticFee: diagFee,
-        method,
-      });
-      notifications.show({
-        color: 'blue',
-        title: `Заказ №${repair.num} отменён`,
-        message: 'Статус переведён в «Отменён», установленные запчасти возвращены на склад.',
-      });
-      onClose();
-    } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось отменить ремонт',
-        message: err instanceof Error ? err.message : 'Проверьте кассовую смену и права доступа',
-      });
-    }
-  };
-
-  return (
-    <SafeModal
-      closeOnClickOutside={false}
-      opened={opened}
-      onClose={onClose}
-      fullScreen={isMobile}
-      centered
-      size="md"
-      zIndex={340}
-      title={`Отмена заказа №${repair.num}`}
-    >
-      <Stack gap="md">
-        {shiftMissing && (
-          <Alert color="red" variant="light" py="xs" icon={<AlertCircle size={16} />}>
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Text size="xs" fw={600}>
-                Откройте кассовую смену для возврата предоплаты / приёма оплаты диагностики
-              </Text>
-              <Button size="compact-xs" color="red" onClick={onRequestOpenShift}>
-                Открыть смену
-              </Button>
-            </Group>
-          </Alert>
-        )}
-
-        <Textarea
-          size="xs"
-          label="Причина отмены / отказа"
-          placeholder="Например: Клиент отказался после диагностики"
-          minRows={2}
-          withAsterisk
-          value={reason}
-          onChange={(e) => setReason(e.currentTarget.value)}
-        />
-
-        <MoneyInput
-          size="xs"
-          label="Плата за диагностику при отказе (₽, 0 — без оплаты)"
-          placeholder="0"
-          value={diagFee}
-          onChange={(val) => setDiagFee(val)}
-        />
-
-        {hasCashMovement && (
-          <Stack gap={4}>
-            <Text size="xs" fw={600}>
-              {netCashDiffK > 0
-                ? `К возврату клиенту из предоплаты: ${formatMoney(fromKopeks(netCashDiffK))}`
-                : `К доплате за диагностику: ${formatMoney(fromKopeks(Math.abs(netCashDiffK)))}`}
-            </Text>
-            <SegmentedControl
-              fullWidth
-              size="xs"
-              value={method}
-              onChange={(v) => setMethod(v as 'cash' | 'card' | 'sbp')}
-              data={[
-                { label: 'Наличные', value: 'cash' },
-                { label: 'Карта', value: 'card' },
-                { label: 'СБП', value: 'sbp' },
-              ]}
-            />
-          </Stack>
-        )}
-
-        <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>
-            Назад
-          </Button>
-          <Button
-            color="red"
-            loading={cancelMutation.isPending}
-            data-testid="confirm-cancel-repair-btn"
-            onClick={() => void handleConfirmCancel()}
-          >
-            Подтвердить отмену заказа
-          </Button>
-        </Group>
-      </Stack>
-    </SafeModal>
-  );
-}
-
-/* ── Модалка выдачи и оплаты ремонта (`repair_issue`) ─────────────────────── */
-
-interface CompleteRepairModalProps {
-  opened: boolean;
-  onClose: () => void;
-  repair: RepairRecord;
-  baseTotal: number;
-  alreadyPaid: number;
-  staff: StaffProfile;
-  currentShift: ShiftRecord | null;
-  onRequestOpenShift: () => void;
-}
-
-function CompleteRepairModal({
-  opened,
-  onClose,
-  repair,
-  baseTotal,
-  alreadyPaid,
-  staff,
-  currentShift,
-  onRequestOpenShift,
-}: CompleteRepairModalProps) {
-  const { isMobile } = useResponsive();
-  const settingsQuery = useShopSettings();
-  const requireShift = settingsQuery.data?.requireShift ?? true;
-  const completeMutation = useCompleteRepair();
-  const issueRequest = useMemo(() => generateUuid(), [repair.id, opened]);
-
-  const allowDiscount = isOwnerOrAdminUser(staff);
-  const [issuedDone, setIssuedDone] = useState(false);
-  const [issuedFinalPrice, setIssuedFinalPrice] = useState(baseTotal);
-  const [printingWarranty, setPrintingWarranty] = useState(false);
-
-  const schema = useMemo(
-    () =>
-      createCompleteRepairSchema({
-        baseTotal,
-        alreadyPaid,
-        allowDiscount,
-      }),
-    [baseTotal, alreadyPaid, allowDiscount],
-  );
-
-  const {
-    control,
-    handleSubmit,
-    watch,
-    setValue,
-    reset,
-    formState: { errors },
-  } = useForm<CompleteRepairFormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      finalPrice: baseTotal,
-      discount: 0,
-      paymentMode: 'cash',
-      cashReceived: '',
-      splitCash: 0,
-      splitCard: 0,
-      splitSbp: 0,
-      warrantyDays: repair.warrantyDays ?? 90,
-    },
-  });
-
-  useEffect(() => {
-    if (opened) {
-      setIssuedDone(false);
-      reset({
-        finalPrice: baseTotal,
-        discount: 0,
-        paymentMode: 'cash',
-        cashReceived: '',
-        splitCash: 0,
-        splitCard: 0,
-        splitSbp: 0,
-        warrantyDays: repair.warrantyDays ?? 90,
-      });
-    }
-  }, [opened, repair.id, repair.warrantyDays, baseTotal, reset]);
-
-  const watchedFinalPrice = watch('finalPrice');
-  const watchedMode = watch('paymentMode');
-  const watchedCashReceived = watch('cashReceived');
-  const watchedSplitCash = watch('splitCash');
-  const watchedSplitCard = watch('splitCard');
-  const watchedSplitSbp = watch('splitSbp');
-  const watchedWarranty = watch('warrantyDays');
-
-  const finalKopeks = Math.max(0, toKopeks(Number(watchedFinalPrice) || 0));
-  const netDueKopeks = finalKopeks - toKopeks(alreadyPaid);
-  const dueKopeks = Math.max(0, netDueKopeks);
-  const refundKopeks = netDueKopeks < 0 ? Math.abs(netDueKopeks) : 0;
-  const dueRub = fromKopeks(dueKopeks);
-  const refundRub = fromKopeks(refundKopeks);
-
-  const cashReceivedStr = String(watchedCashReceived ?? '').trim();
-  const changeKopeks =
-    watchedMode === 'cash' && cashReceivedStr !== '' && dueKopeks > 0
-      ? Math.max(0, toKopeks(cashReceivedStr) - dueKopeks)
-      : 0;
-
-  const splitSumKopeks =
-    toKopeks(watchedSplitCash) + toKopeks(watchedSplitCard) + toKopeks(watchedSplitSbp);
-  const splitDiffKopeks = dueKopeks - splitSumKopeks;
-
-  const shiftMissing =
-    (requireShift || watchedMode === 'cash') && netDueKopeks !== 0 && !currentShift;
-
-  const onValid = async (values: CompleteRepairFormValues) => {
-    if (completeMutation.isPending) return;
-    if (shiftMissing) {
-      notifications.show({
-        color: 'red',
-        title: 'Кассовая смена закрыта',
-        message: 'Откройте смену на точке перед проведением расчёта за ремонт',
-      });
-      onRequestOpenShift();
-      return;
-    }
-
-    const finalPriceRub = fromKopeks(Math.max(0, toKopeks(values.finalPrice)));
-    const netDiffK = toKopeks(finalPriceRub) - toKopeks(alreadyPaid);
-
-    let payments: SalePaymentPayload[] = [];
-    if (netDiffK < 0) {
-      const refundMethod = values.paymentMode === 'split' ? 'cash' : values.paymentMode;
-      payments = [{ method: refundMethod, amount: fromKopeks(netDiffK) }];
-    } else if (values.paymentMode === 'split') {
-      payments = [
-        { method: 'cash' as const, amount: fromKopeks(toKopeks(values.splitCash)) },
-        { method: 'card' as const, amount: fromKopeks(toKopeks(values.splitCard)) },
-        { method: 'sbp' as const, amount: fromKopeks(toKopeks(values.splitSbp)) },
-      ].filter((p) => toKopeks(p.amount) > 0);
-    } else if (netDiffK > 0) {
-      payments = [{ method: values.paymentMode, amount: fromKopeks(netDiffK) }];
-    }
-
-    try {
-      await completeMutation.mutateAsync({
-        requestId: issueRequest,
-        repairId: repair.id,
-        finalPrice: finalPriceRub,
-        payments,
-        warrantyDays: values.warrantyDays,
-      });
-
-      setIssuedFinalPrice(finalPriceRub);
-      setIssuedDone(true);
-      notifications.show({
-        color: 'teal',
-        title: `Ремонт №${repair.num} выдан`,
-        message:
-          netDiffK < 0
-            ? `Возвращено клиенту: ${formatMoney(Math.abs(fromKopeks(netDiffK)))}. Заказ закрыт.`
-            : `Оплачено при выдаче: ${formatMoney(fromKopeks(Math.max(0, netDiffK)))}. Заказ закрыт.`,
-      });
-    } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка выдачи ремонта',
-        message: err instanceof Error ? err.message : 'Не удалось провести оплату ремонта',
-      });
-    }
-  };
-
-  const handlePrintWarranty = async () => {
-    setPrintingWarranty(true);
-    try {
-      await printByTemplateType('document', [
-        repairToWarrantyPrintData(repair, issuedFinalPrice, Number(watchedWarranty ?? 90)),
-      ]);
-    } catch {
-      // уведомление показано printEngine
-    } finally {
-      setPrintingWarranty(false);
-    }
-  };
-
-  return (
-    <SafeModal
-      closeOnClickOutside={false}
-      opened={opened}
-      onClose={onClose}
-      fullScreen={isMobile}
-      centered
-      size="md"
-      zIndex={340}
-      title={
-        <Group gap="xs">
-          <CheckCircle2 size={18} color="#0D9488" />
-          <Text fw={700} size="md">
-            {issuedDone
-              ? `Заказ №${repair.num} выдан клиенту`
-              : `Выдача и оплата ремонта №${repair.num}`}
-          </Text>
-        </Group>
-      }
-    >
-      {issuedDone ? (
-        <Stack gap="md">
-          <Paper p="md" style={{ backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' }}>
-            <Text fw={700} size="sm">
-              {repair.device} успешно переведён в статус «Выдан»
-            </Text>
-            <Text size="xs" c="dimmed" mt={4}>
-              Итоговая стоимость ремонта: <b>{formatMoney(issuedFinalPrice)}</b> · Гарантия:{' '}
-              <b>{watchedWarranty} дн.</b>
-            </Text>
-          </Paper>
-
-          <Stack gap="xs">
-            <Button
-              color="indigo"
-              fullWidth
-              leftSection={<Printer size={16} />}
-              loading={printingWarranty}
-              onClick={() => void handlePrintWarranty()}
-              data-autofocus
-            >
-              Печать гарантийного талона (А4)
-            </Button>
-            <Button variant="default" fullWidth onClick={onClose}>
-              Закрыть
-            </Button>
-          </Stack>
-        </Stack>
-      ) : (
-        <form onSubmit={handleSubmit(onValid)} noValidate className="crm-modal-form">
-          <Stack gap="md" className="crm-modal-body">
-            {shiftMissing && (
-              <Alert color="red" variant="light" py="xs" icon={<AlertCircle size={16} />}>
-                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                  <Text size="xs" fw={600}>
-                    Откройте кассовую смену на точке для приёма оплаты
-                  </Text>
-                  <Button size="compact-xs" color="red" onClick={onRequestOpenShift}>
-                    Открыть смену
-                  </Button>
-                </Group>
-              </Alert>
-            )}
-
-            <Controller
-              control={control}
-              name="finalPrice"
-              render={({ field }) => (
-                <MoneyInput
-                  size="sm"
-                  label="Итоговая стоимость ремонта (₽)"
-                  placeholder="0"
-                  value={field.value}
-                  data-testid="complete-repair-final-price"
-                  onChange={(safeVal) => {
-                    field.onChange(safeVal);
-                    const computedDisc = fromKopeks(
-                      Math.max(0, toKopeks(baseTotal) - toKopeks(safeVal)),
-                    );
-                    setValue('discount', computedDisc, { shouldValidate: false });
-                  }}
-                  error={errors.finalPrice?.message}
-                />
-              )}
-            />
-
-            <SimpleGrid cols={2} spacing="xs">
-              <Controller
-                control={control}
-                name="discount"
-                render={({ field }) => (
-                  <MoneyInput
-                    size="xs"
-                    label="Скидка от сметы (₽)"
-                    placeholder="0"
-                    disabled={!allowDiscount || baseTotal <= 0}
-                    description={!allowDiscount ? 'Доступно управляющему' : undefined}
-                    max={baseTotal}
-                    value={field.value}
-                    onChange={(safeVal) => {
-                      field.onChange(safeVal);
-                      const nextFinal = fromKopeks(
-                        Math.max(0, toKopeks(baseTotal) - toKopeks(safeVal)),
-                      );
-                      setValue('finalPrice', nextFinal, { shouldValidate: true });
-                    }}
-                    error={errors.discount?.message}
-                  />
-                )}
-              />
-
-              <Controller
-                control={control}
-                name="warrantyDays"
-                render={({ field }) => (
-                  <SafeNumberInput
-                    size="xs"
-                    label="Гарантия на ремонт (дней)"
-                    allowDecimal={false}
-                    min={0}
-                    max={1095}
-                    value={field.value}
-                    onChange={(safeVal) => field.onChange(safeVal)}
-                  />
-                )}
-              />
-            </SimpleGrid>
-
-            <Box>
-              <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
-                {refundKopeks > 0 ? 'Способ возврата переплаты' : 'Способ оплаты'}
-              </Text>
-              <Controller
-                control={control}
-                name="paymentMode"
-                render={({ field }) => (
-                  <SegmentedControl
-                    fullWidth
-                    size="xs"
-                    color="blue"
-                    value={field.value}
-                    onChange={(val) => {
-                      const mode = val as RepairPaymentMode;
-                      field.onChange(mode);
-                      if (mode === 'split' && splitSumKopeks === 0 && dueRub > 0) {
-                        setValue('splitCard', dueRub, { shouldValidate: true });
-                      }
-                    }}
-                    data={
-                      refundKopeks > 0
-                        ? [
-                            { label: 'Наличные', value: 'cash' },
-                            { label: 'Карта', value: 'card' },
-                            { label: 'СБП', value: 'sbp' },
-                          ]
-                        : [
-                            { label: 'Наличные', value: 'cash' },
-                            { label: 'Карта', value: 'card' },
-                            { label: 'СБП', value: 'sbp' },
-                            { label: 'Сплит', value: 'split' },
-                          ]
-                    }
-                  />
-                )}
-              />
-            </Box>
-
-            {watchedMode === 'cash' && dueKopeks > 0 && (
-              <Group grow align="flex-start" gap="xs">
-                <Controller
-                  control={control}
-                  name="cashReceived"
-                  render={({ field }) => (
-                    <SafeNumberInput
-                      size="xs"
-                      label="Получено наличными (₽)"
-                      placeholder={String(dueRub)}
-                      thousandSeparator=" "
-                      min={0}
-                      hideControls
-                      value={field.value}
-                      onChange={(safeVal) => field.onChange(safeVal === 0 ? '' : safeVal)}
-                      error={errors.cashReceived?.message}
-                    />
-                  )}
-                />
-                <Box pt={20}>
-                  <Paper
-                    p={7}
-                    style={{
-                      backgroundColor: changeKopeks > 0 ? '#ECFDF5' : '#F8FAFC',
-                    }}
-                  >
-                    <Text size="10px" c="dimmed">
-                      Сдача клиенту
-                    </Text>
-                    <Text
-                      size="sm"
-                      fw={700}
-                      c={changeKopeks > 0 ? 'teal.7' : 'dark'}
-                      className="tabular-nums"
-                    >
-                      {formatMoney(fromKopeks(changeKopeks))}
-                    </Text>
-                  </Paper>
-                </Box>
-              </Group>
-            )}
-
-            {watchedMode === 'split' && dueKopeks > 0 && (
-              <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
-                <Stack gap={6}>
-                  <SimpleGrid cols={{ base: 1, xs: 3 }} spacing={6}>
-                    <Controller
-                      control={control}
-                      name="splitCash"
-                      render={({ field }) => (
-                        <MoneyInput
-                          size="xs"
-                          label="Наличные"
-                          value={field.value}
-                          onChange={(v) => field.onChange(v)}
-                        />
-                      )}
-                    />
-                    <Controller
-                      control={control}
-                      name="splitCard"
-                      render={({ field }) => (
-                        <MoneyInput
-                          size="xs"
-                          label="Карта"
-                          value={field.value}
-                          onChange={(v) => field.onChange(v)}
-                        />
-                      )}
-                    />
-                    <Controller
-                      control={control}
-                      name="splitSbp"
-                      render={({ field }) => (
-                        <MoneyInput
-                          size="xs"
-                          label="СБП"
-                          value={field.value}
-                          onChange={(v) => field.onChange(v)}
-                        />
-                      )}
-                    />
-                  </SimpleGrid>
-
-                  <Group justify="space-between">
-                    <Text size="11px" c="dimmed">
-                      Распределено: {formatMoney(fromKopeks(splitSumKopeks))}
-                    </Text>
-                    {splitDiffKopeks === 0 ? (
-                      <Badge size="xs" color="teal" variant="light">
-                        Сумма совпадает
-                      </Badge>
-                    ) : (
-                      <Text size="11px" fw={600} c="red" className="tabular-nums">
-                        {splitDiffKopeks > 0
-                          ? `Осталось: ${formatMoney(fromKopeks(splitDiffKopeks))}`
-                          : `Переплата: ${formatMoney(fromKopeks(Math.abs(splitDiffKopeks)))}`}
-                      </Text>
-                    )}
-                  </Group>
-                </Stack>
-              </Paper>
-            )}
-          </Stack>
-
-          <Box className="crm-sticky-modal-footer">
-            <Stack gap="xs">
-              <Group justify="space-between" align="baseline">
-                <Text size="sm" fw={700}>
-                  {refundKopeks > 0 ? 'К возврату клиенту' : 'К оплате при выдаче'}
-                </Text>
-                <Text
-                  size="xl"
-                  fw={800}
-                  c={refundKopeks > 0 ? 'orange.7' : 'teal.7'}
-                  className="tabular-nums"
-                >
-                  {formatMoney(refundKopeks > 0 ? refundRub : dueRub)}
-                </Text>
-              </Group>
-
-              <Group justify="flex-end" grow={isMobile} gap="xs">
-                <Button variant="default" className="crm-touch-btn" onClick={onClose}>
-                  Отмена
-                </Button>
-                <Button
-                  type="submit"
-                  color="teal"
-                  className="crm-touch-btn"
-                  loading={completeMutation.isPending}
-                  disabled={watchedMode === 'split' && dueKopeks > 0 && splitDiffKopeks !== 0}
-                >
-                  Подтвердить выдачу
-                </Button>
-              </Group>
-            </Stack>
-          </Box>
-        </form>
-      )}
-    </SafeModal>
   );
 }

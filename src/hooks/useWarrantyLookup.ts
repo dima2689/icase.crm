@@ -216,6 +216,7 @@ export interface WarrantyDossier {
 }
 
 export interface PendingWarrantyRepairDraft {
+  source?: 'stock' | 'warranty';
   customerName: string;
   customerPhone: string;
   device: string;

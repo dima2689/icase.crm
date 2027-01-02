@@ -1,3 +1,4 @@
+import { repairLineTotals, repairQuote } from '../core/money/repairPricing';
 import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
@@ -163,25 +164,10 @@ export function computeRepairTotal(params: {
   if ((params.status === 'done' || params.status === 'cancel') && params.finalPrice > 0) {
     return params.finalPrice;
   }
-  const worksK = params.services.reduce(
-    (acc, s) => acc + toKopeks(s.price) * Math.max(1, Number(s.qty) || 1),
-    0,
-  );
-  const activeParts = params.parts.filter((p) => !p.returned);
-  const partsK = activeParts.reduce(
-    (acc, p) => acc + toKopeks(p.price) * Math.max(1, Number(p.qty) || 1),
-    0,
-  );
-  const parsedApp = params.appearance ? parseAppearanceField(params.appearance) : null;
-  const externalPartsK = parsedApp
-    ? partsK === 0
-      ? toKopeks(parsedApp.partsCost)
-      : toKopeks(parsedApp.customPartsClientPrice)
-    : 0;
-  const linesK = worksK + partsK + externalPartsK;
-  if (linesK > 0) return fromKopeks(linesK);
-  if (params.approvedSum != null && params.approvedSum > 0) return params.approvedSum;
-  return params.estimate;
+  const parsed = params.appearance ? parseAppearanceField(params.appearance) : null;
+  const { linesSumK } = repairLineTotals(params.services, params.parts, parsed?.partsCost,
+    toKopeks(parsed?.customPartsClientPrice ?? 0));
+  return repairQuote(linesSumK, params.approvedSum, params.estimate);
 }
 
 export function computeRepairPartsPurchaseCost(params: {
@@ -218,24 +204,14 @@ async function syncRepairEstimateWithLines(repairId: string): Promise<void> {
       ? (partRes.data as Array<{ price?: number; qty?: number; returned?: boolean }>)
       : [];
 
-    const worksK = svcRows.reduce(
-      (acc, s) => acc + toKopeks(Number(s.price ?? 0)) * Math.max(1, Number(s.qty) || 1),
-      0,
-    );
-    const activeParts = partRows.filter((p) => !p.returned);
-    const partsK = activeParts.reduce(
-      (acc, p) => acc + toKopeks(Number(p.price ?? 0)) * Math.max(1, Number(p.qty) || 1),
-      0,
-    );
-    const parsedAppSync = rep.appearance ? parseAppearanceField(rep.appearance) : null;
-    const extPartsK = parsedAppSync
-      ? partsK === 0
-        ? toKopeks(parsedAppSync.partsCost)
-        : toKopeks(parsedAppSync.customPartsClientPrice)
-      : 0;
-    const totalLinesRub = fromKopeks(worksK + partsK + extPartsK);
+    // Do not write an estimate based on a partially loaded list.
+    if (svcRes.error || partRes.error || !Array.isArray(svcRes.data) || !Array.isArray(partRes.data)) return;
+    const parsed = rep.appearance ? parseAppearanceField(rep.appearance) : null;
+    const { linesSumK, hasLines } = repairLineTotals(svcRows, partRows, parsed?.partsCost,
+      toKopeks(parsed?.customPartsClientPrice ?? 0));
+    const totalLinesRub = fromKopeks(linesSumK);
 
-    if (svcRows.length > 0 || activeParts.length > 0 || extPartsK > 0) {
+    if (hasLines) {
       if (toKopeks(Number(rep.estimate ?? 0)) !== toKopeks(totalLinesRub)) {
         const patch: Record<string, unknown> = { estimate: totalLinesRub };
         const rpcRes = await supabase.rpc('repair_update', {
