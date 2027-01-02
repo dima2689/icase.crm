@@ -42,8 +42,10 @@ import {
 import {
   HorizontalPillBar,
   MoneyInput,
+  SafeModal,
   SafeNumberInput,
   SafeSelect,
+  SectionSettingsDrawer,
   type HorizontalPillItem,
 } from '../../core/ui';
 import { formatMoney } from '../../utils/format';
@@ -402,19 +404,39 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
     removeOption,
     resetDictionary,
     resetSection,
+    resetAllSections,
     addCustomField,
     removeCustomField,
     toggleCustomFieldHidden,
   } = useModuleConfig();
 
   const [activeSectionKey, setActiveSectionKey] = useState<ModuleSectionKey>('repairs');
-  const [activeDictBySection, setActiveDictBySection] = useState<Record<ModuleSectionKey, string>>({
+  const [drawerSection, setDrawerSection] = useState<ModuleSectionKey | null>(null);
+  const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
+  const [activeDictBySection, setActiveDictBySection] = useState<Partial<Record<ModuleSectionKey, string>>>({
     repairs: 'services',
     stock: 'memories',
     pos: 'quickServices',
+    preorders: 'leadSources',
+    shifts: 'expenseCategories',
+    clients: 'clientTags',
     tradeIn: 'checklistItems',
+    print: 'markupPresets',
+    priceMonitor: 'markupPresets',
     clientsPreorders: 'leadSources',
   });
+
+  const QUICK_SECTION_CARDS: ReadonlyArray<{ key: ModuleSectionKey; title: string; subtitle: string }> = [
+    { key: 'pos', title: 'Касса', subtitle: 'Быстрые услуги, оплата, скидки' },
+    { key: 'stock', title: 'Склад и Приёмка', subtitle: 'Память, цвета, комплектность' },
+    { key: 'repairs', title: 'Ремонты', subtitle: 'Услуги, запчасти, предоплата' },
+    { key: 'preorders', title: 'Предзаказы', subtitle: 'Источники, отмены, просрочка' },
+    { key: 'shifts', title: 'Смены и Касса', subtitle: 'Расходы, инкассация, контроль' },
+    { key: 'clients', title: 'Клиенты', subtitle: 'Теги, скидки по тегам, мессенджеры' },
+    { key: 'tradeIn', title: 'Trade-In и Б/У', subtitle: 'Чек-лист, FMI, Авито-подпись' },
+    { key: 'summary', title: 'Сводка и Аналитика', subtitle: 'Виджеты, планы выручки, период' },
+    { key: 'print', title: 'Печать и Мониторинг', subtitle: 'Шаблоны по умолч., наценки' },
+  ];
 
   // Добавление нового элемента справочника
   const [newItemLabel, setNewItemLabel] = useState('');
@@ -638,26 +660,75 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
               </Text>
             </Box>
 
-            <Button
-              type="button"
-              size="xs"
-              variant="subtle"
-              color="gray"
-              leftSection={<RotateCcw size={13} />}
-              data-testid="module-builder-reset-section-btn"
-              onClick={() => {
-                resetSection(activeSectionKey);
-                setEditingItemId(null);
-                notifications.show({
-                  color: 'blue',
-                  title: 'Раздел восстановлен',
-                  message: `Настройки раздела «${sectionDesc.title}» сброшены к заводским значениям`,
-                });
-              }}
-            >
-              Сбросить раздел «{sectionDesc.title}»
-            </Button>
+            <Group gap="xs" wrap="wrap">
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                color="gray"
+                leftSection={<RotateCcw size={13} />}
+                data-testid="module-builder-reset-section-btn"
+                onClick={() => {
+                  resetSection(activeSectionKey);
+                  setEditingItemId(null);
+                  notifications.show({
+                    color: 'blue',
+                    title: 'Раздел восстановлен',
+                    message: `Настройки раздела «${sectionDesc.title}» сброшены к заводским значениям`,
+                  });
+                }}
+              >
+                Сбросить раздел «{sectionDesc.title}»
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="light"
+                color="red"
+                leftSection={<RotateCcw size={13} />}
+                data-testid="module-builder-reset-all-btn"
+                onClick={() => setResetAllModalOpen(true)}
+              >
+                Сбросить все разделы к стандартным
+              </Button>
+            </Group>
           </Group>
+
+          <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="xs" data-testid="module-builder-quick-sections">
+            {QUICK_SECTION_CARDS.map((card) => (
+              <Paper
+                key={card.key}
+                p="xs"
+                radius="md"
+                withBorder
+                style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+              >
+                <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                  <Box style={{ minWidth: 0 }}>
+                    <Text size="xs" fw={700} lineClamp={1}>
+                      {card.title}
+                    </Text>
+                    <Text size="11px" c="dimmed" lineClamp={1}>
+                      {card.subtitle}
+                    </Text>
+                  </Box>
+                  <Button
+                    type="button"
+                    size="compact-xs"
+                    variant="light"
+                    color="blue"
+                    leftSection={<Sliders size={12} />}
+                    data-testid={`module-builder-open-drawer-${card.key}`}
+                    onClick={() => setDrawerSection(card.key)}
+                  >
+                    Настроить
+                  </Button>
+                </Group>
+              </Paper>
+            ))}
+          </SimpleGrid>
+
+          <Divider color="#E2E8F0" />
 
           <HorizontalPillBar
             items={sectionPills}
@@ -1180,6 +1251,52 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
           )}
         </Stack>
       </Paper>
+    
+      {drawerSection && (
+        <SectionSettingsDrawer
+          opened={drawerSection !== null}
+          onClose={() => setDrawerSection(null)}
+          section={drawerSection}
+          staff={staff}
+        />
+      )}
+
+      <SafeModal
+        opened={resetAllModalOpen}
+        onClose={() => setResetAllModalOpen(false)}
+        title="Сбросить все разделы к стандартным?"
+        size="sm"
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm">
+            Все настройки тумблеров, логики, справочников и пользовательских полей по всем 9 разделам
+            CRM будут возвращены к заводским значениям.
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" size="sm" onClick={() => setResetAllModalOpen(false)}>
+              Отмена
+            </Button>
+            <Button
+              color="red"
+              size="sm"
+              data-testid="module-builder-confirm-reset-all-btn"
+              onClick={() => {
+                resetAllSections();
+                setEditingItemId(null);
+                setResetAllModalOpen(false);
+                notifications.show({
+                  color: 'blue',
+                  title: 'Все разделы сброшены',
+                  message: 'Настройки всех 9 разделов CRM восстановлены к стандартным значениям',
+                });
+              }}
+            >
+              Сбросить всё
+            </Button>
+          </Group>
+        </Stack>
+      </SafeModal>
     </Stack>
   );
 }

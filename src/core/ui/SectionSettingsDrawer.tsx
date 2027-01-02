@@ -315,10 +315,174 @@ const SECTION_META: Record<ModuleSectionKey, SectionMetaDescriptor> = {
       },
     ],
   },
-  tradeIn: {
-    title: 'Настройки раздела «Trade-In»',
-    subtitle: 'Чек-лист вычетов оценки, градации состояния и комплектности.',
+  preorders: {
+    title: 'Настройки раздела «Предзаказы»',
+    subtitle: 'Поля оформления, обязательность аванса, просрочка, источники лидов и причины отмены.',
     toggles: [
+      {
+        key: 'showPrepayment',
+        label: 'Блок предоплаты при оформлении',
+        description: 'Показывать поля суммы аванса, способа оплаты и быстрые пресеты предоплаты.',
+      },
+      {
+        key: 'showExpectedDate',
+        label: 'Ожидаемая дата поступления',
+        description: 'Поле плановой даты выдачи и быстрые кнопки срока ожидания.',
+      },
+      {
+        key: 'showSupplierNote',
+        label: 'Заметка для поставщика / комментарий',
+        description: 'Поле комментария по заказу, комплектации и поставщику.',
+      },
+      {
+        key: 'showLeadSource',
+        label: 'Источник обращения клиента',
+        description: 'Выбор канала привлечения (Авито, Сайт, ТЦ Союз, Рекомендация и др.).',
+      },
+      {
+        key: 'showPreorderCancelChips',
+        label: 'Чипсы причин отмены предзаказа',
+        description: 'Быстрый выбор причины отказа при отмене предзаказа.',
+      },
+      {
+        key: 'showCustomFields',
+        label: 'Произвольные поля предзаказа',
+        description: 'Пользовательские поля, сохраняемые в заметку предзаказа.',
+      },
+    ],
+    dictionaries: [
+      {
+        key: 'leadSources',
+        label: 'Источники обращений',
+        description: 'Каналы привлечения клиентов в предзаказах.',
+        kind: 'plain',
+      },
+      {
+        key: 'cancelReasons',
+        label: 'Причины отмены предзаказа',
+        description: 'Шаблоны причин закрытия и отмены предзаказа.',
+        kind: 'plain',
+      },
+    ],
+  },
+  shifts: {
+    title: 'Настройки раздела «Смены и касса»',
+    subtitle: 'Видимость блоков смены, статьи хозрасходов, ночной контроль и блокировка продаж без смены.',
+    toggles: [
+      {
+        key: 'showEncashmentBlock',
+        label: 'Блок инкассации',
+        description: 'Кнопка и учёт изъятия наличных из кассы в сейф.',
+      },
+      {
+        key: 'showExpensesBlock',
+        label: 'Блок хозрасходов из кассы',
+        description: 'Кнопка и журнал мелких расходов из кассового ящика.',
+      },
+      {
+        key: 'showReturnsBlock',
+        label: 'Блок возвратов по смене',
+        description: 'Отображение возвратов и итогов возвратов в текущей смене.',
+      },
+      {
+        key: 'showCashReconciliation',
+        label: 'Блок сверки наличности в кассе',
+        description: 'Расчёт ожидаемого остатка наличных и KPI-карточка денежного ящика.',
+      },
+      {
+        key: 'showCustomFields',
+        label: 'Произвольные поля кассовых операций',
+        description: 'Дополнительные поля при записи хозрасходов и инкассации.',
+      },
+    ],
+    dictionaries: [
+      {
+        key: 'expenseCategories',
+        label: 'Статьи хозрасходов',
+        description: 'Категории расходов из кассы (Аренда, Курьер, Упаковка, Хозтовары и др.).',
+        kind: 'plain',
+      },
+    ],
+  },
+  clients: {
+    title: 'Настройки раздела «Клиенты»',
+    subtitle: 'Колонки таблицы, быстрые мессенджеры, теги со скидками, источники и свои поля анкеты.',
+    toggles: [
+      {
+        key: 'showPurchaseHistoryCol',
+        label: 'Колонка «Покупки»',
+        description: 'Количество чеков и дата последнего визита в списке клиентов.',
+      },
+      {
+        key: 'showRepairsHistoryCol',
+        label: 'Колонка «Ремонты / Заказы»',
+        description: 'История обращений в сервис и предзаказов клиента.',
+      },
+      {
+        key: 'showTotalSpentCol',
+        label: 'Колонка «Сумма покупок (LTV)»',
+        description: 'Общая сумма всех покупок и средний чек клиента.',
+      },
+      {
+        key: 'showQuickMessengers',
+        label: 'Быстрые кнопки WhatsApp / Telegram',
+        description: 'Кнопки мгновенного перехода в чат с клиентом прямо из списка.',
+      },
+      {
+        key: 'showClientBirthdayEmail',
+        label: 'Дата рождения и E-mail в анкете',
+        description: 'Расширенные контактные поля в карточке клиента.',
+      },
+      {
+        key: 'showClientTags',
+        label: 'Теги сегментации клиентов',
+        description: 'Метки VIP, Постоянный, Опт, Проблемный и др.',
+      },
+      {
+        key: 'showBlacklistSection',
+        label: 'Отметка проблемного клиента (ЧС)',
+        description: 'Переключатель чёрного списка и предупреждение кассиру.',
+      },
+      {
+        key: 'showCustomFields',
+        label: 'Произвольные поля клиента',
+        description: 'Пользовательские поля анкеты, сохраняемые в заметку клиента.',
+      },
+    ],
+    dictionaries: [
+      {
+        key: 'clientTags',
+        label: 'Теги клиентов',
+        description: 'Метки сегментации клиентской базы.',
+        kind: 'plain',
+      },
+      {
+        key: 'leadSources',
+        label: 'Источники клиентов',
+        description: 'Каналы привлечения покупателей.',
+        kind: 'plain',
+      },
+    ],
+  },
+  tradeIn: {
+    title: 'Настройки раздела «Б/У и Trade-In»',
+    subtitle: 'Диагностика, контроль FMI Off, генератор карточки Авито, градации и комплектность.',
+    toggles: [
+      {
+        key: 'showBatteryHealth',
+        label: 'Поле состояния АКБ (%)',
+        description: 'Учёт процента остаточной ёмкости аккумулятора при оценке и выкупе.',
+      },
+      {
+        key: 'showFmiWarning',
+        label: 'Предупреждение и контроль Find My (FMI)',
+        description: 'Напоминание о проверке отключения iCloud / Find My перед выкупом.',
+      },
+      {
+        key: 'showAvitoGenerator',
+        label: 'Генератор карточки для Авито',
+        description: 'Кнопка создания готовой рекламной карточки Б/У устройства для Авито.',
+      },
       {
         key: 'showDeductionsChecklist',
         label: 'Чек-лист вычетов за дефекты',
@@ -343,8 +507,8 @@ const SECTION_META: Record<ModuleSectionKey, SectionMetaDescriptor> = {
     dictionaries: [
       {
         key: 'checklistItems',
-        label: 'Вычеты за дефекты',
-        description: 'Пункты снижения цены выкупа в рублях.',
+        label: 'Пункты проверки и вычетов Б/У',
+        description: 'Пункты диагностики и снижения цены выкупа в рублях.',
         kind: 'priced',
       },
       {
@@ -357,6 +521,118 @@ const SECTION_META: Record<ModuleSectionKey, SectionMetaDescriptor> = {
         key: 'kitOptions',
         label: 'Варианты комплекта Б/У',
         description: 'Комплектность сдаваемого устройства.',
+        kind: 'plain',
+      },
+    ],
+  },
+  summary: {
+    title: 'Настройки «Сводка дня и Аналитика»',
+    subtitle: 'Видимость KPI-виджетов, период по умолчанию, планы выручки и учёт расходов в прибыли.',
+    toggles: [
+      {
+        key: 'showRevenueWidget',
+        label: 'Виджет «Выручка» и прогресс плана',
+        description: 'Отображать карточку выручки и полосу выполнения целевого плана.',
+      },
+      {
+        key: 'showMarginWidget',
+        label: 'Виджет «Маржа и чистая прибыль»',
+        description: 'Показывать валовую маржу и чистую прибыль (поверх RBAC).',
+      },
+      {
+        key: 'showTopSalesWidget',
+        label: 'Виджет «Топ продаж и чеки»',
+        description: 'Показывать блок лидеров продаж, чеков и ABC-анализа.',
+      },
+      {
+        key: 'showStockValueWidget',
+        label: 'Виджет «Оценка склада и остатки»',
+        description: 'Карточка стоимости товарных остатков и залежалости.',
+      },
+      {
+        key: 'showActiveRepairsWidget',
+        label: 'Виджет «Активные ремонты и предзаказы»',
+        description: 'Операционная сводка по активным заказам сервиса и предзаказам.',
+      },
+    ],
+    dictionaries: [],
+  },
+  analytics: {
+    title: 'Настройки «Сводка дня и Аналитика»',
+    subtitle: 'Видимость KPI-виджетов, период по умолчанию, планы выручки и учёт расходов в прибыли.',
+    toggles: [
+      {
+        key: 'showRevenueWidget',
+        label: 'Виджет «Выручка» и прогресс плана',
+        description: 'Отображать карточку выручки и полосу выполнения целевого плана.',
+      },
+      {
+        key: 'showMarginWidget',
+        label: 'Виджет «Маржа и чистая прибыль»',
+        description: 'Показывать валовую маржу и чистую прибыль (поверх RBAC).',
+      },
+      {
+        key: 'showTopSalesWidget',
+        label: 'Виджет «Топ продаж и чеки»',
+        description: 'Показывать блок лидеров продаж, чеков и ABC-анализа.',
+      },
+      {
+        key: 'showStockValueWidget',
+        label: 'Виджет «Оценка склада и остатки»',
+        description: 'Карточка стоимости товарных остатков и залежалости.',
+      },
+      {
+        key: 'showActiveRepairsWidget',
+        label: 'Виджет «Активные ремонты и предзаказы»',
+        description: 'Операционная сводка по активным заказам сервиса и предзаказам.',
+      },
+    ],
+    dictionaries: [],
+  },
+  print: {
+    title: 'Настройки «Печать и Мониторинг цен»',
+    subtitle: 'Предпросмотр, шаблоны по умолчанию для 1-клик печати, порог отклонения цен и пресеты наценок.',
+    toggles: [
+      {
+        key: 'showPrintPreviewBeforePrint',
+        label: 'Показывать предпросмотр перед печатью',
+        description: 'Открывать окно предварительного просмотра перед отправкой на принтер.',
+      },
+      {
+        key: 'showCompetitorDiffBadge',
+        label: 'Бейдж отклонения от цен конкурентов',
+        description: 'Подсвечивать процентную разницу нашей цены относительно рынка.',
+      },
+    ],
+    dictionaries: [
+      {
+        key: 'markupPresets',
+        label: 'Пресеты быстрой наценки',
+        description: 'Кнопки мгновенного расчёта розничной цены (+10%, +15%, +3000 ₽ и др.).',
+        kind: 'plain',
+      },
+    ],
+  },
+  priceMonitor: {
+    title: 'Настройки «Печать и Мониторинг цен»',
+    subtitle: 'Предпросмотр, шаблоны по умолчанию для 1-клик печати, порог отклонения цен и пресеты наценок.',
+    toggles: [
+      {
+        key: 'showPrintPreviewBeforePrint',
+        label: 'Показывать предпросмотр перед печатью',
+        description: 'Открывать окно предварительного просмотра перед отправкой на принтер.',
+      },
+      {
+        key: 'showCompetitorDiffBadge',
+        label: 'Бейдж отклонения от цен конкурентов',
+        description: 'Подсвечивать процентную разницу нашей цены относительно рынка.',
+      },
+    ],
+    dictionaries: [
+      {
+        key: 'markupPresets',
+        label: 'Пресеты быстрой наценки',
+        description: 'Кнопки мгновенного расчёта розничной цены (+10%, +15%, +3000 ₽ и др.).',
         kind: 'plain',
       },
     ],
@@ -735,6 +1011,13 @@ export function SectionSettingsDrawer({
 
         {/* Вкладка 2: Справочники */}
         <Tabs.Panel value="dictionaries">
+          {meta.dictionaries.length === 0 ? (
+            <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}>
+              <Text size="xs" c="dimmed">
+                В этом разделе нет редактируемых справочников. Настройте видимость виджетов во вкладке «Поля и вид» или планы и правила во вкладке «Логика и свои поля».
+              </Text>
+            </Paper>
+          ) : (
           <Stack gap="sm">
             <SafeSelect
               size="xs"
@@ -964,6 +1247,7 @@ export function SectionSettingsDrawer({
               </>
             )}
           </Stack>
+          )}
         </Tabs.Panel>
 
         {/* Вкладка 3: Логика и свои поля */}
@@ -1233,6 +1517,324 @@ export function SectionSettingsDrawer({
                     />
                   </Stack>
                 </Paper>
+              </Stack>
+            )}
+
+            {section === 'preorders' && (
+              <Stack gap="xs">
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Обязательная предоплата при создании предзаказа
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Не позволять оформлять предзаказ с нулевым авансом.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.preorders.logic.requirePrepaymentOnCreate}
+                      data-testid="section-logic-preorders-requirePrepaymentOnCreate"
+                      onChange={(e) =>
+                        setLogic('preorders', {
+                          requirePrepaymentOnCreate: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <SafeNumberInput
+                  size="xs"
+                  label="Подсветка просрочки даты поступления (дней)"
+                  description="Подсвечивать просроченный предзаказ, если ожидаемая дата прошла на N или более дней"
+                  min={0}
+                  max={365}
+                  allowDecimal={false}
+                  value={config.preorders.logic.highlightOverdueDays}
+                  data-testid="section-logic-preorders-highlightOverdueDays"
+                  onChange={(val) =>
+                    setLogic('preorders', {
+                      highlightOverdueDays: Math.max(0, Math.min(365, Math.round(val || 0))),
+                    })
+                  }
+                />
+              </Stack>
+            )}
+
+            {section === 'shifts' && (
+              <Stack gap="xs">
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Предупреждать о незакрытой вчерашней смене
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Показывать предупреждение, если текущая смена была открыта до полуночи (в прошлые сутки).
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.shifts.logic.warnMidnightOpenShift}
+                      data-testid="section-logic-shifts-warnMidnightOpenShift"
+                      onChange={(e) =>
+                        setLogic('shifts', {
+                          warnMidnightOpenShift: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Блокировать продажи без открытой смены
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Требовать открытия кассовой смены перед проведением чеков и приёмом авансов.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.shifts.logic.blockSalesWithoutOpenShift}
+                      data-testid="section-logic-shifts-blockSalesWithoutOpenShift"
+                      onChange={(e) =>
+                        setLogic('shifts', {
+                          blockSalesWithoutOpenShift: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+              </Stack>
+            )}
+
+            {section === 'clients' && (
+              <Stack gap="xs">
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Автоматически применять скидку по тегу клиента
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Подставлять процент скидки из таблицы тегов при выборе клиента.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.clients.logic.autoApplyTagDiscount}
+                      data-testid="section-logic-clients-autoApplyTagDiscount"
+                      onChange={(e) =>
+                        setLogic('clients', {
+                          autoApplyTagDiscount: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}>
+                  <Stack gap={6}>
+                    <Text size="xs" fw={600}>
+                      Скидки по тегам (%)
+                    </Text>
+                    {config.clients.dictionaries.clientTags
+                      .filter((t) => !t.hidden)
+                      .map((tag) => (
+                        <Group key={tag.id} justify="space-between" wrap="nowrap" gap="xs">
+                          <Text size="xs" fw={500} lineClamp={1} style={{ flex: 1 }}>
+                            {tag.label}
+                          </Text>
+                          <SafeNumberInput
+                            size="xs"
+                            w={96}
+                            min={0}
+                            max={99}
+                            suffix=" %"
+                            hideControls
+                            value={Number(config.clients.logic.tagDiscounts[tag.label] ?? 0)}
+                            onChange={(val) =>
+                              setLogic('clients', {
+                                tagDiscounts: {
+                                  ...config.clients.logic.tagDiscounts,
+                                  [tag.label]: Math.max(0, Math.min(99, Number(val) || 0)),
+                                },
+                              })
+                            }
+                          />
+                        </Group>
+                      ))}
+                  </Stack>
+                </Paper>
+              </Stack>
+            )}
+
+            {section === 'tradeIn' && (
+              <Stack gap="xs">
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Блокировать выкуп без отметки FMI Off
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Запрещать завершение выкупа / Trade-In, пока не подтверждено отключение «Найти iPhone» (FMI Off).
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.tradeIn.logic.blockBuybackWithoutFmiOff}
+                      data-testid="section-logic-tradeIn-blockBuybackWithoutFmiOff"
+                      onChange={(e) =>
+                        setLogic('tradeIn', {
+                          blockBuybackWithoutFmiOff: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <Textarea
+                  size="xs"
+                  minRows={2}
+                  autosize
+                  label="Текст подписи карточки Авито по умолчанию"
+                  description="Подставляется в генератор карточки Б/У для Авито (оплата только полная, без кредитных формулировок)."
+                  value={config.tradeIn.logic.avitoDefaultFooterText}
+                  data-testid="section-logic-tradeIn-avitoDefaultFooterText"
+                  onChange={(e) =>
+                    setLogic('tradeIn', {
+                      avitoDefaultFooterText: e.currentTarget.value,
+                    })
+                  }
+                />
+              </Stack>
+            )}
+
+            {(section === 'summary' || section === 'analytics') && (
+              <Stack gap="xs">
+                <SafeSelect
+                  size="xs"
+                  label="Период по умолчанию"
+                  allowDeselect={false}
+                  value={config.summary.logic.defaultPeriod}
+                  data-testid="section-logic-summary-defaultPeriod"
+                  data={[
+                    { value: 'today', label: 'Сегодня' },
+                    { value: '7d', label: '7 дней' },
+                    { value: '30d', label: '30 дней' },
+                  ]}
+                  onChange={(val) => {
+                    if (val === 'today' || val === '7d' || val === '30d') {
+                      setLogic(section, { defaultPeriod: val });
+                    }
+                  }}
+                />
+
+                <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+                  <MoneyInput
+                    size="xs"
+                    label="Дневной план выручки (₽)"
+                    description="0 — использовать план точки"
+                    hideControls
+                    currencySymbol="₽"
+                    value={config.summary.logic.dailyRevenueTarget}
+                    data-testid="section-logic-summary-dailyRevenueTarget"
+                    onChange={(val) =>
+                      setLogic(section, { dailyRevenueTarget: Math.max(0, Math.round(val || 0)) })
+                    }
+                  />
+                  <MoneyInput
+                    size="xs"
+                    label="Месячный план выручки (₽)"
+                    description="Показывает прогресс в Аналитике"
+                    hideControls
+                    currencySymbol="₽"
+                    value={config.summary.logic.monthlyRevenueTarget}
+                    data-testid="section-logic-summary-monthlyRevenueTarget"
+                    onChange={(val) =>
+                      setLogic(section, { monthlyRevenueTarget: Math.max(0, Math.round(val || 0)) })
+                    }
+                  />
+                </SimpleGrid>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Вычитать расходы из чистой прибыли
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Учитывать операционные и кассовые расходы при расчёте чистой прибыли.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.summary.logic.deductExpensesFromNetProfit}
+                      data-testid="section-logic-summary-deductExpensesFromNetProfit"
+                      onChange={(e) =>
+                        setLogic(section, {
+                          deductExpensesFromNetProfit: e.currentTarget.checked,
+                        })
+                      }
+                    />
+                  </Group>
+                </Paper>
+              </Stack>
+            )}
+
+            {(section === 'print' || section === 'priceMonitor') && (
+              <Stack gap="xs">
+                <TextInput
+                  size="xs"
+                  label="ID шаблона этикетки по умолчанию (1-клик)"
+                  placeholder="Оставьте пустым для системного шаблона"
+                  value={config.print.logic.defaultLabelTemplateId}
+                  data-testid="section-logic-print-defaultLabelTemplateId"
+                  onChange={(e) =>
+                    setLogic(section, { defaultLabelTemplateId: e.currentTarget.value })
+                  }
+                />
+                <TextInput
+                  size="xs"
+                  label="ID шаблона ценника по умолчанию (1-клик)"
+                  placeholder="Оставьте пустым для системного шаблона"
+                  value={config.print.logic.defaultPriceTagTemplateId}
+                  data-testid="section-logic-print-defaultPriceTagTemplateId"
+                  onChange={(e) =>
+                    setLogic(section, { defaultPriceTagTemplateId: e.currentTarget.value })
+                  }
+                />
+                <TextInput
+                  size="xs"
+                  label="ID шаблона A4 (квитанция / акт) по умолчанию"
+                  placeholder="Оставьте пустым для системного шаблона"
+                  value={config.print.logic.defaultA4TemplateId}
+                  data-testid="section-logic-print-defaultA4TemplateId"
+                  onChange={(e) =>
+                    setLogic(section, { defaultA4TemplateId: e.currentTarget.value })
+                  }
+                />
+                <SafeNumberInput
+                  size="xs"
+                  label="Порог подсветки отклонения цены от конкурентов (%)"
+                  description="Подсвечивать позицию в мониторинге, если наша цена отличается от рынка на N% и выше"
+                  min={1}
+                  max={99}
+                  allowDecimal={false}
+                  value={config.print.logic.priceDiffAlertPercent}
+                  data-testid="section-logic-print-priceDiffAlertPercent"
+                  onChange={(val) =>
+                    setLogic(section, {
+                      priceDiffAlertPercent: Math.max(1, Math.min(99, Math.round(val || 5))),
+                    })
+                  }
+                />
               </Stack>
             )}
 

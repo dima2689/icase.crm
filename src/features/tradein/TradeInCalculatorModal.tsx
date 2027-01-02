@@ -9,7 +9,7 @@ import {
   useModuleConfig,
   type CustomFieldValuesMap,
 } from '../../core/config';
-import { DynamicCustomFields, SafeModal, SafeSelect } from '../../core/ui';
+import { DynamicCustomFields, SafeModal, SafeSelect, SectionSettingsButton } from '../../core/ui';
 import {
   Alert,
   Badge,
@@ -857,7 +857,20 @@ export function TradeInCalculatorModal({
 
     // Обязательная защита чек-листа Б/У (FMI Off / выход из iCloud и критичные пункты)
     const inspectionCheck = getInspectionValidation(inspectionState);
-    if (inspectionCheck.hasCriticalWarning && !inspectionOverride) {
+    if (
+      tradeInCfg.logic.blockBuybackWithoutFmiOff &&
+      inspectionCheck.hasCriticalWarning
+    ) {
+      setShowInspectionWarning(true);
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Выкуп заблокирован: не подтверждён FMI Off',
+        message: inspectionCheck.warningMessage,
+      });
+      return;
+    }
+    if (inspectionCheck.hasCriticalWarning && !inspectionOverride && tradeInCfg.toggles.showFmiWarning) {
       setShowInspectionWarning(true);
       playScanError();
       notifications.show({
@@ -900,7 +913,10 @@ export function TradeInCalculatorModal({
       values.batteryPercent === '' || values.batteryPercent === null
         ? null
         : Math.min(100, Math.max(0, Math.round(Number(values.batteryPercent))));
-    const syncedNote = syncInspectionDefectsIntoComment(values.usedComment, inspectionState);
+    const baseSyncedNote = syncInspectionDefectsIntoComment(values.usedComment, inspectionState);
+    const syncedNote = tradeInCfg.toggles.showCustomFields
+      ? appendCustomFieldsToText(baseSyncedNote, tradeInCfg.customFields, customFieldValues)
+      : baseSyncedNote;
     const resolvedCategoryId = resolveUsedCategoryId(fullDeviceTitle);
 
     setSubmittingMode(mode);
@@ -1052,11 +1068,14 @@ export function TradeInCalculatorModal({
       size="lg"
       centered={!isMobile}
       title={
-        <Group gap={8} wrap="wrap">
-          <Calculator size={18} color="#2563EB" />
-          <Text fw={700} size="md">
-            Оформление выкупа Б/У / Trade-In
-          </Text>
+        <Group gap={8} wrap="wrap" justify="space-between" style={{ width: '100%' }}>
+          <Group gap={8} wrap="wrap">
+            <Calculator size={18} color="#2563EB" />
+            <Text fw={700} size="md">
+              Оформление выкупа Б/У / Trade-In
+            </Text>
+          </Group>
+          <SectionSettingsButton section="tradeIn" staff={effectiveStaff} />
           <Badge size="sm" variant="light" color="blue" className="tabular-nums">
             {docNumber}
           </Badge>
@@ -1208,11 +1227,14 @@ export function TradeInCalculatorModal({
               onCommentChange={(nextComment) =>
                 setValue('usedComment', nextComment, { shouldDirty: true })
               }
-              battery={currentBatteryNum}
-              onBatteryChange={(pct) =>
-                setValue('batteryPercent', pct, { shouldDirty: true })
-              }
+              battery={tradeInCfg.toggles.showBatteryHealth ? currentBatteryNum : null}
+              onBatteryChange={(pct) => {
+                if (tradeInCfg.toggles.showBatteryHealth) {
+                  setValue('batteryPercent', pct, { shouldDirty: true });
+                }
+              }}
               batteryTrailingSlot={
+                tradeInCfg.toggles.showBatteryHealth ? (
                 <Controller
                   control={control}
                   name="batteryPercent"
@@ -1233,6 +1255,7 @@ export function TradeInCalculatorModal({
                     />
                   )}
                 />
+                ) : undefined
               }
             />
 

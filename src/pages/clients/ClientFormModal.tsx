@@ -83,7 +83,7 @@ export function ClientFormModal({
   const { isMobile } = useResponsive();
   const { canEditClientDiscount: allowDiscountEdit } = usePermissions(staff);
   const { config: moduleConfig, addOption } = useModuleConfig();
-  const clientsCfg = moduleConfig.clientsPreorders;
+  const clientsCfg = moduleConfig.clients;
 
   const visibleLeadSources = useMemo(
     () => getVisibleDictionaryLabels(clientsCfg.dictionaries.leadSources),
@@ -344,7 +344,7 @@ export function ClientFormModal({
                   data={sourceSelectData}
                   value={field.value || 'Магазин'}
                   onChange={(val) => field.onChange(val || 'Магазин')}
-                  onCreateOption={(newSrc) => addOption('clientsPreorders', 'leadSources', newSrc)}
+                  onCreateOption={(newSrc) => addOption('clients', 'leadSources', newSrc)}
                   error={errors.source?.message}
                   data-testid="client-source-select"
                 />
@@ -414,7 +414,7 @@ export function ClientFormModal({
                   setValue('tagsText', nextTags.join(', '), { shouldDirty: true })
                 }
                 onCreateOption={(newTag) =>
-                  addOption('clientsPreorders', 'clientTags', newTag)
+                  addOption('clients', 'clientTags', newTag)
                 }
                 data-testid="client-tags-chips"
               />

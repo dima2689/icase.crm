@@ -55,6 +55,7 @@ import { printByTemplateType } from '../../services/printing/printEngine';
 import { CrmErrorBoundary } from '../CrmErrorBoundary';
 import { useImeiHistory, useToggleSitePublication } from '../../api/stock';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { useModuleConfig } from '../../core/config';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   STOCK_STATUS_LABELS,
@@ -135,6 +136,7 @@ export function ImeiHistoryDrawer({
   const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
   const [printingKind, setPrintingKind] = useState<'label' | 'price_tag' | null>(null);
   const [priceTagModalOpen, setPriceTagModalOpen] = useState<boolean>(false);
+  const { sectionConfig: tradeInCfg } = useModuleConfig('tradeIn');
   const [avitoCardModalOpen, setAvitoCardModalOpen] = useState<boolean>(false);
 
   const handlePrint = async (kind: 'label' | 'price_tag') => {
@@ -858,7 +860,7 @@ export function ImeiHistoryDrawer({
                     </UnstyledButton>
                   )}
 
-                  {row.conditionKind === 'used' && (
+                  {row.conditionKind === 'used' && tradeInCfg.toggles.showAvitoGenerator && (
                     <UnstyledButton
                       type="button"
                       data-testid="open-avito-card-generator-btn"

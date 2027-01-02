@@ -70,6 +70,8 @@ import {
 } from '../../api/analytics';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { loadModuleConfig, useModuleConfig } from '../../core/config';
+import { SectionSettingsButton } from '../../core/ui';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -199,6 +201,8 @@ export function AnalyticsPage({
   const archivedIdsList = useMemo(() => Array.from(archivedIdsSet), [archivedIdsSet]);
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
+  const { config: moduleConfig } = useModuleConfig();
+  const analyticsCfg = moduleConfig.analytics;
   const showCost = perms.canViewCostPrice;
 
   const [activeTab, setActiveTab] = usePersistedState<AnalyticsTabKey>(
@@ -207,7 +211,7 @@ export function AnalyticsPage({
   );
   const [period, setPeriod] = usePersistedState<AnalyticsPeriod>(
     'crm_page_analytics_period',
-    '30d',
+    loadModuleConfig().analytics.logic.defaultPeriod,
   );
   const [customRange, setCustomRange] = usePersistedState<AnalyticsCustomDateRange>(
     'crm_page_analytics_custom_range',
@@ -325,7 +329,10 @@ export function AnalyticsPage({
     const grossMarginRub = kpis.marginRub;
     const acquiringFeeRub = operatingExpenses.acquiringFeeRub;
     const payrollRub = settings.includePayrollInPnl ? livePayroll.totals.totalPayout : 0;
-    const cashoutRub = settings.includeCashoutInPnl ? operatingExpenses.cashoutExpensesRub : 0;
+    const cashoutRub =
+      settings.includeCashoutInPnl && analyticsCfg.logic.deductExpensesFromNetProfit
+        ? operatingExpenses.cashoutExpensesRub
+        : 0;
     const fixedOpexRub = operatingExpenses.fixedOpexProratedRub;
     const totalOpexRub = acquiringFeeRub + payrollRub + cashoutRub + fixedOpexRub;
     const netProfitRub = Math.round((grossMarginRub - totalOpexRub) * 100) / 100;
@@ -348,6 +355,7 @@ export function AnalyticsPage({
     operatingExpenses,
     settings.includePayrollInPnl,
     settings.includeCashoutInPnl,
+    analyticsCfg.logic.deductExpensesFromNetProfit,
     livePayroll.totals.totalPayout,
   ]);
 
@@ -669,6 +677,7 @@ export function AnalyticsPage({
                     <RefreshCw size={15} />
                   </ActionIcon>
                 </Tooltip>
+                <SectionSettingsButton section="analytics" staff={staff} />
               </Group>
             </Group>
 
@@ -865,6 +874,7 @@ export function AnalyticsPage({
             {/* 2. Сетка главных KPI-карточек (с Δ% к прошлому периоду и планом выручки) */}
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
               {/* Карточка 1: Выручка */}
+              {analyticsCfg.toggles.showRevenueWidget && (
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
                 <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -896,34 +906,39 @@ export function AnalyticsPage({
                     {formatMoney(kpis.refundsTotal)}
                   </Text>
                 </Text>
-                {operatingExpenses.periodRevenueTargetRub > 0 && !isLoading && (
-                  <Box mt={8}>
-                    <Group justify="space-between" mb={3}>
-                      <Text size="10px" c="dimmed" fw={600}>
-                        План периода ({formatAxisRub(operatingExpenses.periodRevenueTargetRub)})
-                      </Text>
-                      <Text size="10px" fw={700} c="blue.7" className="tabular-nums">
-                        {(operatingExpenses.revenueTargetCompletionPct ?? 0).toFixed(0)}%
-                      </Text>
-                    </Group>
-                    <Progress
-                      size="xs"
-                      radius="xl"
-                      color={
-                        (operatingExpenses.revenueTargetCompletionPct ?? 0) >= 100
-                          ? 'teal'
-                          : 'blue'
-                      }
-                      value={Math.min(
-                        100,
-                        Math.max(2, operatingExpenses.revenueTargetCompletionPct ?? 0),
-                      )}
-                    />
-                  </Box>
-                )}
+                {(() => {
+                  const effectiveTarget =
+                    analyticsCfg.logic.monthlyRevenueTarget > 0
+                      ? analyticsCfg.logic.monthlyRevenueTarget
+                      : operatingExpenses.periodRevenueTargetRub;
+                  if (effectiveTarget <= 0 || isLoading) return null;
+                  const completionPct =
+                    effectiveTarget > 0 ? Math.round((kpis.revenue / effectiveTarget) * 100) : 0;
+                  return (
+                    <Box mt={8}>
+                      <Group justify="space-between" mb={3}>
+                        <Text size="10px" c="dimmed" fw={600}>
+                          План периода ({formatAxisRub(effectiveTarget)})
+                        </Text>
+                        <Text size="10px" fw={700} c="blue.7" className="tabular-nums">
+                          {completionPct.toFixed(0)}%
+                        </Text>
+                      </Group>
+                      <Progress
+                        size="xs"
+                        radius="xl"
+                        color={completionPct >= 100 ? 'teal' : 'blue'}
+                        value={Math.min(100, Math.max(2, completionPct))}
+                      />
+                    </Box>
+                  );
+                })()}
               </Paper>
 
+              )}
+
               {/* Карточка 2: Валовая маржа */}
+              {analyticsCfg.toggles.showMarginWidget && (
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
                 <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -975,7 +990,10 @@ export function AnalyticsPage({
                 </Text>
               </Paper>
 
+              )}
+
               {/* Карточка 3: Продажи и честный средний чек */}
+              {analyticsCfg.toggles.showTopSalesWidget && (
               <Paper p="md" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
                 <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
                   <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -1006,7 +1024,10 @@ export function AnalyticsPage({
                 </Text>
               </Paper>
 
+              )}
+
               {/* Карточка 4: Залежавшийся товар (настраиваемый порог дней) */}
+              {analyticsCfg.toggles.showStockValueWidget && (
               <UnstyledButton
                 onClick={() => onNavigateToDeadStock(locationId)}
                 aria-label="Перейти к залежавшимся товарам на складе"
@@ -1067,6 +1088,7 @@ export function AnalyticsPage({
                   </Group>
                 </Paper>
               </UnstyledButton>
+              )}
             </SimpleGrid>
 
             {/* Контроль позиций с 0 ₽ себестоимости в чеке */}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SafeModal } from '../../core/ui';
+import { CreatableSelect, DynamicCustomFields, SafeModal } from '../../core/ui';
+import { appendCustomFieldsToText, getVisibleDictionaryLabels, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import {
   Alert,
   Badge,
@@ -134,6 +135,15 @@ export function QuickPreorderModal({
     onDropdownClose: () => clientCombobox.resetSelectedOption(),
   });
 
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const preordersCfg = moduleConfig.preorders;
+  const effectiveRequireShift = requireShift && moduleConfig.shifts.logic.blockSalesWithoutOpenShift;
+  const visibleLeadSources = useMemo(
+    () => getVisibleDictionaryLabels(preordersCfg.dictionaries.leadSources),
+    [preordersCfg.dictionaries.leadSources],
+  );
+  const [leadSource, setLeadSource] = useState('');
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
   const [isFullDepositMode, setIsFullDepositMode] = useState(false);
   const [etaChip, setEtaChip] = useState<'tomorrow' | '2_3_days' | 'week' | null>('2_3_days');
   const userToggledPrintRef = useRef(false);
@@ -189,6 +199,8 @@ export function QuickPreorderModal({
     userToggledPrintRef.current = false;
     setIsFullDepositMode(false);
     setEtaChip('2_3_days');
+    setLeadSource('');
+    setCustomFieldValues({});
 
     const seedName = (initialModel?.name || initialQuery || '').trim();
     const detectedMem =
@@ -395,7 +407,7 @@ export function QuickPreorderModal({
   };
 
   const shiftRequiredForDeposit =
-    depositKopeks > 0 && !currentShift && (requireShift || watchedDepositMethod === 'cash');
+    depositKopeks > 0 && !currentShift && (effectiveRequireShift || watchedDepositMethod === 'cash');
 
   const composedPreviewName = useMemo(
     () => composePreorderModelTitle(watchedModelName || 'Модель не выбрана', watchedMemory, watchedColor),
@@ -405,10 +417,19 @@ export function QuickPreorderModal({
   const onSubmit = async (values: QuickPreorderFormValues) => {
     if (createPreorderMutation.isPending) return;
 
+    if (preordersCfg.logic.requirePrepaymentOnCreate && toKopeks(values.deposit) <= 0) {
+      notifications.show({
+        color: 'orange',
+        title: 'Требуется предоплата',
+        message: 'По настройкам раздела «Предзаказы» необходимо указать сумму предоплаты больше 0 ₽',
+      });
+      return;
+    }
+
     if (
       toKopeks(values.deposit) > 0 &&
       !currentShift &&
-      (requireShift || values.depositMethod === 'cash')
+      (effectiveRequireShift || values.depositMethod === 'cash')
     ) {
       notifications.show({
         color: 'red',
@@ -432,8 +453,20 @@ export function QuickPreorderModal({
         customerPhone: values.customerPhone,
         deposit: values.deposit,
         depositMethod: values.depositMethod,
-        dueDate: values.dueDate || null,
-        comment: values.comment,
+        dueDate: preordersCfg.toggles.showExpectedDate ? values.dueDate || null : null,
+        comment: (() => {
+          const baseParts: string[] = [];
+          if (preordersCfg.toggles.showSupplierNote && values.comment.trim()) {
+            baseParts.push(values.comment.trim());
+          }
+          if (preordersCfg.toggles.showLeadSource && leadSource.trim()) {
+            baseParts.push(`[Источник: ${leadSource.trim()}]`);
+          }
+          const baseStr = baseParts.join(' ');
+          return preordersCfg.toggles.showCustomFields
+            ? appendCustomFieldsToText(baseStr, preordersCfg.customFields, customFieldValues)
+            : baseStr;
+        })(),
       });
 
       notifications.show({
@@ -845,6 +878,7 @@ export function QuickPreorderModal({
           </Paper>
 
           {/* 3. ПРЕДОПЛАТА В 1 КАСАНИЕ */}
+          {(preordersCfg.toggles.showPrepayment || preordersCfg.logic.requirePrepaymentOnCreate) && (
           <Paper p="sm" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
             <Stack gap="xs">
               <Text size="xs" fw={700} c="dark.7">
@@ -1029,13 +1063,20 @@ export function QuickPreorderModal({
             </Stack>
           </Paper>
 
+          )}
+
           {/* 4. СРОК И КОММЕНТАРИЙ */}
+          {(preordersCfg.toggles.showExpectedDate ||
+            preordersCfg.toggles.showSupplierNote ||
+            preordersCfg.toggles.showLeadSource ||
+            (preordersCfg.toggles.showCustomFields && preordersCfg.customFields.length > 0)) && (
           <Paper p="sm" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
             <Stack gap="xs">
               <Group justify="space-between" align="center" gap="xs" wrap="wrap">
                 <Text size="xs" fw={700} c="dark.7">
                   4. Ориентировочный срок и комментарий
                 </Text>
+                {preordersCfg.toggles.showExpectedDate && (
                 <Group gap={4} wrap="wrap">
                   <Button
                     type="button"
@@ -1068,29 +1109,56 @@ export function QuickPreorderModal({
                     Неделя
                   </Button>
                 </Group>
+                )}
               </Group>
 
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
-                <TextInput
-                  size="xs"
-                  type="date"
-                  label="Ожидаемая дата поставки"
-                  value={watchedDueDate}
-                  onChange={(e) => {
-                    setEtaChip(null);
-                    setValue('dueDate', e.currentTarget.value, { shouldDirty: true });
-                  }}
-                />
-                <TextInput
-                  size="xs"
-                  label="Комментарий"
-                  placeholder="SIM + eSIM, позвонить после 18:00…"
-                  {...register('comment')}
-                  error={errors.comment?.message}
-                />
+                {preordersCfg.toggles.showExpectedDate && (
+                  <TextInput
+                    size="xs"
+                    type="date"
+                    label="Ожидаемая дата поставки"
+                    value={watchedDueDate}
+                    onChange={(e) => {
+                      setEtaChip(null);
+                      setValue('dueDate', e.currentTarget.value, { shouldDirty: true });
+                    }}
+                  />
+                )}
+                {preordersCfg.toggles.showSupplierNote && (
+                  <TextInput
+                    size="xs"
+                    label="Комментарий / заметка поставщику"
+                    placeholder="SIM + eSIM, позвонить после 18:00…"
+                    {...register('comment')}
+                    error={errors.comment?.message}
+                  />
+                )}
+                {preordersCfg.toggles.showLeadSource && (
+                  <CreatableSelect
+                    size="xs"
+                    label="Источник обращения"
+                    clearable
+                    placeholder="Авито, Сайт, ТЦ Союз…"
+                    data={visibleLeadSources}
+                    value={leadSource}
+                    onChange={(val) => setLeadSource(val ?? '')}
+                    onCreateOption={(newSrc) => addOption('preorders', 'leadSources', newSrc)}
+                    data-testid="preorder-lead-source-select"
+                  />
+                )}
               </SimpleGrid>
+
+              {preordersCfg.toggles.showCustomFields && preordersCfg.customFields.length > 0 && (
+                <DynamicCustomFields
+                  fields={preordersCfg.customFields}
+                  values={customFieldValues}
+                  onChange={setCustomFieldValues}
+                />
+              )}
             </Stack>
           </Paper>
+          )}
 
           {/* 5. ФУТЕР */}
           <Box className="crm-sticky-modal-footer">

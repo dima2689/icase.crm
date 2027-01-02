@@ -1,4 +1,7 @@
 import { usePermissions } from '../../auth/permissions';
+import { MessengerActionMenu } from '../../components/MessengerActionMenu';
+import { useModuleConfig } from '../../core/config';
+import { SectionSettingsButton } from '../../core/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionIcon,
@@ -111,6 +114,7 @@ export function ClientsPage({
   onConsumePendingOpenClientId,
 }: ClientsPageProps) {
   const { isMobile } = useResponsive();
+  const { sectionConfig: clientsCfg } = useModuleConfig('clients');
   const [searchInput, setSearchInput] = usePersistedState<string>('crm_page_clients_search', '');
   const [debouncedSearch] = useDebouncedValue(searchInput, 200);
   const lastWarnedEidRef = useRef<string>('');
@@ -351,62 +355,79 @@ export function ClientsPage({
                   </Tooltip>
                 )}
               </CopyButton>
-            </Group>
-          );
-        },
-      },
-      {
-        id: 'activityCounters',
-        accessorFn: (r) => r.purchasesCount + r.repairsCount,
-        header: 'Покупок / Ремонтов',
-        size: 170,
-        Cell: ({ row }) => {
-          const c = row.original;
-          return (
-            <Group gap={6} wrap="wrap">
-              <Badge
-                size="sm"
-                variant={c.purchasesCount > 0 ? 'light' : 'outline'}
-                color={c.purchasesCount > 0 ? 'blue' : 'gray'}
-                className="tabular-nums"
-              >
-                Покупок: {c.purchasesCount}
-              </Badge>
-              <Badge
-                size="sm"
-                variant={c.repairsCount > 0 ? 'light' : 'outline'}
-                color={c.repairsCount > 0 ? 'indigo' : 'gray'}
-                className="tabular-nums"
-              >
-                Ремонтов: {c.repairsCount}
-              </Badge>
-              {c.tradeInCount > 0 && (
-                <Badge size="xs" variant="light" color="teal" className="tabular-nums">
-                  Trade-In: {c.tradeInCount}
-                </Badge>
+              {clientsCfg.toggles.showQuickMessengers && (
+                <Box onClick={(e) => e.stopPropagation()}>
+                  <MessengerActionMenu phone={c.phone} variables={{ clientName: c.name }} />
+                </Box>
               )}
             </Group>
           );
         },
       },
-      {
-        accessorKey: 'totalPurchasesAmount',
-        header: 'Сумма покупок',
-        size: 145,
-        Cell: ({ row }) => {
-          const amt = row.original.totalPurchasesAmount;
-          return (
-            <Text
-              size="sm"
-              fw={amt > 0 ? 700 : 500}
-              c={amt > 0 ? 'dark.9' : 'dimmed'}
-              className="tabular-nums"
-            >
-              {formatMoney(amt)}
-            </Text>
-          );
-        },
-      },
+      ...((clientsCfg.toggles.showPurchaseHistoryCol || clientsCfg.toggles.showRepairsHistoryCol)
+        ? [
+            {
+              id: 'activityCounters',
+              accessorFn: (r: ClientRecord) => r.purchasesCount + r.repairsCount,
+              header: 'Покупок / Ремонтов',
+              size: 170,
+              Cell: ({ row }: { row: { original: ClientRecord } }) => {
+                const c = row.original;
+                return (
+                  <Group gap={6} wrap="wrap">
+                    {clientsCfg.toggles.showPurchaseHistoryCol && (
+                      <Badge
+                        size="sm"
+                        variant={c.purchasesCount > 0 ? 'light' : 'outline'}
+                        color={c.purchasesCount > 0 ? 'blue' : 'gray'}
+                        className="tabular-nums"
+                      >
+                        Покупок: {c.purchasesCount}
+                      </Badge>
+                    )}
+                    {clientsCfg.toggles.showRepairsHistoryCol && (
+                      <Badge
+                        size="sm"
+                        variant={c.repairsCount > 0 ? 'light' : 'outline'}
+                        color={c.repairsCount > 0 ? 'indigo' : 'gray'}
+                        className="tabular-nums"
+                      >
+                        Ремонтов: {c.repairsCount}
+                      </Badge>
+                    )}
+                    {c.tradeInCount > 0 && (
+                      <Badge size="xs" variant="light" color="teal" className="tabular-nums">
+                        Trade-In: {c.tradeInCount}
+                      </Badge>
+                    )}
+                  </Group>
+                );
+              },
+            } as MRT_ColumnDef<ClientRecord>,
+          ]
+        : []),
+      ...(clientsCfg.toggles.showTotalSpentCol
+        ? [
+            {
+              accessorKey: 'totalPurchasesAmount',
+              header: 'Сумма покупок',
+              size: 145,
+              Cell: ({ row }: { row: { original: ClientRecord } }) => {
+                const amt = row.original.totalPurchasesAmount;
+                return (
+                  <Text
+                    size="sm"
+                    fw={amt > 0 ? 700 : 500}
+                    c={amt > 0 ? 'dark.9' : 'dimmed'}
+                    className="tabular-nums"
+                  >
+                    {formatMoney(amt)}
+                  </Text>
+                );
+              },
+            } as MRT_ColumnDef<ClientRecord>,
+          ]
+        : []),
       {
         accessorKey: 'lastVisitAt',
         header: 'Последний визит',
@@ -451,7 +472,13 @@ export function ClientsPage({
         },
       },
     ],
-    [searchedWithMatches.matchedCodeById],
+    [
+      searchedWithMatches.matchedCodeById,
+      clientsCfg.toggles.showQuickMessengers,
+      clientsCfg.toggles.showPurchaseHistoryCol,
+      clientsCfg.toggles.showRepairsHistoryCol,
+      clientsCfg.toggles.showTotalSpentCol,
+    ],
   );
 
   const mobileHiddenClientCols = useMemo(
@@ -524,6 +551,7 @@ export function ClientsPage({
           </Box>
 
           <Group gap="xs" wrap="nowrap" style={{ width: isMobile ? '100%' : 'auto' }}>
+            <SectionSettingsButton section="clients" staff={staff} />
             <Tooltip label="Обновить базу клиентов" withArrow>
               <ActionIcon
                 variant="default"

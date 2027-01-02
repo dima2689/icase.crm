@@ -26,6 +26,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { StockRow } from '../../api/types';
+import { useModuleConfig } from '../../core/config';
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
@@ -82,6 +83,10 @@ export function AvitoCardGeneratorModal({
   onSendToTelegram,
 }: AvitoCardGeneratorModalProps) {
   const { isMobile } = useResponsive();
+  const { sectionConfig: tradeInCfg } = useModuleConfig('tradeIn');
+  const resolvedFooterText = (tradeInCfg.logic.avitoDefaultFooterText || storeAddressLabel)
+    .replace(/\u0440\u0430\u0441\u0441\u0440\u043e\u0447\u043a[\u0430-\u044f\u0451]*/giu, '')
+    .trim();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [format, setFormat] = useState<AvitoCardFormat>('avito_4_3');
@@ -282,7 +287,7 @@ export function AvitoCardGeneratorModal({
       showDataTransfer,
       showAddress,
       showBatteryBadge,
-      addressText: storeAddressLabel,
+      addressText: resolvedFooterText || storeAddressLabel,
     });
   }, [
     opened,
@@ -297,6 +302,7 @@ export function AvitoCardGeneratorModal({
     showDataTransfer,
     showAddress,
     showBatteryBadge,
+    resolvedFooterText,
     storeAddressLabel,
   ]);
 
