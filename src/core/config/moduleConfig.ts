@@ -282,6 +282,7 @@ export const PosLogicSchema = z.object({
   autoPrintAfterSale: z.boolean().default(false),
   requireCustomerOnSale: z.boolean().default(false),
   maxSellerDiscountPct: z.number().min(0).max(100).default(0),
+  hideOutOfStockInCatalog: z.boolean().default(true),
 });
 export type PosLogicConfig = z.infer<typeof PosLogicSchema>;
 
@@ -302,6 +303,7 @@ export const PosSectionConfigSchema = z.object({
     autoPrintAfterSale: false,
     requireCustomerOnSale: false,
     maxSellerDiscountPct: 0,
+    hideOutOfStockInCatalog: true,
   })),
   dictionaries: z.object({
     quickServices: z.array(PricedDictionaryItemSchema),
@@ -707,6 +709,7 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         autoPrintAfterSale: false,
         requireCustomerOnSale: false,
         maxSellerDiscountPct: 0,
+        hideOutOfStockInCatalog: true,
       },
       dictionaries: {
         quickServices: [
@@ -1294,6 +1297,10 @@ function normalizePosLogic(raw: unknown, fallback: PosLogicConfig): PosLogicConf
       raw.maxSellerDiscountPct <= 100
         ? Math.round(raw.maxSellerDiscountPct)
         : fallback.maxSellerDiscountPct,
+    hideOutOfStockInCatalog:
+      typeof raw.hideOutOfStockInCatalog === 'boolean'
+        ? raw.hideOutOfStockInCatalog
+        : fallback.hideOutOfStockInCatalog,
   };
 }
 

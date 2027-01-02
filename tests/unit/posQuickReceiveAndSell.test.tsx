@@ -415,7 +415,8 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('Apple iPhone 16 128GB Black')).toBeTruthy();
+    await screen.findByTestId('pos-open-quick-receive-btn');
+    expect(screen.queryByText('Apple iPhone 16 128GB Black')).toBeNull();
 
     // Кассир пробивает (сканирует в поле поиска + Enter) IMEI нового телефона, которого ещё нет на складе
     const searchInput = screen.getByPlaceholderText('Модель, штрихкод или IMEI…');
@@ -487,6 +488,15 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
       </QueryClientProvider>,
     );
 
+    // Без поискового запроса карточки с 0 шт. НЕ захламляют витрину кассы
+    const searchInputInitial = await screen.findByPlaceholderText('Модель, штрихкод или IMEI…');
+    expect(screen.queryByText('Apple iPhone 16 128GB Black')).toBeNull();
+
+    // При конкретном поиске появляется аккуратный блок «Найдено в каталоге (нет на остатке точки)»
+    fireEvent.change(searchInputInitial, { target: { value: 'iPhone 16' } });
+    fireEvent.keyDown(searchInputInitial, { key: 'Enter', code: 'Enter' });
+
+    expect(await screen.findByTestId('pos-search-out-of-stock-panel')).toBeTruthy();
     const cardTitle = await screen.findByText('Apple iPhone 16 128GB Black');
     fireEvent.click(cardTitle);
 
@@ -630,10 +640,12 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('Apple iPhone 16 128GB Black')).toBeTruthy();
+    // Товар лежит на другом складе (0 шт. на кассе) — витрина кассы не захламлена 0-остатками
+    const openReceiveBtn = await screen.findByTestId('pos-open-quick-receive-btn');
+    expect(screen.queryByText('Apple iPhone 16 128GB Black')).toBeNull();
 
     // Открываем быструю приёмку по кнопке «+ Приёмка» в тулбаре кассы
-    fireEvent.click(screen.getByTestId('pos-open-quick-receive-btn'));
+    fireEvent.click(openReceiveBtn);
     const codeInput = (await screen.findByTestId('pos-quick-receive-code-input')) as HTMLInputElement;
 
     // Попытка скана 32-значного EID (eSIM) отклоняется с предупреждением
@@ -694,7 +706,10 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
       </QueryClientProvider>,
     );
 
-    // Кликаем карточку «Apple iPhone 16 128GB Black» (0 шт.), но меняем чипс памяти на 256GB и цвет на White
+    // Находим карточку «Apple iPhone 16 128GB Black» (0 шт.) через поиск в кассе и меняем память на 256GB и цвет на Белый
+    const searchInput5 = await screen.findByPlaceholderText('Модель, штрихкод или IMEI…');
+    fireEvent.change(searchInput5, { target: { value: 'iPhone 16' } });
+    fireEvent.keyDown(searchInput5, { key: 'Enter', code: 'Enter' });
     const cardTitle = await screen.findByText('Apple iPhone 16 128GB Black');
     fireEvent.click(cardTitle);
 

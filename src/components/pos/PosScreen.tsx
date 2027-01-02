@@ -941,8 +941,11 @@ export function PosScreen({
     const countsByPrimary = new Map<string, number>();
     let totalCount = 0;
 
+    const hideZeroStock = posCfg.logic.hideOutOfStockInCatalog !== false;
+
     for (const it of catalogItems) {
       if (it.kind !== 'product') continue;
+      const rawUnits = Math.max(0, Number(it.availableQty) || 0);
       const cid = String(it.categoryId ?? '').trim();
       const cname = normalizeCatalogCategoryLabel(it.categoryName);
       if (cid && cname) {
@@ -960,7 +963,8 @@ export function PosScreen({
       }
 
       if (quickFilter !== 'all' && it.filterGroup !== quickFilter) continue;
-      const units = Math.max(1, it.availableQty ?? 1);
+      if (hideZeroStock && rawUnits <= 0) continue;
+      const units = hideZeroStock ? rawUnits : Math.max(1, rawUnits);
       totalCount += units;
       if (cid) {
         const pId = primaryByMember.get(cid) ?? cid;
@@ -989,7 +993,7 @@ export function PosScreen({
       memberIdsByPrimary,
       primaryByMember,
     };
-  }, [catalogItems, quickFilter, selectedCategory]);
+  }, [catalogItems, quickFilter, selectedCategory, posCfg.logic.hideOutOfStockInCatalog]);
 
   const posCategoryOptions = posCategoryModel.options;
 
@@ -1006,6 +1010,8 @@ export function PosScreen({
   }, [posCategoryModel.primaryByMember, posCategoryOptions, selectedCategory, setSelectedCategory]);
 
   const catalogSearchOutcome = useMemo(() => {
+    const hideZeroStock = posCfg.logic.hideOutOfStockInCatalog !== false;
+    const hasActiveQuery = effectiveCatalogSearchQuery.trim().length >= 2;
     const outcome = searchCatalogEntriesWithHint(catalogItems, catalogFuse, effectiveCatalogSearchQuery);
     const byTab =
       quickFilter === 'all'
@@ -1022,13 +1028,56 @@ export function PosScreen({
             const itemCid = String(item.categoryId ?? '');
             return activeCatSet ? activeCatSet.has(itemCid) : itemCid === String(selectedCategory);
           });
+
+    if (!hideZeroStock) {
+      return {
+        items: filtered,
+        outOfStockMatches: [] as CatalogItem[],
+        correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
+      };
+    }
+
+    const inStockItems: CatalogItem[] = [];
+    const zeroStockItems: CatalogItem[] = [];
+    for (const item of filtered) {
+      const inCart =
+        item.kind === 'product'
+          ? cartQtyMaps.byProduct.get(item.productId ?? '') ?? 0
+          : 0;
+      if (item.kind === 'service' || item.availableQty > 0 || inCart > 0) {
+        inStockItems.push(item);
+      } else if (hasActiveQuery) {
+        zeroStockItems.push(item);
+      }
+    }
+
+    // Если при поиске выбран узкий фильтр, но ничего не нашлось, подхватываем 0-остатки из общей базы поиска
+    const fallbackZeroMatches =
+      hasActiveQuery && zeroStockItems.length === 0
+        ? outcome.items.filter((it) => it.kind === 'product' && it.availableQty <= 0)
+        : zeroStockItems;
+
     return {
-      items: filtered,
-      correctedQuery: filtered.length > 0 ? outcome.correctedQuery : null,
+      items: inStockItems,
+      outOfStockMatches: fallbackZeroMatches.slice(0, 8),
+      correctedQuery:
+        inStockItems.length > 0 || fallbackZeroMatches.length > 0
+          ? outcome.correctedQuery
+          : null,
     };
-  }, [catalogItems, catalogFuse, effectiveCatalogSearchQuery, quickFilter, selectedCategory, posCategoryModel.memberIdsByPrimary]);
+  }, [
+    catalogItems,
+    catalogFuse,
+    effectiveCatalogSearchQuery,
+    quickFilter,
+    selectedCategory,
+    posCategoryModel.memberIdsByPrimary,
+    posCfg.logic.hideOutOfStockInCatalog,
+    cartQtyMaps.byProduct,
+  ]);
 
   const visibleCatalog = catalogSearchOutcome.items;
+  const outOfStockSearchMatches = catalogSearchOutcome.outOfStockMatches;
   const correctedSearchQuery = catalogSearchOutcome.correctedQuery;
 
   const [renderedCatalogLimit, setRenderedCatalogLimit] = useState<number>(POS_CATALOG_PAGE_STEP);
@@ -3940,8 +3989,13 @@ export function PosScreen({
                   </Paper>
                 ))}
               </SimpleGrid>
-            ) : visibleCatalog.length === 0 ? (
-              <Paper p="xl">
+            ) : visibleCatalog.length === 0 && outOfStockSearchMatches.length === 0 ? (
+              <Paper
+                p="xl"
+                radius="md"
+                withBorder
+                style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+              >
                 <Stack align="center" gap="xs" py="md">
                   <PackageOpen size={36} color="#94A3B8" />
                   <Text fw={600} size="sm" ta="center">
@@ -4025,6 +4079,7 @@ export function PosScreen({
               </Paper>
             ) : (
               <>
+              {visibleCatalog.length > 0 && (
               <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="xs">
                 {renderedCatalog.map((item) => {
                   const freeUnitsCount =
@@ -4219,6 +4274,7 @@ export function PosScreen({
                   );
                 })}
               </SimpleGrid>
+              )}
               {visibleCatalog.length > renderedCatalog.length && (
                 <Group justify="center" mt="sm" mb="xs">
                   <Button
@@ -4235,6 +4291,144 @@ export function PosScreen({
                     Показать ещё ({renderedCatalog.length} из {visibleCatalog.length})
                   </Button>
                 </Group>
+              )}
+
+              {outOfStockSearchMatches.length > 0 && (
+                <Paper
+                  p="md"
+                  mt={visibleCatalog.length > 0 ? 'sm' : 0}
+                  radius="md"
+                  withBorder
+                  data-testid="pos-search-out-of-stock-panel"
+                  style={{
+                    borderColor: '#99F6E4',
+                    background: 'linear-gradient(180deg, #F0FDFA 0%, #FFFFFF 100%)',
+                  }}
+                >
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                      <Group gap="xs" align="center" wrap="nowrap">
+                        <PackagePlus size={18} color="#0D9488" style={{ flexShrink: 0 }} />
+                        <Box>
+                          <Group gap={6} align="center" wrap="wrap">
+                            <Text size="sm" fw={700} c="#0F172A">
+                              Найдено в каталоге (нет на остатке точки)
+                            </Text>
+                            <Badge size="xs" color="teal" variant="light" className="tabular-nums">
+                              {outOfStockSearchMatches.length} мод.
+                            </Badge>
+                          </Group>
+                          <Text size="11px" c="dimmed">
+                            Выберите карточку, чтобы мгновенно оприходовать экземпляр на точку и сразу добавить в чек
+                          </Text>
+                        </Box>
+                      </Group>
+
+                      {canReceiveStock && searchQuery.trim() && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="subtle"
+                          color="teal"
+                          leftSection={<Plus size={13} />}
+                          onClick={() =>
+                            openPosQuickReceive({
+                              searchQuery: searchQuery.trim(),
+                            })
+                          }
+                        >
+                          Новая модель «{searchQuery.trim()}»
+                        </Button>
+                      )}
+                    </Group>
+
+                    <Stack gap={6}>
+                      {outOfStockSearchMatches.map((item) => (
+                        <Paper
+                          key={`oos-${item.key}`}
+                          px="sm"
+                          py={8}
+                          radius="md"
+                          withBorder
+                          data-testid={`pos-search-oos-item-${item.productId ?? item.key}`}
+                          style={{
+                            borderColor: '#E2E8F0',
+                            backgroundColor: '#FFFFFF',
+                            cursor: canReceiveStock ? 'pointer' : 'default',
+                          }}
+                          onClick={() => {
+                            if (canReceiveStock) {
+                              openPosQuickReceive({ catalogItem: item });
+                            }
+                          }}
+                        >
+                          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                            <Box style={{ minWidth: 0, flex: '1 1 220px' }}>
+                              <Group gap={6} align="center" wrap="wrap">
+                                <Badge
+                                  size="xs"
+                                  variant="light"
+                                  color={item.conditionLabel === 'Б/У' ? 'orange' : 'blue'}
+                                >
+                                  {item.conditionLabel}
+                                </Badge>
+                                <Text size="sm" fw={600} lineClamp={1}>
+                                  {item.name}
+                                </Text>
+                              </Group>
+                              <Text size="11px" c="dimmed" className="tabular-nums">
+                                {item.categoryName || 'Каталог'} · Нет в наличии (0 шт.)
+                                {item.price > 0 ? ` · Цена в базе: ${formatMoney(item.price)}` : ''}
+                              </Text>
+                            </Box>
+
+                            <Group
+                              gap={6}
+                              wrap="nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {canReceiveStock && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  color="teal"
+                                  data-testid="pos-card-quick-receive-btn"
+                                  leftSection={<PackagePlus size={14} />}
+                                  onClick={() => openPosQuickReceive({ catalogItem: item })}
+                                >
+                                  Принять и в чек
+                                </Button>
+                              )}
+                              {posCfg.toggles.showPreorderBtn && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="default"
+                                  color="blue"
+                                  leftSection={<CalendarCheck size={13} />}
+                                  onClick={() =>
+                                    openQuickPreorderModal({
+                                      model: {
+                                        productId: item.productId,
+                                        name: item.name,
+                                        memory: item.memory,
+                                        color: item.color,
+                                        price: item.price > 0 ? item.price : undefined,
+                                      },
+                                      price: item.price > 0 ? item.price : undefined,
+                                    })
+                                  }
+                                >
+                                  Предзаказ
+                                </Button>
+                              )}
+                            </Group>
+                          </Group>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  </Stack>
+                </Paper>
               )}
               </>
             )}

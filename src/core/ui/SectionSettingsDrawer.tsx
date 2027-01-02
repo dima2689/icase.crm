@@ -1328,6 +1328,27 @@ export function SectionSettingsDrawer({
                   <Group justify="space-between" wrap="nowrap" gap="sm">
                     <Box style={{ flex: 1 }}>
                       <Text size="xs" fw={600}>
+                        Скрывать товары с 0 шт. из витрины кассы
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        В кассе видны только позиции в наличии; отсутствующие модели находятся через поиск с кнопкой приёмки.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.pos.logic.hideOutOfStockInCatalog}
+                      data-testid="section-logic-pos-hideOutOfStockInCatalog"
+                      onChange={(e) =>
+                        setLogic('pos', { hideOutOfStockInCatalog: e.currentTarget.checked })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
                         Требовать телефон клиента при продаже
                       </Text>
                       <Text size="11px" c="dimmed">
