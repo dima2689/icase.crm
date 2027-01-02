@@ -16,6 +16,7 @@ export function centerAccess(staff: StaffProfile, point: StorePoint) {
     checkout: orders && p.canAccessSection('pos'),
     shifts: open && p.canAccessSection('shifts') && p.canManageShifts,
     diagnostics: open && p.canManageSettings,
+    site: open && p.isOwner && p.canManageSettings,
   };
 }
 
@@ -27,8 +28,17 @@ export interface Suggestion {
   title: string;
 }
 
+export function taskPrefix(point: string, actor: string) {
+  return ['center', point, actor].map(encodeURIComponent).join(':') + ':';
+}
+
+export function isQueuedSale(item: { kind: string; payload: Record<string, unknown> }) {
+  const operation = item.kind === 'supabase_rpc' ? String(item.payload.rpcName ?? '') : item.kind;
+  return /(^|_)(sale|checkout|preorder)(_|$)/.test(operation);
+}
+
 export function taskKey(point: string, actor: string, s: Suggestion) {
-  return ['center', point, actor, s.source, s.id, s.action].map(encodeURIComponent).join(':');
+  return taskPrefix(point, actor) + [s.source, s.id, s.action].map(encodeURIComponent).join(':');
 }
 
 export function dayKey(date = new Date()) {

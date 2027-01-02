@@ -17,6 +17,18 @@ const document = z.object({ id, num: id, po_id: id.nullable(), supplier_id: id.n
 const debt = z.object({ id, doc_id: id, amount: money });
 const payment = z.object({ debt_id: id, amount: money, cancelled_at: id.nullable() });
 
+function groupBy<T>(rows: T[], key: (row: T) => string | null) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    if (!id) continue;
+    const group = groups.get(id);
+    if (group) group.push(row);
+    else groups.set(id, [row]);
+  }
+  return groups;
+}
+
 export async function readPurchases(warehouse: string, today: string) {
   if (!warehouse) throw new Error('Нет склада');
   const [headers, receipts, returns, vendors] = await Promise.all([
@@ -46,21 +58,22 @@ export async function readPurchases(warehouse: string, today: string) {
   const payments = await documentGroups(debts.map(d => String(d.id)), ids => documentPages('fin_ops', (a, b) =>
     supabase.from('fin_ops').select('id,debt_id,amount,cancelled_at').in('debt_id', ids)
       .order('id').range(a, b)));
-  const paid = payments.map(op => payment.parse(op));
+  const paid = groupBy(payments.map(op => payment.parse(op)), op => op.debt_id);
   const vendorMap = new Map(vendors.map(v => {
     const row = supplier.parse(v);
     return [row.id, { ...row, stale: !row.price_updated_at ||
       dayKey(new Date(row.price_updated_at)) < daysAgo(today, 30) }] as const;
   }));
-  const items = lines.map(l => line.parse(l));
-  const balances = debts.map(d => debt.parse(d)).map(d => ({
-    ...d, left: remainingDebt(d.amount, paid.filter(op => op.debt_id === d.id)),
-  }));
-  const incoming = docs.map(d => ({ ...d, debts: balances.filter(b => b.doc_id === d.id) }));
+  const items = groupBy(lines.map(l => line.parse(l)), l => l.po_id);
+  const balances = groupBy(debts.map(d => debt.parse(d)).map(d => ({
+    ...d, left: remainingDebt(d.amount, paid.get(d.id) ?? []),
+  })), d => d.doc_id);
+  const incoming = docs.map(d => ({ ...d, debts: balances.get(d.id) ?? [] }));
+  const receiptsByOrder = groupBy(incoming, d => d.po_id);
   const list = orders.map(o => {
-    const rows = items.filter(l => l.po_id === o.id);
+    const rows = items.get(o.id) ?? [];
     const totals = purchaseTotals(rows);
-    return { ...o, rows, totals, docs: incoming.filter(d => d.po_id === o.id),
+    return { ...o, rows, totals, docs: receiptsByOrder.get(o.id) ?? [],
       late: !!o.expected_date && o.expected_date < today && ['sent', 'partial'].includes(o.status),
       mismatch: totals.discrepancy || (o.status === 'done' && totals.outstanding > 0) };
   }).sort((a, b) => Number(b.late) - Number(a.late) || (a.expected_date || '9999').localeCompare(b.expected_date || '9999'));

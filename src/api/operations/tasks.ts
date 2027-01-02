@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { supabase } from '../client';
 import { documentPages } from '../documentPages';
-import { taskKey, type Suggestion } from '../../services/operations/queues';
+import { taskKey, taskPrefix, type Suggestion } from '../../services/operations/queues';
 
 const task = z.object({
   id: z.string().min(1), point_id: z.string(), assignee: z.string(), title: z.string(),
@@ -14,9 +14,11 @@ export type TaskWrite = { suggestion: Suggestion; due: string } |
   { task: CenterTask; status: 'done' | 'cancelled' };
 
 export async function readTasks(point: string, actor: string) {
+  const prefix = taskPrefix(point, actor);
   const rows = await documentPages('tasks', (a, b) => supabase.from('tasks').select(fields)
-    .eq('point_id', point).eq('assignee', actor).order('id').range(a, b));
-  return rows.map(row => task.parse(row)).filter(t => t.point_id === point && t.assignee === actor)
+    .eq('point_id', point).eq('assignee', actor).like('auto_key', prefix + '%').order('id').range(a, b));
+  return rows.filter(row => row.point_id === point && row.assignee === actor && String(row.auto_key).startsWith(prefix))
+    .map(row => task.parse(row))
     .sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
 }
 
@@ -37,12 +39,13 @@ export async function writeTask(point: string, actor: string, command: TaskWrite
     }
   } else {
     const { task: current, status } = command;
-    if (current.status !== 'open' || current.assignee !== actor || current.point_id !== point) {
+    if (!current.auto_key?.startsWith(taskPrefix(point, actor)) || current.status !== 'open' || current.assignee !== actor || current.point_id !== point) {
       throw new Error('Задача изменилась');
     }
     const { data, error } = await supabase.from('tasks')
       .update({ status, done_at: new Date().toISOString(), done_by: actor })
-      .eq('id', current.id).eq('point_id', point).eq('assignee', actor).eq('status', 'open')
+      .eq('id', current.id).eq('auto_key', current.auto_key)
+      .eq('point_id', point).eq('assignee', actor).eq('status', 'open')
       .select(fields).single();
     if (!error) {
       const row = task.parse(data);

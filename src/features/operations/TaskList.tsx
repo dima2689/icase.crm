@@ -1,4 +1,7 @@
 import { useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { Alert, Badge, Button, Checkbox, Group, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { readTasks, writeTask, type TaskWrite } from '../../api/operations/tasks';
@@ -7,13 +10,19 @@ import { queryKeys } from '../../core/workspace/queryKeys';
 import { taskKey, type Suggestion } from '../../services/operations/queues';
 import { generateUuid } from '../../utils/format';
 
-export function useTasks(point: string, actor: string, today: string, online: boolean) {
+const draft = z.object({
+  title: z.string().trim().min(1).max(160),
+  due: z.string().date(),
+});
+
+export function useTasks(point: string, actor: string, today: string, online: boolean, sources: string[]) {
   const client = useQueryClient();
-  const key = queryKeys.operations(point, actor, 'tasks');
+  const key = queryKeys.centerTasks(point, actor);
   const query = useQuery({ queryKey: key, queryFn: () => readTasks(point, actor),
     gcTime: 0, retry: false, refetchInterval: 60_000 });
-  const [title, setTitle] = useState('');
-  const [due, setDue] = useState(today);
+  const form = useForm<z.infer<typeof draft>>({
+    resolver: zodResolver(draft), mode: 'onChange', defaultValues: { title: '', due: today },
+  });
   const [id, setId] = useState(generateUuid);
   const [message, setMessage] = useState('');
   const lock = useRef(false);
@@ -29,9 +38,8 @@ export function useTasks(point: string, actor: string, today: string, online: bo
     try {
       await mutation.mutateAsync(command);
       if ('suggestion' in command && command.suggestion.source === 'manual') {
-        setTitle('');
+        form.reset({ title: '', due: today });
         setId(generateUuid());
-        setDue(today);
       }
       setMessage('Задача сохранена');
     } catch {
@@ -41,7 +49,7 @@ export function useTasks(point: string, actor: string, today: string, online: bo
       finally { lock.current = false; }
     }
   }
-  const tasks = query.data ?? [];
+  const tasks = (query.data ?? []).filter(t => t.ref_type && sources.includes(t.ref_type));
   function add(suggestion: Suggestion) {
     const existing = tasks.find(t => t.auto_key === taskKey(point, actor, suggestion));
     return (
@@ -51,7 +59,7 @@ export function useTasks(point: string, actor: string, today: string, online: bo
       </Button>
     );
   }
-  return { tasks, query, mutation, blocked, save, add, message, title, setTitle, due, setDue, today, id };
+  return { tasks, query, mutation, blocked, save, add, message, form, today, id };
 }
 
 export type AddTask = ReturnType<typeof useTasks>['add'];
@@ -61,20 +69,20 @@ export function TaskList({ state, openRepair }: {
 }) {
   const [closed, setClosed] = useState(false);
   const [confirm, setConfirm] = useState('');
-  const { tasks, title, setTitle, due, setDue, today, save, blocked, query, mutation } = state;
+  const { tasks, form, today, save, blocked, query, mutation } = state;
   const visible = tasks.filter(t => (t.status !== 'open') === closed);
   return (
     <Stack gap="sm">
       <Text fw={600}>Мои задачи</Text>
-      <Group align="end" gap="xs">
-        <TextInput label="Поручение" value={title} maxLength={160} disabled={mutation.isPending}
-          style={{ flex: '1 1 190px', minWidth: 0 }}
-          onChange={e => setTitle(e.currentTarget.value)} />
-        <TextInput type="date" label="Срок" value={due} disabled={mutation.isPending}
-          onChange={e => setDue(e.currentTarget.value)} />
-        <Button disabled={blocked || !title.trim() || !due} onClick={() => void save({ due,
-          suggestion: { source: 'manual', title, id: state.id, action: 'personal' } })}>Добавить задачу</Button>
-      </Group>
+      <form onSubmit={form.handleSubmit(values => save({ due: values.due,
+        suggestion: { source: 'manual', title: values.title, id: state.id, action: 'personal' } }))}>
+        <Group align="end" gap="xs">
+          <TextInput label="Поручение" {...form.register('title')} maxLength={160} disabled={mutation.isPending}
+            style={{ flex: '1 1 190px', minWidth: 0 }} />
+          <TextInput type="date" label="Срок" {...form.register('due')} disabled={mutation.isPending} />
+          <Button type="submit" disabled={blocked || !form.formState.isValid}>Добавить задачу</Button>
+        </Group>
+      </form>
       <Checkbox label="Показать закрытые" checked={closed} onChange={e => setClosed(e.currentTarget.checked)} />
       {query.isError && <Alert color="orange">Не удалось обновить задачи. Изменения отключены.</Alert>}
       {!query.isError && query.data && !visible.length && <Text c="dimmed" size="sm">В этом списке пока нет задач</Text>}

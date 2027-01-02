@@ -8,6 +8,7 @@ const key = (root: string, ...parts: unknown[]) =>
   scope ? [root, ...parts, { access: scope }] as const : [root, ...parts] as const;
 
 export const queryKeys = {
+  centerTasks: (point: string, staff: string) => key('tasks', 'center', point, staff),
   operations: (point: string, staff: string, section: string, ...args: string[]) =>
     key('operations', point, staff, section, ...args),
   device: (...filters: unknown[]) => key('imeiHistory', ...filters),

@@ -16,6 +16,7 @@ export function Purchases({ point, actor, warehouse, today, orders, stock, add, 
   point: string; actor: string; warehouse: string; today: string;
   orders?: PreorderRecord[]; stock: StockListResponse; add: AddTask; receive?: () => void;
 }) {
+  const [showHistory, expand] = useState(false);
   const [vendor, select] = useState<string | null>(null);
   const [showDone, toggle] = useState(false);
   const q = useQuery({ queryKey: queryKeys.operations(point, actor, 'purchases', warehouse, today),
@@ -29,6 +30,7 @@ export function Purchases({ point, actor, warehouse, today, orders, stock, add, 
   const transit = data.orders.filter(o => o.status === 'sent' || o.status === 'partial').flatMap(o => o.rows);
   const needs = purchaseNeeds(orders ?? [], point, transit);
   const needed = needs.filter(r => r.need);
+  const incomplete = !orders || orders.length >= 500;
   const request = ['Здравствуйте! Подтвердите стоимость и срок поставки.',
     ...needed.map(n => n.name + ' × ' + n.need)].join('\n');
   const list = data.orders.filter(o => (!vendor || o.supplier_id === vendor) && (showDone || o.status !== 'done'));
@@ -47,7 +49,7 @@ export function Purchases({ point, actor, warehouse, today, orders, stock, add, 
             <Text size="xs" c="dimmed">Спрос {n.demand} · доступно {n.available} · в пути {n.pending}</Text>
           </Paper>
         ))}
-      {needed.length > 0 && <CopyDraft value={request} label="Заявка поставщику" />}
+      {!incomplete && needed.length > 0 && <CopyDraft value={request} label="Заявка поставщику" />}
       <SafeSelect label="Поставщик" placeholder="Все поставщики" searchable clearable value={vendor}
         data={data.vendors.map(s => ({ value: s.id, label: s.name }))} onChange={select} />
       {supplier && <Text size="sm" c={supplier.stale ? 'orange' : 'dimmed'}>
@@ -56,13 +58,15 @@ export function Purchases({ point, actor, warehouse, today, orders, stock, add, 
       <Text fw={600}>Сверка приёмок</Text>
       <Text size="sm">Документов {docs.length} · остаток по долгам {balances.length ? formatMoney(fromKopeks(left)) : '—'}</Text>
       <Text size="xs" c="dimmed">По зарегистрированным долгам за всё время. Возвраты показаны отдельно без взаимозачёта.</Text>
-      {docs.map(d => (
+      <Checkbox checked={showHistory} onChange={e => expand(e.currentTarget.checked)}
+        label={'Показать приёмки и возвраты · ' + (docs.length + returns.length)} />
+      {showHistory && docs.map(d => (
         <Text size="sm" key={d.id}>{d.num} · {names.get(d.supplier_id ?? '') || 'Нет поставщика'} · {
           !d.debts.length ? 'Нет связанного долга' : d.debts.map(b =>
             'Начислено ' + formatMoney(b.amount) + ' · остаток ' + formatMoney(fromKopeks(b.left))).join(' · ')
         }</Text>
       ))}
-      {returns.map(d => <Text key={d.id} size="sm">Возврат {d.num} · {names.get(d.supplier_id ?? '') || 'Нет поставщика'}</Text>)}
+      {showHistory && returns.map(d => <Text key={d.id} size="sm">Возврат {d.num} · {names.get(d.supplier_id ?? '') || 'Нет поставщика'}</Text>)}
       <Group justify="space-between">
         <Text fw={600}>Заказы поставщикам</Text>
         {receive && <Button variant="light" size="xs" onClick={receive}>Открыть приёмку</Button>}

@@ -5,6 +5,13 @@ insert into purchase_order_lines(po_id,product_id,qty,cost)
   values ('bad55000-0000-4000-8000-000000000050','bad55000-0000-4000-8000-000000000030',3,20);
 set local role authenticated;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
+select id, full_name, role from staff limit 1;
+select id,num,point_id,status,master_id,master,device,appearance,final_price,approved_sum,estimate,closed_at,created_at from repairs limit 1;
+select id,repair_id,product_id,qty,returned from repair_parts limit 1;
+select id, num, point_id, status, diff, opened_at, opened_by, closed_at, closed_by from shifts limit 1;
+select id, sale_id, method, amount from sale_payments limit 1;
+select id, cost from costs_sale_items() limit 1;
+select id, cost from costs_repair_parts() limit 1;
 select id, name, price_updated_at from suppliers limit 1;
 select id, kind, amount, point_id, op_date, category_id, cancelled_at from fin_ops limit 1;
 select id, name, in_pnl from fin_categories limit 1;

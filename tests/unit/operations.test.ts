@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centerAccess, daysAgo, notificationDraft, repairQueue, salesQueue, taskKey } from '../../src/services/operations/queues';
+import { centerAccess, daysAgo, isQueuedSale, notificationDraft, repairQueue, salesQueue, taskKey } from '../../src/services/operations/queues';
 import { purchaseNeeds, purchaseTotals, remainingDebt } from '../../src/services/operations/purchasing';
 import { ledgerSummary, operatingResult } from '../../src/services/operations/finance';
 
@@ -19,6 +19,11 @@ describe('Контекст центра управления', () => {
     expect(centerAccess({ ...user, pointId: null }, store).open).toBe(false);
     expect(centerAccess({ ...user, role: 'owner' }, store).reports).toBe(true);
     expect(centerAccess({ ...user, role: 'owner' }, { ...store, isActive: false }).open).toBe(false);
+  });
+  it('учитывает продажи внутри общей очереди RPC без чтения текста документа', () => {
+    expect(isQueuedSale({ kind: 'supabase_rpc', payload: { rpcName: 'create_pos_sale_once' } })).toBe(true);
+    expect(isQueuedSale({ kind: 'supabase_rpc', payload: { rpcName: 'icase3_checkout' } })).toBe(true);
+    expect(isQueuedSale({ kind: 'supabase_rpc', payload: { rpcName: 'save_stock_document' } })).toBe(false);
   });
   it('различает сотрудников, точки и этапы одной задачи', () => {
     const s = salesQueue([order], 'p', today)[0].suggestion;

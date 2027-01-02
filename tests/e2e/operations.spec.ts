@@ -30,10 +30,16 @@ async function fits(dialog: Locator) {
   })).toBe(true);
 }
 
-test('Сводка с выключенным центром не читает задачи и закупки', async ({ page }) => {
+test('Сводка с выключенным центром не запрашивает поручения, финансы и закупки', async ({ page }) => {
   await setupMockCrm(page, { role: 'owner' });
   let calls = 0;
-  page.on('request', r => { if (/rest\/v1\/(tasks|fin_ops|purchase_orders)\?/.test(r.url())) calls++; });
+  page.on('request', r => {
+    const url = new URL(r.url());
+    // Existing boot sync reads stock reservations and receipt serials from the shared tasks table.
+    if (url.pathname.endsWith('/tasks') && r.method() === 'GET' &&
+        ['eq.stock_reservation', 'eq.sale_serial'].includes(url.searchParams.get('ref_type') ?? '')) return;
+    if (/rest\/v1\/(tasks|fin_ops|purchase_orders)$/.test(url.pathname)) calls++;
+  });
   await gotoCrmRoute(page, '/summary');
   await expect(page.getByText(/Операционная панель точки/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Центр управления' })).toHaveCount(0);
@@ -45,7 +51,10 @@ test('360 · продавец создаёт и завершает свою за
   const { db } = await setupMockCrm(page, { role: 'seller' });
   let privileged = 0;
   page.on('request', r => { if (/rest\/v1\/(fin_ops|debts|purchase_orders|fin_categories)\?/.test(r.url())) privileged++; });
+  db.tasks.push({ id: 'legacy', point_id: 'loc-main', assignee: db.activeEmployee.id,
+    title: 'Служебное резервирование', status: 'open', ref_type: 'stock_reservation', auto_key: 'reservation' });
   const d = await launch(page);
+  await expect(d.getByText('В этом списке пока нет задач')).toBeVisible();
   for (const name of ['Закупки', 'Финансы', 'Аналитика']) await expect(button(d, name)).toHaveCount(0);
   await d.getByLabel('Поручение').fill('Сверить резерв');
   await fits(d);
@@ -57,6 +66,7 @@ test('360 · продавец создаёт и завершает свою за
   await d.getByLabel('Показать закрытые').check();
   await expect(d.getByText('Сверить резерв')).toBeVisible();
   expect(db.tasks[0]).toMatchObject({ status: 'done', done_by: db.activeEmployee.id });
+  expect(db.tasks.find(t => t.id === 'legacy')?.status).toBe('open');
   expect(privileged).toBe(0);
 });
 
@@ -102,6 +112,10 @@ test('Отклонение записи сохраняет ввод, нет ло
   await expect(d.getByLabel('Поручение')).toHaveValue('Проверить оплату');
   await expect(d.getByText('Задача сохранена')).toHaveCount(0);
   expect(db.tasks).toHaveLength(0);
+  await expect(button(d, 'Добавить задачу')).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Продолжить работу' }).click();
+  await expect(d.getByLabel('Поручение')).toHaveValue('Проверить оплату');
 });
 
 for (const width of [360, 1366]) {
@@ -159,7 +173,9 @@ test('Стоимость запчасти 251-го ремонта включен
   page.on('request', request => {
     const url = new URL(request.url());
     if (request.method() === 'GET' && url.pathname.endsWith('/repair_parts') &&
-        url.searchParams.get('select') === 'id,repair_id,product_id,qty,returned') {
+        url.searchParams.get('select') === 'id,repair_id,product_id,qty,returned' &&
+        // Only the report issues ordered page requests. The legacy dashboard can finish loading concurrently.
+        url.searchParams.get('order') === 'id.asc' && url.searchParams.get('limit') === '500') {
       lengths.push((url.searchParams.get('repair_id') ?? '').split(',').length);
     }
   });

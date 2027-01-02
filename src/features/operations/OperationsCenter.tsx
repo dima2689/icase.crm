@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Group, Stack, Text } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { SafeDrawer } from '../../core/ui';
+import { SafeDrawer, SafeModal } from '../../core/ui';
 import { centerAccess, dayKey, repairQueue, salesQueue } from '../../services/operations/queues';
 import { Health } from './Health';
 import type { CenterProps } from './OperationsButton';
@@ -35,7 +35,19 @@ export default function OperationsCenter(props: CenterProps & { close: () => voi
       window.removeEventListener('offline', status);
     };
   }, []);
-  const tasks = useTasks(point, actor, today, online);
+  const tasks = useTasks(point, actor, today, online, [
+    'manual', ...(access.orders ? ['preorder'] : []), ...(access.repairs ? ['repair'] : []),
+    ...(access.purchases ? ['purchase'] : []),
+  ]);
+  const dirty = tasks.form.formState.isDirty;
+  const pending = tasks.mutation.isPending;
+  const [leaving, confirm] = useState<{ run: () => void } | null>(null);
+  const leave = (action: () => void) => {
+    if (pending) return;
+    const run = () => { close(); action(); };
+    if (dirty) confirm({ run });
+    else run();
+  };
   const sections: Section[] = ['Задачи'];
   if (access.orders && orders) sections.push('Продажи');
   if (access.repairs && repairs) sections.push('Ремонты');
@@ -49,8 +61,8 @@ export default function OperationsCenter(props: CenterProps & { close: () => voi
   const inventory = access.stock && stock && !stock.isError && !stock.isPlaceholderData ? stock.data : undefined;
   const sales = preorders && salesQueue(preorders, point, today);
   const checks = service && repairQueue(service, point, today);
-  const pending = tasks.mutation.isPending;
   function refresh() {
+    void tasks.query.refetch();
     void client.invalidateQueries({ queryKey: ['operations', point, actor] });
     if (access.orders) void orders?.refetch();
     if (access.repairs) void repairs?.refetch();
@@ -58,13 +70,22 @@ export default function OperationsCenter(props: CenterProps & { close: () => voi
     if (report) update(n => n + 1);
     setDay(dayKey());
   }
-  const openRepair = (id: string) => { close(); props.onRepair(id); };
+  const openRepair = (id: string) => leave(() => props.onRepair(id));
   const failed = tasks.mutation.isError;
   const showSales = section === 'Продажи' || section === 'Состояние' || section === 'Закупки';
   const showRepairs = section === 'Ремонты' || section === 'Состояние';
   return (
-    <SafeDrawer opened size="xl" title="Центр управления" onClose={() => { if (!pending) close(); }}
-      closeOnClickOutside={false} closeOnEscape={!pending} withCloseButton={!pending}>
+    <SafeDrawer opened size="xl" title="Центр управления" onClose={() => leave(() => undefined)}
+      closeOnClickOutside={false} closeOnEscape={!pending && !leaving} withCloseButton={!pending}>
+      <SafeModal opened={!!leaving} onClose={() => confirm(null)} title="Выйти без сохранения?" size="sm">
+        <Stack>
+          <Text size="sm">В поручении есть несохранённые изменения.</Text>
+          <Group>
+            <Button onClick={() => confirm(null)}>Продолжить работу</Button>
+            <Button variant="light" color="red" onClick={() => leaving?.run()}>Выйти без сохранения</Button>
+          </Group>
+        </Stack>
+      </SafeModal>
       <Stack gap="md" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         <Group justify="space-between" gap="xs">
           <Text fw={600} size="sm">{store.name}</Text>
@@ -84,13 +105,13 @@ export default function OperationsCenter(props: CenterProps & { close: () => voi
         {showRepairs && service && service.length >= 400 && <Alert color="orange">В выборке последние 400 ремонтов. Более ранние записи могут отсутствовать.</Alert>}
         {section === 'Задачи' && <TaskList state={tasks} openRepair={access.repairs && !pending ? openRepair : undefined} />}
         {section === 'Продажи' && sales && <SalesList rows={sales} add={tasks.add}
-          issue={online && access.checkout && !pending && !orders?.isFetching ? o => { close(); props.onIssue(o); } : undefined} />}
+          issue={online && access.checkout && !pending && !orders?.isFetching ? o => leave(() => props.onIssue(o)) : undefined} />}
         {section === 'Ремонты' && checks && <RepairList rows={checks} add={tasks.add}
           open={id => { if (!pending) openRepair(id); }} />}
         {section === 'Закупки' && store.cashWh && (inventory ?
           <Purchases point={point} actor={actor} warehouse={store.cashWh} stock={inventory} today={today}
             orders={preorders} add={tasks.add} receive={online && props.onReceive && !pending ?
-              () => { close(); props.onReceive?.(); } : undefined} />
+              () => leave(() => props.onReceive?.()) : undefined} />
           : <Text size="sm">{stock?.isError ? 'Склад недоступен' : 'Обновляем склад…'}</Text>)}
         {report && (
           <>
@@ -105,7 +126,7 @@ export default function OperationsCenter(props: CenterProps & { close: () => voi
           </>
         )}
         {section === 'Состояние' && <Health point={point} actor={actor} today={today} sales={sales}
-          repairs={checks} shifts={access.shifts} diagnostics={access.diagnostics} go={change} />}
+          repairs={checks} shifts={access.shifts} diagnostics={access.diagnostics} site={access.site} inventory={inventory} go={change} />}
       </Stack>
     </SafeDrawer>
   );
