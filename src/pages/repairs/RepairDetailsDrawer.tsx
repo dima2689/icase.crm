@@ -314,7 +314,6 @@ export function RepairDetailsDrawer({
     repairLineTotals(services, activeParts, intakeSnapshot?.partsCostRub, customPartsClientK);
   const totalPartsPurchaseCostRub = intakeSnapshot?.totalPartsPurchaseCostRub ?? 0;
   const baseTotalRub = repairQuote(linesSumK, repair?.approvedSum, repair?.estimate ?? 0);
-        : repair?.estimate ?? 0;
 
   const cashRecordedPaidRub = repair?.paidAmount ?? 0;
   const displayedPrepayRub =
