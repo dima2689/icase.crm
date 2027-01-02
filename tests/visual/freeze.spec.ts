@@ -14,18 +14,37 @@ const roles = {
 };
 const pass = process.env.UI_PASS!;
 async function capture(page: Page, name: string) {
+  await page.mouse.move(0,0);
+  await page.waitForLoadState('networkidle');
   await page.evaluate(async () => { await document.fonts.ready; });
-  await page.waitForTimeout(500);
+  // Wait for table measurement, lazy PDF designer and chart rendering.
+  await page.waitForTimeout(/printing|analytics|summary|receive/.test(name) ? 2500 : 1100);
   await expect(page.locator('body')).not.toContainText(/Invalid Date|\bNaN\b|\bundefined\b|\[object Object\]/);
   const png = name + '.png';
   const options = { animations: 'disabled', caret: 'hide', fullPage: true } as const;
+  let image = await page.screenshot(options);
+  let stable = 0;
+  for (let i=0; i<12 && stable<2; i++) {
+    await page.waitForTimeout(200);
+    const next = await page.screenshot(options);
+    stable = next.equals(image) ? stable + 1 : 0;
+    image = next;
+  }
+  fs.writeFileSync('ui-results/' + pass + '/' + png, image);
+  expect(stable, 'Unstable screenshot: ' + name).toBe(2);
   if (pass === 'actual') {
     expect(fs.existsSync('ui-results/expected/' + png)).toBe(true);
-    await expect.soft(page).toHaveScreenshot(png, { ...options, threshold: 0, maxDiffPixels: 0, timeout: 4000 });
+    expect.soft(image).toMatchSnapshot(png, { threshold: 0, maxDiffPixels: 0 });
   }
-  await page.screenshot({ ...options, path: 'ui-results/' + pass + '/' + png });
 }
 async function start(page: Page, role: string, route: string) {
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const css = document.createElement('style');
+      css.textContent = '*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important;scroll-behavior:auto!important}';
+      document.head.appendChild(css);
+    });
+  });
   await page.clock.setFixedTime(new Date('2026-12-24T10:00:00Z'));
   const ctrl = await setupMockCrm(page, {
     role: role === 'seller' ? 'seller' : 'admin', rawEmployeePatch: { role },

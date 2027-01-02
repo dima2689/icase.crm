@@ -18,6 +18,7 @@ export default defineConfig({
   timeout: 125000,
   reporter: 'list',
   use: {
+    launchOptions: { args: ['--disable-gpu','--disable-lcd-text','--font-render-hinting=none','--disable-threaded-scrolling'] },
     viewport: { width, height }, deviceScaleFactor: 1,
     locale: 'ru-RU', timezoneId: 'Europe/Moscow', colorScheme: 'light',
     reducedMotion: 'reduce', serviceWorkers: 'block', actionTimeout: 8000,
