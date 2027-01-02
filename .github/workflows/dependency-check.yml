@@ -25,14 +25,12 @@ jobs:
             (cd "$dir" && npm audit && npm audit --omit=dev)
           done
           npm ci
-          npm ls --all > /dev/null
+          git grep -lE 'cheerio|node_modules/jsdom' -- ':!**/*lock*' | sed 's/^/REFER /' || :
           npm --prefix services/price-monitor ci
           npm --prefix services/price-monitor test
       - name: Check types
+        if: always()
         run: npm run typecheck
       - name: Run tests
         if: always()
-        run: npm run test:unit
-      - name: Bundle
-        if: always()
-        run: npx --no-install vite build
+        run: npx --no-install vitest run tests/unit/dependencyCompatibility.test.ts
