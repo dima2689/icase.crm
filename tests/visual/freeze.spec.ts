@@ -28,9 +28,18 @@ async function capture(page: Page, name: string) {
   const style = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
     const body = getComputedStyle(document.body);
-    const tokens = Array.from(root).filter(key =>
-      /^--mantine-(color-|primary-color|font-|h[1-6]-|radius-|shadow-|spacing-|line-height)/.test(key)
-    ).sort().map(key => [key,root.getPropertyValue(key).trim()]);
+    // Chromium 131 does not enumerate custom properties in computed style.
+    const sizes = ['xs','sm','md','lg','xl'];
+    const names = ['font-family','font-family-monospace','headings-font-family',
+      'headings-font-weight','radius-default','primary-color-filled','primary-color-light',
+      'color-body','color-text','color-dimmed','color-white','color-black','line-height',
+      ...['radius','shadow','spacing','font-size','line-height'].flatMap(k => sizes.map(size => k + '-' + size)),
+      ...[1,2,3,4,5,6].flatMap(level => ['font-size','font-weight','line-height'].map(k => 'h' + level + '-' + k)),
+      ...['dark','gray','red','pink','grape','violet','indigo','blue','cyan','teal','green','lime','yellow','orange']
+        .flatMap(c => Array.from({length:10},(_,i) => 'color-' + c + '-' + i)),
+    ];
+    const tokens = names.map(k => [k,root.getPropertyValue('--mantine-' + k).trim()])
+      .filter(([,value]) => Boolean(value));
     const theme = {
       tokens, font: body.fontFamily, size: body.fontSize, weight: body.fontWeight,
       color: body.color, background: body.backgroundColor, lineHeight: body.lineHeight,
