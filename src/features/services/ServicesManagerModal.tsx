@@ -6,6 +6,7 @@ import {
   Modal,
   NumberInput,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -24,15 +25,20 @@ import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   deleteServiceItem,
+  inferDefaultServiceScope,
   SERVICE_CATEGORIES,
+  SERVICE_SCOPE_LABELS,
+  SERVICE_SCOPES,
   upsertServiceItem,
   type ServiceCategory,
   type ServiceItem,
+  type ServiceScope,
 } from '../../services/servicesCatalog';
 
 export const ServiceFormSchema = z.object({
   name: z.string().trim().min(2, 'Введите название услуги (минимум 2 символа)'),
   category: z.enum(SERVICE_CATEGORIES),
+  scope: z.enum(SERVICE_SCOPES),
   price: z
     .number({ invalid_type_error: 'Укажите цену услуги' })
     .min(0, 'Цена не может быть отрицательной (0 ₽ — подарок)'),
@@ -72,12 +78,14 @@ export function ServicesManagerModal({
     register,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<ServiceFormValues>({
     resolver: zodResolver(ServiceFormSchema),
     defaultValues: {
       name: '',
       category: 'Плёнки и стёкла',
+      scope: 'pos',
       price: 1000,
       costPrice: null,
       isPinned: defaultPinned,
@@ -92,6 +100,7 @@ export function ServicesManagerModal({
       reset({
         name: editingService.name,
         category: editingService.category,
+        scope: editingService.scope,
         price: editingService.price,
         costPrice: editingService.costPrice ?? null,
         isPinned: Boolean(editingService.isPinned),
@@ -102,6 +111,7 @@ export function ServicesManagerModal({
       reset({
         name: '',
         category: 'Плёнки и стёкла',
+        scope: 'pos',
         price: 1000,
         costPrice: null,
         isPinned: defaultPinned,
@@ -120,6 +130,7 @@ export function ServicesManagerModal({
       id: editingService?.id,
       name: values.name,
       category: values.category as ServiceCategory,
+      scope: values.scope as ServiceScope,
       price: values.price,
       costPrice: values.costPrice ?? undefined,
       isPinned: values.isPinned,
@@ -188,8 +199,36 @@ export function ServicesManagerModal({
                 allowDeselect={false}
                 data={SERVICE_CATEGORIES.map((c) => ({ value: String(c), label: String(c) }))}
                 value={String(field.value)}
-                onChange={(val) => field.onChange((val as ServiceCategory) || 'Прочее')}
+                onChange={(val) => {
+                  const nextCat = (val as ServiceCategory) || 'Прочее';
+                  field.onChange(nextCat);
+                  if (!editingService) {
+                    setValue('scope', inferDefaultServiceScope(nextCat));
+                  }
+                }}
               />
+            )}
+          />
+
+          <Controller
+            control={control}
+            name="scope"
+            render={({ field }) => (
+              <Box>
+                <Text size="xs" fw={600} mb={6}>
+                  Где показывать услугу
+                </Text>
+                <SegmentedControl
+                  fullWidth
+                  size={isMobile ? 'md' : 'xs'}
+                  value={field.value}
+                  onChange={(val) => field.onChange(val as ServiceScope)}
+                  data={SERVICE_SCOPES.map((sc) => ({
+                    value: sc,
+                    label: SERVICE_SCOPE_LABELS[sc],
+                  }))}
+                />
+              </Box>
             )}
           />
 

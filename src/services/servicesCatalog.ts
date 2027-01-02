@@ -22,10 +22,21 @@ export const SERVICE_CATEGORIES = [
 
 export type ServiceCategory = (typeof SERVICE_CATEGORIES)[number];
 
+export const SERVICE_SCOPES = ['pos', 'repair', 'both'] as const;
+export type ServiceScope = (typeof SERVICE_SCOPES)[number];
+
+export const SERVICE_SCOPE_LABELS: Record<ServiceScope, string> = {
+  pos: 'Только касса',
+  repair: 'Только ремонты',
+  both: 'Везде',
+};
+
 export interface ServiceItem {
   id: string;
   name: string;
   category: ServiceCategory;
+  /** Область видимости: pos (касса), repair (ремонты), both (везде) */
+  scope: ServiceScope;
   price: number;
   costPrice?: number;
   isPinned?: boolean;
@@ -33,11 +44,45 @@ export interface ServiceItem {
   description?: string;
 }
 
+const REPAIR_NAME_PATTERNS =
+  /(замен[аы]\s+(экран|диспле|акб|батар|стекла\s+камер|разъ[её]м|динамик|микрофон|шлейф|корпус|крышк|матриц|кнопк|камер)|пайк|ремонт|диагностик|восстановлени[ея]\s+плат|перекатк|модульн)/iu;
+
+export function isValidScope(val: unknown): val is ServiceScope {
+  return typeof val === 'string' && (SERVICE_SCOPES as readonly string[]).includes(val);
+}
+
+/**
+ * Определяет область видимости по умолчанию, чтобы ремонтные работы
+ * никогда не попадали в кассу (POS), а услуги кассы не засоряли прайс ремонтов.
+ */
+export function inferDefaultServiceScope(
+  category: ServiceCategory | string | null | undefined,
+  name?: string | null,
+): ServiceScope {
+  if (category === 'Ремонт и диагностика') {
+    return 'repair';
+  }
+  const cleanName = String(name ?? '').trim();
+  if (cleanName && REPAIR_NAME_PATTERNS.test(cleanName)) {
+    return 'repair';
+  }
+  return 'pos';
+}
+
+export function isServiceVisibleInPos(item: Pick<ServiceItem, 'isActive' | 'scope'>): boolean {
+  return item.isActive && (item.scope === 'pos' || item.scope === 'both');
+}
+
+export function isServiceVisibleInRepairs(item: Pick<ServiceItem, 'isActive' | 'scope'>): boolean {
+  return item.isActive && (item.scope === 'repair' || item.scope === 'both');
+}
+
 export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
   {
     id: '00000000-0000-4000-8000-000000000101',
     name: 'Поклейка гидрогелевой плёнки',
     category: 'Плёнки и стёкла',
+    scope: 'pos',
     price: 1000,
     costPrice: 150,
     isPinned: true,
@@ -48,6 +93,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     id: '00000000-0000-4000-8000-000000000102',
     name: 'Поклейка полиуретановой плёнки',
     category: 'Плёнки и стёкла',
+    scope: 'pos',
     price: 1500,
     costPrice: 250,
     isPinned: true,
@@ -58,6 +104,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     id: '00000000-0000-4000-8000-000000000103',
     name: 'Наклейка защитного стекла',
     category: 'Плёнки и стёкла',
+    scope: 'pos',
     price: 900,
     costPrice: 120,
     isPinned: true,
@@ -65,9 +112,32 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     description: 'Профессиональная установка стекла без пыли',
   },
   {
+    id: '00000000-0000-4000-8000-000000000108',
+    name: 'Чистка сеточек динамика и микрофона',
+    category: 'Прочее',
+    scope: 'pos',
+    price: 500,
+    costPrice: 0,
+    isPinned: true,
+    isActive: true,
+    description: 'Бережная чистка сеток динамиков, микрофона и разъёма зарядки',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000109',
+    name: 'Установка приложений',
+    category: 'Настройка и ПО',
+    scope: 'pos',
+    price: 1000,
+    costPrice: 0,
+    isPinned: true,
+    isActive: true,
+    description: 'Установка банковских и нужных клиенту приложений на смартфон',
+  },
+  {
     id: '00000000-0000-4000-8000-000000000104',
     name: 'Перенос данных (в подарок — 0 ₽)',
     category: 'Настройка и ПО',
+    scope: 'pos',
     price: 0,
     costPrice: 0,
     isPinned: true,
@@ -78,6 +148,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     id: '00000000-0000-4000-8000-000000000105',
     name: 'Настройка нового устройства',
     category: 'Настройка и ПО',
+    scope: 'pos',
     price: 1500,
     costPrice: 0,
     isPinned: true,
@@ -88,6 +159,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     id: '00000000-0000-4000-8000-000000000106',
     name: 'Разблокировка / сброс',
     category: 'Настройка и ПО',
+    scope: 'both',
     price: 2000,
     costPrice: 0,
     isPinned: false,
@@ -98,6 +170,7 @@ export const DEFAULT_SERVICES_PRESETS: readonly ServiceItem[] = [
     id: '00000000-0000-4000-8000-000000000107',
     name: 'Диагностика устройства',
     category: 'Ремонт и диагностика',
+    scope: 'repair',
     price: 0,
     costPrice: 0,
     isPinned: false,
@@ -115,8 +188,8 @@ function mapDbGroupToServiceCategory(rawGrp: unknown): ServiceCategory {
   if (isValidCategory(clean)) return clean;
   const lower = clean.toLowerCase();
   if (/пл[её]нк|стекл|брон/i.test(lower)) return 'Плёнки и стёкла';
-  if (/настройк|перенос|по|прошив|разблок/i.test(lower)) return 'Настройка и ПО';
-  if (/ремонт|диагност|замен|чистк|пайк/i.test(lower)) return 'Ремонт и диагностика';
+  if (/настройк|перенос|по|прошив|разблок|приложен/i.test(lower)) return 'Настройка и ПО';
+  if (/ремонт|диагност|замен|пайк/i.test(lower)) return 'Ремонт и диагностика';
   return 'Прочее';
 }
 
@@ -146,12 +219,18 @@ export function normalizeServicesCatalog(raw: unknown): ServiceItem[] {
       }
     }
 
+    const category = isValidCategory(rec.category)
+      ? rec.category
+      : mapDbGroupToServiceCategory(rec.category);
+    const scope = isValidScope(rec.scope)
+      ? rec.scope
+      : inferDefaultServiceScope(category, name);
+
     result.push({
       id,
       name,
-      category: isValidCategory(rec.category)
-        ? rec.category
-        : mapDbGroupToServiceCategory(rec.category),
+      category,
+      scope,
       price,
       costPrice,
       isPinned: Boolean(rec.isPinned),
@@ -216,6 +295,8 @@ export function saveServicesCatalog(items: ServiceItem[], skipCloudPush = false)
       const metaPatch: CloudServicesMetaMap = {};
       for (const svc of normalized) {
         metaPatch[svc.id] = {
+          category: svc.category,
+          scope: svc.scope,
           costPrice: svc.costPrice,
           isPinned: svc.isPinned,
           description: svc.description,
@@ -232,7 +313,7 @@ export function saveServicesCatalog(items: ServiceItem[], skipCloudPush = false)
 
 /**
  * Загружает единый справочник услуг из таблицы `public.services` в Supabase
- * и объединяет с метаданными (`costPrice`, `isPinned`, `description`) из `settings.fin_config`.
+ * и объединяет с метаданными (`scope`, `costPrice`, `isPinned`, `description`) из `settings.fin_config`.
  */
 export async function syncServicesCatalogFromSupabase(): Promise<ServiceItem[]> {
   try {
@@ -274,10 +355,15 @@ export async function syncServicesCatalogFromSupabase(): Promise<ServiceItem[]> 
       const id = String(row.id ?? '').trim();
       const name = String(row.name ?? '').trim();
       const meta = metaMap[id] ?? localById.get(id) ?? localByName.get(name.toLowerCase());
+      const category = mapDbGroupToServiceCategory(row.grp ?? meta?.category);
+      const scope = isValidScope(meta?.scope)
+        ? meta.scope
+        : inferDefaultServiceScope(category, name);
       return {
         id,
         name,
-        category: mapDbGroupToServiceCategory(row.grp ?? meta?.category),
+        category,
+        scope,
         price: Math.max(0, Math.round((Number(row.price) || 0) * 100) / 100),
         costPrice: meta?.costPrice,
         isPinned: Boolean(meta?.isPinned),
@@ -293,16 +379,21 @@ export async function syncServicesCatalogFromSupabase(): Promise<ServiceItem[]> 
 }
 
 export function upsertServiceItem(
-  input: Omit<ServiceItem, 'id'> & { id?: string },
+  input: Omit<ServiceItem, 'id' | 'scope'> & { id?: string; scope?: ServiceScope },
 ): { item: ServiceItem; list: ServiceItem[] } {
   const current = loadServicesCatalog();
   const rawInputId = input.id?.trim() || '';
   const cleanId = UUID_REGEX.test(rawInputId) ? rawInputId : generateUuid();
+  const category = isValidCategory(input.category) ? input.category : 'Прочее';
+  const scope = isValidScope(input.scope)
+    ? input.scope
+    : inferDefaultServiceScope(category, input.name);
 
   const nextItem: ServiceItem = {
     id: cleanId,
     name: input.name.trim(),
-    category: isValidCategory(input.category) ? input.category : 'Прочее',
+    category,
+    scope,
     price: Math.max(0, Math.round((Number(input.price) || 0) * 100) / 100),
     costPrice:
       input.costPrice != null && Number.isFinite(input.costPrice) && input.costPrice >= 0
@@ -410,14 +501,18 @@ export function useServicesCatalog() {
   }, [refresh, syncFromCloud]);
 
   const activeServices = useMemo(() => services.filter((s) => s.isActive), [services]);
+  const posServices = useMemo(() => services.filter(isServiceVisibleInPos), [services]);
+  const repairServices = useMemo(() => services.filter(isServiceVisibleInRepairs), [services]);
   const pinnedServices = useMemo(
-    () => services.filter((s) => s.isActive && s.isPinned),
+    () => services.filter((s) => isServiceVisibleInPos(s) && s.isPinned),
     [services],
   );
 
   return {
     services,
     activeServices,
+    posServices,
+    repairServices,
     pinnedServices,
     refresh,
     syncFromCloud,

@@ -29,6 +29,7 @@ export type CloudUiConfigSlot =
 
 export interface CloudServiceMetaEntry {
   category?: string;
+  scope?: 'pos' | 'repair' | 'both';
   costPrice?: number;
   isPinned?: boolean;
   description?: string;

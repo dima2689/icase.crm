@@ -183,7 +183,7 @@ export function RepairDetailsDrawer({
   const serviceCatalogQuery = useServicePriceCatalog();
   const staffOptionsQuery = useRepairStaffOptions(Boolean(repairId));
   const suppliersQuery = useRepairSuppliers(Boolean(repairId));
-  const { activeServices: localCatalogServices } = useServicesCatalog();
+  const { repairServices: localCatalogServices } = useServicesCatalog();
 
   const [payrollState, setPayrollState] = useState<StoredPayrollStateV1>(() =>
     loadStoredPayrollState(),

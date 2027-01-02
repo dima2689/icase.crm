@@ -25,8 +25,10 @@ import { formatMoney } from '../../utils/format';
 import { ServicesManagerModal } from './ServicesManagerModal';
 import {
   SERVICE_CATEGORIES,
+  SERVICE_SCOPE_LABELS,
   useServicesCatalog,
   type ServiceItem,
+  type ServiceScope,
 } from '../../services/servicesCatalog';
 
 export interface StockServicesPanelProps {
@@ -38,6 +40,12 @@ const CATEGORY_COLORS: Record<string, string> = {
   'Настройка и ПО': 'violet',
   'Ремонт и диагностика': 'orange',
   'Прочее': 'gray',
+};
+
+const SCOPE_COLORS: Record<ServiceScope, string> = {
+  pos: 'teal',
+  repair: 'orange',
+  both: 'indigo',
 };
 
 export function StockServicesPanel({ staff }: StockServicesPanelProps) {
@@ -57,6 +65,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
         ? instantServiceSearch
         : debouncedServiceSearch;
   const [categoryFilter, setCategoryFilter] = usePersistedState<string>('crm_page_stock_services_category', 'all');
+  const [scopeFilter, setScopeFilter] = usePersistedState<string>('crm_page_stock_services_scope', 'all');
   const [modalOpened, setModalOpened] = useState(false);
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
 
@@ -66,6 +75,8 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
     return services.filter((svc) => {
       if (!canManage && !svc.isActive) return false;
       if (categoryFilter !== 'all' && svc.category !== categoryFilter) return false;
+      if (scopeFilter === 'pos' && svc.scope !== 'pos' && svc.scope !== 'both') return false;
+      if (scopeFilter === 'repair' && svc.scope !== 'repair' && svc.scope !== 'both') return false;
       if (!q) return true;
       return (
         svc.name.toLowerCase().includes(q) ||
@@ -73,7 +84,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
         (svc.description ?? '').toLowerCase().includes(q)
       );
     });
-  }, [services, effectiveServiceSearch, categoryFilter, canManage]);
+  }, [services, effectiveServiceSearch, categoryFilter, scopeFilter, canManage]);
 
   const handleOpenCreate = () => {
     setEditingService(null);
@@ -193,6 +204,18 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
                 data={categoryFilterData}
               />
             )}
+
+            <SegmentedControl
+              size="sm"
+              radius="md"
+              value={scopeFilter}
+              onChange={setScopeFilter}
+              data={[
+                { value: 'all', label: 'Все модули' },
+                { value: 'pos', label: 'Касса' },
+                { value: 'repair', label: 'Ремонты' },
+              ]}
+            />
           </Group>
         </Stack>
       </Paper>
@@ -257,6 +280,9 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
                 <Group gap={6} wrap="wrap">
                   <Badge size="xs" variant="light" color={CATEGORY_COLORS[svc.category] || 'gray'}>
                     {svc.category}
+                  </Badge>
+                  <Badge size="xs" variant="outline" color={SCOPE_COLORS[svc.scope] || 'gray'}>
+                    {SERVICE_SCOPE_LABELS[svc.scope]}
                   </Badge>
                   {svc.isPinned && (
                     <Badge size="xs" variant="light" color="blue">

@@ -380,7 +380,7 @@ export function CreateRepairModal({
   const appliedDossierCodeRef = useRef<string>('');
   const lastServerDigitsRef = useRef<string>('');
 
-  const { activeServices: localCatalogServices } = useServicesCatalog();
+  const { repairServices: localCatalogServices } = useServicesCatalog();
   const dbServicesQuery = useServicePriceCatalog();
   const staffOptionsQuery = useRepairStaffOptions(opened);
   const suppliersQuery = useRepairSuppliers(opened);

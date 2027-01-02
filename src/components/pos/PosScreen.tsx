@@ -121,7 +121,7 @@ import {
 } from '../../features/pos/CrossSellChips';
 import { CartCrossSellBar, type QuickServicePreset } from './CartCrossSellBar';
 import { ServicesManagerModal } from '../../features/services/ServicesManagerModal';
-import { useServicesCatalog, type ServiceItem } from '../../services/servicesCatalog';
+import { inferDefaultServiceScope, useServicesCatalog, type ServiceItem } from '../../services/servicesCatalog';
 import { CustomItemModal } from './CustomItemModal';
 import { EditCartItemModal } from './EditCartItemModal';
 import { ImeiPickerModal } from './ImeiPickerModal';
@@ -328,7 +328,7 @@ export function PosScreen({
     setQuickReceiveSeed(nextSeed ?? null);
     setQuickReceiveOpen(true);
   }, []);
-  const { activeServices: localActiveServices, pinnedServices } = useServicesCatalog();
+  const { services: allCatalogServices, posServices: localActiveServices, pinnedServices } = useServicesCatalog();
   const [serviceManagerOpen, setServiceManagerOpen] = useState(false);
   const [customItemModalOpen, setCustomItemModalOpen] = useState(false);
   const [siteOrdersOpen, setSiteOrdersOpen] = useState(false);
@@ -878,16 +878,21 @@ export function PosScreen({
 
   const catalogItems = useMemo<CatalogItem[]>(() => {
     const base = stockQuery.data ?? [];
-    const localIds = new Set(localActiveServices.map((svc) => String(svc.id)));
-    const localNames = new Set(
-      localActiveServices.map((svc) => svc.name.trim().toLowerCase()),
+    const managedIds = new Set(allCatalogServices.map((svc) => String(svc.id)));
+    const managedNames = new Set(
+      allCatalogServices.map((svc) => svc.name.trim().toLowerCase()),
     );
-    const withoutOverriddenDbServices = base.filter(
-      (it) =>
-        it.kind !== 'service' ||
-        (!localIds.has(String(it.serviceId ?? '')) &&
-          !localNames.has(it.name.trim().toLowerCase())),
-    );
+    const withoutOverriddenDbServices = base.filter((it) => {
+      if (it.kind !== 'service') return true;
+      const sid = String(it.serviceId ?? '');
+      const lowerName = it.name.trim().toLowerCase();
+      if (managedIds.has(sid) || managedNames.has(lowerName)) {
+        return false;
+      }
+      // Изоляция кассы: ремонтные услуги из БД никогда не попадают в POS
+      const inferredScope = inferDefaultServiceScope(it.categoryName, it.name);
+      return inferredScope !== 'repair';
+    });
     const localCatalogServices: CatalogItem[] = localActiveServices.map((svc: ServiceItem) => ({
       key: `local-service:${svc.id}`,
       kind: 'service',
@@ -916,7 +921,7 @@ export function PosScreen({
       imeisText: '',
     }));
     return [...withoutOverriddenDbServices, ...localCatalogServices];
-  }, [stockQuery.data, localActiveServices, canViewCostPrice]);
+  }, [stockQuery.data, allCatalogServices, localActiveServices, canViewCostPrice]);
   const [debouncedSearchQuery] = useDebouncedValue(searchQuery, 150);
   const [instantSubmittedPosQuery, setInstantSubmittedPosQuery] = useState<string | null>(null);
   const effectiveCatalogSearchQuery =
@@ -1705,7 +1710,7 @@ export function PosScreen({
       discount: 0,
       discountMode: 'rub',
       discountInput: 0,
-      comment: '',
+      comment: (values.comment ?? '').trim(),
       cost: null,
     });
     if (!isBelowDesktop) {

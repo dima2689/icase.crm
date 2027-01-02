@@ -32,6 +32,12 @@ export const CustomItemSchema = z.object({
     .min(1, 'Количество должно быть не меньше 1')
     .max(999, 'Максимальное количество за раз — 999'),
   trackSerial: z.boolean().optional().default(false),
+  comment: z
+    .string()
+    .trim()
+    .max(240, 'Комментарий слишком длинный (макс. 240 символов)')
+    .optional()
+    .default(''),
 });
 
 export type CustomItemFormValues = z.infer<typeof CustomItemSchema>;

@@ -25,11 +25,14 @@ import {
 
 const SERVICE_PRESETS = [
   'Поклейка стекла',
+  'Чистка сеточек',
+  'Установка приложений',
   'Перенос данных',
   'Настройка устройства',
-  'Чистка',
   'Доставка',
 ] as const;
+
+const PRICE_QUICK_PRESETS = [0, 500, 1000, 1500, 2000] as const;
 
 const DEFAULT_CUSTOM_ITEM: CustomItemFormValues = {
   customKind: 'service',
@@ -37,6 +40,7 @@ const DEFAULT_CUSTOM_ITEM: CustomItemFormValues = {
   price: 0,
   qty: 1,
   trackSerial: false,
+  comment: '',
 };
 
 interface CustomItemModalProps {
@@ -69,6 +73,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
 
   const watchedName = watch('name');
   const watchedKind = watch('customKind');
+  const watchedPrice = watch('price');
   const watchedTrackSerial = watch('trackSerial');
 
   useEffect(() => {
@@ -87,9 +92,10 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
     onAdd({
       customKind: values.customKind,
       name: values.name.trim(),
-      price: Number(values.price),
+      price: Number(values.price) || 0,
       qty: isSerialGoods ? 1 : Math.max(1, Math.round(Number(values.qty) || 1)),
       trackSerial: isSerialGoods,
+      comment: (values.comment ?? '').trim(),
     });
     handleClose();
   };
@@ -172,7 +178,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
             placeholder={
               watchedKind === 'goods'
                 ? 'Например: Чехол силиконовый (универсальный)'
-                : 'Например: Поклейка защитного стекла'
+                : 'Например: Чистка сеточек динамика'
             }
             withAsterisk
             {...(!isTouchDevice ? { 'data-autofocus': true } : {})}
@@ -223,6 +229,30 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
             />
           </SimpleGrid>
 
+          <Group gap={6} wrap="wrap">
+            {PRICE_QUICK_PRESETS.map((presetPrice) => (
+              <Button
+                key={presetPrice}
+                type="button"
+                size="compact-xs"
+                radius="xl"
+                variant={Number(watchedPrice) === presetPrice ? 'filled' : 'default'}
+                color="grape"
+                onClick={() => setValue('price', presetPrice, { shouldValidate: true })}
+              >
+                {presetPrice === 0 ? '0 ₽ (подарок)' : `${presetPrice} ₽`}
+              </Button>
+            ))}
+          </Group>
+
+          <TextInput
+            label="Комментарий к позиции (опционально)"
+            placeholder="Например: на iPhone 15 Pro, в подарок к покупке"
+            size="sm"
+            {...register('comment')}
+            error={errors.comment?.message}
+          />
+
           {watchedKind === 'goods' && (
             <Controller
               control={control}
@@ -247,16 +277,18 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
           )}
 
           <Text size="xs" c="dimmed">
-            Позиция добавляется в чек без списания со склада (<code>product_id: null</code>, тип{' '}
-            <code>{watchedKind}</code>).
+            Позиция добавляется в чек без списания со склада — пробивается сразу в оплату.
           </Text>
 
-          <Box className="crm-sticky-modal-footer">
-            <Group justify="flex-end" grow={isMobile} gap="xs">
-              <Button variant="default" onClick={handleClose} mih={42}>
+          <Box className="crm-modal-sticky-footer">
+            <Group justify="flex-end" gap="sm">
+              <Button variant="default" onClick={handleClose} type="button">
                 Отмена
               </Button>
-              <Button type="submit" color="blue" mih={42}>
+              <Button
+                color={watchedKind === 'goods' ? 'blue' : 'grape'}
+                type="submit"
+              >
                 Добавить в чек
               </Button>
             </Group>
