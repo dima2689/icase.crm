@@ -74,7 +74,7 @@ async function capture(page: Page, name: string) {
   expect(stable, 'Unstable screenshot: ' + name).toBe(2);
   if (pass === 'actual') {
     expect(fs.existsSync('ui-results/expected/' + png)).toBe(true);
-    expect.soft(image).toMatchSnapshot(png, { threshold: 0.1, maxDiffPixels: locations ? 48 : 0 });
+    expect.soft(image).toMatchSnapshot(png, { threshold: 0.1, maxDiffPixels: 0 });
   }
 }
 async function start(page: Page, role: string, route: string) {
@@ -89,12 +89,27 @@ async function start(page: Page, role: string, route: string) {
   const ctrl = await setupMockCrm(page, {
     role: role === 'seller' ? 'seller' : 'admin', rawEmployeePatch: { role },
   });
+  if (route === 'settings') {
+    // Let the mock request span the Mantine loader transition, as on a network.
+    await page.route(/\/rest\/v1\/(points|warehouses)(\?|$)/, async request => {
+      await new Promise(resolve => setTimeout(resolve, 350));
+      await request.fallback();
+    });
+  }
   if (route === 'customer-display') {
     await page.goto('http://icase.test/customer-display');
     await expect(page.getByText(/Добро пожаловать/).first()).toBeVisible();
   } else {
     await gotoCrmRoute(page, '/' + route);
     await expect(page.locator('main').first()).toHaveText(/\S/);
+    if (route === 'settings') {
+      const refresh = page.locator('main').getByRole('button', { name: 'Обновить', exact: true }).first();
+      await expect(refresh).toBeEnabled();
+      await refresh.click();
+      await expect(refresh).toBeDisabled();
+      await expect(refresh).toBeEnabled();
+      await expect(refresh.locator('.mantine-Loader-root')).toHaveCount(0);
+    }
     await expect.poll(() => new URL(page.url()).hash.split('?')[0]).toBe('#' + route);
   }
   return ctrl;
