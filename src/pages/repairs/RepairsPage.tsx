@@ -50,7 +50,7 @@ import {
 import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
 import { SafeSelect, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
-import { applyTableColumnsLayout, useTableColumnsConfig } from '../../core/config';
+import { applyTableColumnsLayout, useTableColumnsConfig, useTraineeMode } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags/featureFlags';
 import { parseProblemField } from '../../features/repairs/utils/repairIntakeCodec';
 import { usePersistedState } from '../../hooks/usePersistedState';
@@ -625,6 +625,7 @@ export function RepairsPage({
   );
   const perms = usePermissions(staff);
   const savedViewsEnabled = useFeatureFlag('enableSavedViews');
+  const { isTraineeMode } = useTraineeMode();
   const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
   const { columns: repairColLayout } = useTableColumnsConfig('repairs');
   const configuredColumns = useMemo(
@@ -647,10 +648,10 @@ export function RepairsPage({
     enableGlobalFilter: false,
     enableColumnFilters: false,
     enableColumnActions: false,
-    enableColumnPinning: true,
-    enableDensityToggle: true,
+    enableColumnPinning: !isTraineeMode,
+    enableDensityToggle: !isTraineeMode,
     enableFullScreenToggle: false,
-    enableHiding: true,
+    enableHiding: !isTraineeMode,
     onDensityChange: mrtState.onDensityChange,
     onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     initialState: {
@@ -817,18 +818,20 @@ export function RepairsPage({
               }}
             />
 
-            <SafeSelect
-              size="sm"
-              w={{ base: '100%', xs: 230 }}
-              allowDeselect={false}
-              disabled={!canViewAllPoints && stores.length <= 1}
-              aria-label="Фильтр точки сервиса"
-              value={pointFilter}
-              onChange={(val) => {
-                if (val) setPointFilter(val);
-              }}
-              data={pointSelectOptions}
-            />
+            {!isTraineeMode && (
+              <SafeSelect
+                size="sm"
+                w={{ base: '100%', xs: 230 }}
+                allowDeselect={false}
+                disabled={!canViewAllPoints && stores.length <= 1}
+                aria-label="Фильтр точки сервиса"
+                value={pointFilter}
+                onChange={(val) => {
+                  if (val) setPointFilter(val);
+                }}
+                data={pointSelectOptions}
+              />
+            )}
           </Group>
 
           {/* 2. Горизонтально прокручиваемые вкладки статусов со счётчиками */}

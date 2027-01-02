@@ -12,6 +12,7 @@ import {
   Text,
 } from '@mantine/core';
 import { ArrowDown, ArrowUp, Columns3, RotateCcw } from 'lucide-react';
+import { useTraineeMode } from '../config/traineeMode';
 import {
   useTableColumnsConfig,
   type ConfigurableTableId,
@@ -37,9 +38,14 @@ export function TableColumnsDesignerButton({
   actorRole,
   hiddenColumnIds,
 }: TableColumnsDesignerButtonProps) {
+  const { isTraineeMode } = useTraineeMode();
   const { columns, isCustomized, toggleColumn, moveColumn, resetColumns } =
     useTableColumnsConfig(tableId);
   const [opened, setOpened] = useState(false);
+
+  if (isTraineeMode) {
+    return null;
+  }
 
   const displayColumns = hiddenColumnIds
     ? columns.filter((c) => !hiddenColumnIds.has(c.id))

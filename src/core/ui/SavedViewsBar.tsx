@@ -17,6 +17,7 @@ import {
   type SavedViewRecord,
   type SavedViewScope,
 } from '../config/savedViews';
+import { useTraineeMode } from '../config/traineeMode';
 import { recordStaffAudit } from '../telemetry/auditLog';
 
 export interface SavedViewsBarProps<S extends SavedViewScope> {
@@ -40,9 +41,14 @@ export function SavedViewsBar<S extends SavedViewScope>({
   actorName,
   actorRole,
 }: SavedViewsBarProps<S>) {
+  const { isTraineeMode } = useTraineeMode();
   const { views, saveView, removeView } = useSavedViews(scope);
   const [popoverOpened, setPopoverOpened] = useState(false);
   const [draftName, setDraftName] = useState('');
+
+  if (isTraineeMode) {
+    return null;
+  }
 
   const handleSave = () => {
     const clean = draftName.trim();

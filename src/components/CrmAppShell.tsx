@@ -3,7 +3,9 @@ import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { useLongRunningSessionGuard } from '../core/boot/useLongRunningSessionGuard';
+import { useTraineeMode } from '../core/config/traineeMode';
 import { createStorageSlot } from '../core/storage/createStorageSlot';
+import { recordStaffAudit } from '../core/telemetry/auditLog';
 import {
   evaluateWeeklyBackupReminder,
   markWeeklyBackupReminderShown,
@@ -35,6 +37,7 @@ import {
   BarChart3,
   BookOpen,
   CalendarCheck,
+  GraduationCap,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -353,6 +356,28 @@ export function CrmAppShell({
   });
 
   const perms = usePermissions(staff);
+  const { isTraineeMode, toggleTraineeMode } = useTraineeMode();
+
+  const handleToggleTraineeUi = useCallback(() => {
+    const next = toggleTraineeMode();
+    recordStaffAudit({
+      actorName: staff.fullName || staff.email,
+      actorRole: perms.roleLabel,
+      category: 'module_config',
+      summary: next
+        ? 'Включён простой интерфейс «Режим стажёра»'
+        : 'Выключен «Режим стажёра» (возвращён полный интерфейс)',
+    });
+    notifications.show({
+      id: 'crm-trainee-mode-toast',
+      color: next ? 'teal' : 'blue',
+      autoClose: 2800,
+      title: next ? 'Режим «Стажёр» включён' : 'Полный режим интерфейса',
+      message: next
+        ? 'Скрыты сложные фильтры, конструктор колонок и второстепенные кнопки'
+        : 'Все фильтры, виды, колонки и инструменты снова отображаются',
+    });
+  }, [toggleTraineeMode, staff.fullName, staff.email, perms.roleLabel]);
 
   useEffect(() => {
     if (!perms.canManageSettings) return undefined;
@@ -694,6 +719,50 @@ export function CrmAppShell({
               )}
 
               <OfflineSyncBadge staff={staff} currentStore={currentStore} />
+
+              <Tooltip
+                multiline
+                w={260}
+                withArrow
+                label={
+                  isTraineeMode
+                    ? 'Включён простой интерфейс «Стажёр». Нажмите, чтобы вернуть полный вид со всеми фильтрами и колонками'
+                    : 'Включить режим «Стажёр»: упростить экран для нового продавца (скрыть сложные фильтры, конструктор колонок и лишние кнопки)'
+                }
+              >
+                <Box component="span" style={{ display: 'inline-flex' }}>
+                  <Button
+                    visibleFrom="lg"
+                    type="button"
+                    size="compact-xs"
+                    h={28}
+                    px={9}
+                    radius="md"
+                    color={isTraineeMode ? 'teal' : 'gray'}
+                    variant={isTraineeMode ? 'light' : 'subtle'}
+                    leftSection={<GraduationCap size={15} />}
+                    aria-pressed={isTraineeMode}
+                    data-testid="header-trainee-mode-toggle"
+                    onClick={handleToggleTraineeUi}
+                  >
+                    {isTraineeMode ? 'Стажёр · ВКЛ' : 'Стажёр'}
+                  </Button>
+                  <ActionIcon
+                    hiddenFrom="lg"
+                    type="button"
+                    size="md"
+                    radius="md"
+                    color={isTraineeMode ? 'teal' : 'gray'}
+                    variant={isTraineeMode ? 'light' : 'subtle'}
+                    aria-label={isTraineeMode ? 'Выключить режим Стажёр' : 'Включить режим Стажёр'}
+                    aria-pressed={isTraineeMode}
+                    data-testid="header-trainee-mode-toggle-compact"
+                    onClick={handleToggleTraineeUi}
+                  >
+                    <GraduationCap size={17} />
+                  </ActionIcon>
+                </Box>
+              </Tooltip>
 
               {perms.canAccessSection('help') && (
                 <Tooltip label="Инструкция по текущему разделу">

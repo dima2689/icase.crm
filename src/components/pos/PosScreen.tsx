@@ -4,7 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { appendCustomFieldsToText, getVisibleDictionaryItems, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
+import { appendCustomFieldsToText, getVisibleDictionaryItems, useModuleConfig, useTraineeMode, type CustomFieldValuesMap } from '../../core/config';
 import { evaluatePosSaleRules } from '../../core/config/moduleConfig';
 import { useFeatureFlag } from '../../core/flags';
 import { DynamicCustomFields, HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal, SectionSettingsButton } from '../../core/ui';
@@ -323,6 +323,7 @@ export function PosScreen({
     };
   }, []);
   const { canViewCostPrice, canManageSettings, canReceiveStock } = usePermissions(staff);
+  const { isTraineeMode, setTraineeMode } = useTraineeMode();
   const canManageServices = canViewCostPrice || canManageSettings;
   const [quickReceiveOpen, setQuickReceiveOpen] = useState(false);
   const [quickReceiveSeed, setQuickReceiveSeed] = useState<PosQuickReceiveSeed | null>(null);
@@ -2712,7 +2713,7 @@ export function PosScreen({
             </Tooltip>
             )}
 
-            {!inDrawer && (
+            {!inDrawer && !isTraineeMode && (
               <Tooltip label="Открыть экран покупателя (/customer-display)">
                 <ActionIcon
                   type="button"
@@ -2850,7 +2851,7 @@ export function PosScreen({
                 </Tooltip>
               );
             })}
-            {canManageServices && (
+            {canManageServices && !isTraineeMode && (
               <Button
                 type="button"
                 size="compact-xs"
@@ -3711,6 +3712,36 @@ export function PosScreen({
                 </Alert>
               )}
 
+              {isTraineeMode && (
+                <Paper
+                  px="xs"
+                  py={5}
+                  radius="md"
+                  withBorder
+                  data-testid="pos-trainee-hint-bar"
+                  style={{
+                    borderColor: '#99F6E4',
+                    backgroundColor: '#F0FDFA',
+                  }}
+                >
+                  <Group justify="space-between" align="center" wrap="wrap" gap={6}>
+                    <Text size="xs" fw={600} c="teal.9" lh={1.3}>
+                      Простой режим «Стажёр»: 1) Отсканируйте IMEI или выберите товар → 2) Выберите оплату в чеке → 3) Пробейте продажу
+                    </Text>
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      variant="subtle"
+                      color="teal"
+                      data-testid="pos-exit-trainee-mode-btn"
+                      onClick={() => setTraineeMode(false)}
+                    >
+                      Полный вид
+                    </Button>
+                  </Group>
+                </Paper>
+              )}
+
               <Group
                 gap={6}
                 align="center"
@@ -3972,7 +4003,7 @@ export function PosScreen({
                       </Text>
                     </Menu.Item>
 
-                    {canManageServices && (
+                    {canManageServices && !isTraineeMode && (
                       <Menu.Item
                         leftSection={<Wrench size={16} color="#2563EB" />}
                         data-testid="pos-menu-manage-services"
@@ -3987,7 +4018,7 @@ export function PosScreen({
                       </Menu.Item>
                     )}
 
-                    {!isBelowDesktop && (
+                    {!isBelowDesktop && !isTraineeMode && (
                       <Menu.Item
                         leftSection={<Monitor size={16} color="#475569" />}
                         data-testid="pos-menu-customer-display"
@@ -4054,7 +4085,7 @@ export function PosScreen({
                 </Box>
 
                 <Group gap="xs" align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-                  {canManageServices && (
+                  {canManageServices && !isTraineeMode && (
                     <Button
                       type="button"
                       size="sm"
@@ -4809,7 +4840,7 @@ export function PosScreen({
         )}
       </SafeModal>
 
-      {canManageServices && (
+      {canManageServices && !isTraineeMode && (
         <ServicesManagerModal
           opened={serviceManagerOpen}
           onClose={() => setServiceManagerOpen(false)}

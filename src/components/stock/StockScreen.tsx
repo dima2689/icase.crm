@@ -1,5 +1,5 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
-import { useModuleConfig } from '../../core/config';
+import { useModuleConfig, useTraineeMode } from '../../core/config';
 import { HorizontalPillBar, SafeSelect, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton, type HorizontalPillItem } from '../../core/ui';
 import { applyTableColumnsLayout, useTableColumnsConfig } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags/featureFlags';
@@ -2035,6 +2035,7 @@ export function StockScreen({
     [showCost],
   );
   const savedViewsEnabled = useFeatureFlag('enableSavedViews');
+  const { isTraineeMode } = useTraineeMode();
   const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
   const { columns: stockColLayout } = useTableColumnsConfig('stock');
   const configuredColumns = useMemo(
@@ -2069,9 +2070,9 @@ export function StockScreen({
     onColumnVisibilityChange: mrtState.onColumnVisibilityChange,
     enableGlobalFilter: false,
     enableColumnFilters: false,
-    enableDensityToggle: true,
+    enableDensityToggle: !isTraineeMode,
     enableFullScreenToggle: false,
-    enableHiding: true,
+    enableHiding: !isTraineeMode,
     enableStickyHeader: !isMobile,
     positionToolbarAlertBanner: 'top',
     initialState: {
@@ -2128,7 +2129,7 @@ export function StockScreen({
         <Badge variant="light" color="teal" size="lg" className="tabular-nums">
           IMEI в наличии: {summaryMetrics.imeiCount}
         </Badge>
-        {filteredRows.length > 0 && selectedRows.length < filteredRows.length && (
+        {!isTraineeMode && filteredRows.length > 0 && selectedRows.length < filteredRows.length && (
           <Button
             size="xs"
             variant="subtle"
@@ -2231,6 +2232,8 @@ export function StockScreen({
               wrap="nowrap"
               style={{ width: isMobile ? '100%' : 'auto', flexShrink: 0 }}
             >
+              {!isTraineeMode && (
+                <>
               <Menu withinPortal position="bottom-end" shadow="md" width={240}>
                 <Menu.Target>
                   <Button
@@ -2334,6 +2337,8 @@ export function StockScreen({
                   )}
                 </Menu.Dropdown>
               </Menu>
+                </>
+              )}
 
               <Tooltip label="Обновить остатки со склада" withArrow>
                 <ActionIcon
@@ -2459,6 +2464,7 @@ export function StockScreen({
                 }
               />
 
+              {!isTraineeMode && (
               <Button
                 type="button"
                 size="sm"
@@ -2500,6 +2506,7 @@ export function StockScreen({
                   )}
                 </Group>
               </Button>
+              )}
 
               {hasActiveFilters && (
                 <Tooltip label="Сбросить все фильтры" withArrow>
@@ -2724,7 +2731,7 @@ export function StockScreen({
                     )}
                   </SimpleGrid>
 
-                  {zeroStockProducts.length > 0 && (
+                  {!isTraineeMode && zeroStockProducts.length > 0 && (
                     <Button
                       type="button"
                       size="xs"
@@ -2911,8 +2918,19 @@ export function StockScreen({
               )}
             </Group>
 
-            {/* Десктоп строка 2 (36px): Сетка выпадающих списков с живыми счётчиками */}
-            <Box
+            {isTraineeMode ? (
+              categoryPillItems.length > 1 && (
+                <HorizontalPillBar
+                  items={categoryPillItems}
+                  value={activePrimaryCategoryValue}
+                  onChange={(val) => setCategoryFilter(val || 'all')}
+                  ariaLabel="Фильтр по категории"
+                  data-testid="stock-trainee-category-pills"
+                  pillTestIdPrefix="stock-category-pill"
+                />
+              )
+            ) : (
+              <Box
               data-testid="stock-filter-dropdowns-row"
               style={{
                 display: 'grid',
@@ -3133,6 +3151,7 @@ export function StockScreen({
               />
               )}
             </Box>
+            )}
           </Stack>
         )}
       </Paper>

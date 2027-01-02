@@ -39,6 +39,7 @@ import {
   type CustomFieldType,
   type ModuleSectionKey,
 } from '../config/moduleConfig';
+import { useTraineeMode } from '../config/traineeMode';
 import { usePermissions } from '../rbac/permissions';
 import { SafeDrawer } from './SafeModal';
 import { MoneyInput, SafeNumberInput } from './SafeNumberInput';
@@ -2071,9 +2072,10 @@ export function SectionSettingsButton({
   'data-testid': dataTestId,
 }: SectionSettingsButtonProps) {
   const perms = usePermissions(staff);
+  const { isTraineeMode } = useTraineeMode();
   const [opened, setOpened] = useState(false);
 
-  if (!perms.canManageSettings) {
+  if (!perms.canManageSettings || isTraineeMode) {
     return null;
   }
 

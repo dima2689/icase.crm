@@ -38,6 +38,7 @@ import type { StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import {
   useModuleConfig,
+  useTraineeMode,
   type CrmModuleConfigV1,
   type CustomFieldType,
   type ModuleSectionKey,
@@ -418,6 +419,7 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
     toggleCustomFieldHidden,
   } = useModuleConfig();
 
+  const { isTraineeMode, setTraineeMode } = useTraineeMode();
   const [activeSectionKey, setActiveSectionKey] = useState<ModuleSectionKey>('repairs');
   const [drawerSection, setDrawerSection] = useState<ModuleSectionKey | null>(null);
   const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
@@ -653,6 +655,42 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
 
   return (
     <Stack gap="md" data-testid="module-builder-settings-tab">
+      {/* Быстрое включение простого интерфейса «Режим стажёра» на этом терминале */}
+      <Paper
+        p="md"
+        radius="md"
+        withBorder
+        data-testid="settings-trainee-mode-card"
+        style={{
+          borderColor: isTraineeMode ? '#5EEAD4' : '#E2E8F0',
+          backgroundColor: isTraineeMode ? '#F0FDFA' : '#FFFFFF',
+        }}
+      >
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Box style={{ flex: '1 1 280px', minWidth: 0 }}>
+            <Group gap="xs" align="center">
+              <Text fw={700} size="sm">
+                Режим «Стажёр» (простой интерфейс для новых продавцов)
+              </Text>
+              <Badge size="xs" color={isTraineeMode ? 'teal' : 'gray'} variant="light">
+                {isTraineeMode ? 'Включён' : 'Выключен'}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" mt={3}>
+              Скрывает конструктор колонок, сохранённые виды, сложные фильтры оборачиваемости/резервов,
+              меню выгрузки Excel/XML и шестерёнки разделов. Также переключается в 1 клик кнопкой «Стажёр» в верхней шапке CRM.
+            </Text>
+          </Box>
+          <Switch
+            size="md"
+            color="teal"
+            checked={isTraineeMode}
+            label={isTraineeMode ? 'Простой вид активен' : 'Полный вид'}
+            data-testid="settings-trainee-mode-switch"
+            onChange={(e) => setTraineeMode(e.currentTarget.checked)}
+          />
+        </Group>
+      </Paper>
       {/* Шапка выбора раздела конструктора */}
       <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}>
         <Stack gap="sm">
