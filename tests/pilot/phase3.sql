@@ -1,21 +1,3 @@
-insert into auth.users(id) values ('bad55000-0000-4000-8000-000000000001'),('bad55000-0000-4000-8000-000000000002'),('bad55000-0000-4000-8000-000000000003');
-insert into points(id,name) values ('bad55000-0000-4000-8000-000000000010','QA retail'),('bad55000-0000-4000-8000-000000000011','QA other');
-insert into staff(id,full_name,role,point_id) values
-  ('bad55000-0000-4000-8000-000000000001','QA admin','owner',null),
-  ('bad55000-0000-4000-8000-000000000003','QA colleague','seller','bad55000-0000-4000-8000-000000000010'),
-  ('bad55000-0000-4000-8000-000000000002','QA seller','seller','bad55000-0000-4000-8000-000000000010');
-insert into warehouses(id,name,point_id) values
-  ('bad55000-0000-4000-8000-000000000020','QA cash','bad55000-0000-4000-8000-000000000010'),
-  ('bad55000-0000-4000-8000-000000000021','QA web',null);
-update points set cash_wh='bad55000-0000-4000-8000-000000000020' where id='bad55000-0000-4000-8000-000000000010';
-update settings set site_reserve_wh='bad55000-0000-4000-8000-000000000021' where id=1;
-insert into shifts(point_id,num,open_cash) values ('bad55000-0000-4000-8000-000000000010','QA reserve',0);
-insert into products(id,name,price) values ('bad55000-0000-4000-8000-000000000030','QAhold',100);
-insert into customers(id,name) values ('bad55000-0000-4000-8000-000000000040','QA hold');
-insert into products(id,name,price,track_serial) values ('bad55000-0000-4000-8000-000000000031','QAserial',100,true);
-insert into storage.objects(bucket_id,name) values('repair-photos','intake/mock-11.jpg');
-insert into stock_movements(product_id,warehouse_id,type,qty,ref)
-  values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000020','in',3,'QA');
 set local role authenticated;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
 -- Check real read models for the journal and the device history as a signed-in user.
@@ -26,7 +8,7 @@ select s.id,s.num,s.shift_id,s.tradein_amount,s.total,i.id,i.serial,i.unit_id,i.
   join returns ret on ret.id=ri.return_id limit 0;
 select d.id,d.type,d.status,d.posted_at,l.product_id,l.unit_ids,l.new_units,p.path
   from stock_docs d join stock_doc_lines l on l.doc_id=d.id join stock_doc_photos p on p.doc_id=d.id limit 0;
-do $
+do $$
 declare pt uuid:='bad55000-0000-4000-8000-000000000010'; wh uuid:='bad55000-0000-4000-8000-000000000020';
  pid uuid:='bad55000-0000-4000-8000-000000000030'; sn uuid:='bad55000-0000-4000-8000-000000000031';
  cid uuid:='bad55000-0000-4000-8000-000000000040'; sh uuid:=current_shift(pt); uid uuid; po uuid;
