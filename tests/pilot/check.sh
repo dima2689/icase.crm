@@ -57,6 +57,10 @@ test "$(sql restored -c "select count(*) from customers where name='QA before mi
 sql postgres -c "create database drift0043 template restored"
 sql postgres -c "alter database drift0043 set search_path=public,extensions"
 sql restored -f - < db/tests/fingerprint.sql > "$scratch/expected-sale"
+# Reapplying the forward repair must preserve all policies and the schema.
+sql restored -1 -f - < db/migrations/0079_restore_repair_services_staff_read.sql
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-policy-replay"
+cmp "$scratch/expected-sale" "$scratch/after-policy-replay"
 sql drift0043 -f - <<'SQL'
 drop function public.create_sale(uuid,uuid,jsonb,jsonb,numeric,text,numeric,text,sale_channel);
 create function public.create_sale(p_wh uuid,p_customer uuid,p_items jsonb,p_payments jsonb,
