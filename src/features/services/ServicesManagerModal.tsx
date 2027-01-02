@@ -39,7 +39,7 @@ import {
 export const ServiceFormSchema = z.object({
   name: z.string().trim().min(2, 'Введите название услуги (минимум 2 символа)'),
   category: z.enum(SERVICE_CATEGORIES),
-  scope: z.enum(SERVICE_SCOPES),
+  scope: z.enum(SERVICE_SCOPES).optional(),
   price: z
     .number({ invalid_type_error: 'Укажите цену услуги' })
     .min(0, 'Цена не может быть отрицательной (0 ₽ — подарок)'),
@@ -131,7 +131,7 @@ export function ServicesManagerModal({
       id: editingService?.id,
       name: values.name,
       category: values.category as ServiceCategory,
-      scope: values.scope as ServiceScope,
+      scope: (values.scope as ServiceScope | undefined) ?? inferDefaultServiceScope(values.category as ServiceCategory, values.name),
       price: values.price,
       costPrice: values.costPrice ?? undefined,
       isPinned: values.isPinned,
@@ -234,7 +234,7 @@ export function ServicesManagerModal({
                 <SegmentedControl
                   fullWidth
                   size={isMobile ? 'md' : 'xs'}
-                  value={field.value}
+                  value={field.value ?? 'pos'}
                   onChange={(val) => field.onChange(val as ServiceScope)}
                   data={SERVICE_SCOPES.map((sc) => ({
                     value: sc,
