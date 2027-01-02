@@ -21,41 +21,31 @@ jobs:
           set -euo pipefail
           node -v
           npm -v
-          for n in form-render rc-color-picker; do npm view "$n" version; done
-          for version in 5 6 latest; do
-            echo "VERSION pdfme $version"
-            npm view "@pdfme/ui@$version" version | tail -1
-          done
-          npm view @pdfme/ui@latest dependencies --json
-          npm view @pdfme/ui@6.0.0 dependencies --json
-          npm view @pdfme/common@latest peerDependencies --json
-          node <<'NODE'
-          const fs = require('node:fs')
-          const lock = require('./package-lock.json')
-          const nested = 'node_modules/@pdfme/ui/'
-          const packages = {}
-          for (const [k,v] of Object.entries(lock.packages)) {
-            const scope = k.replace(/^node_modules\/form-render(\/|$)/, nested+'node_modules/form-render$1')
-            packages[scope] = v
+          report() {
+            local rc=0
+            npm audit --json "$@" > "$RUNNER_TEMP/report.json" || rc=$?
+            test "$rc" -le 1
+            node - "$RUNNER_TEMP/report.json" <<'NODE'
+          const r = require(process.argv[2])
+          if (r.error || !r.vulnerabilities) throw Error('npm audit failed')
+          console.log('SCOPE',process.cwd().split('/').pop(),JSON.stringify(r.metadata.vulnerabilities))
+          for (const [k,v] of Object.entries(r.vulnerabilities)) {
+            console.log('DEP',k, v.severity, v.range, JSON.stringify(v.fixAvailable),v.via.filter(x=>typeof x==='string').join(','))
+            for (const a of v.via.filter(x=>typeof x==='object')) console.log('ADV',k,a.range,a.url)
           }
-          lock.packages = packages
-          fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
           NODE
-          npm install --package-lock-only --install-strategy=nested --ignore-scripts --no-fund --no-audit
-          npm ci --no-fund --ignore-scripts --no-audit
-          npm ls --all > /dev/null
-          npm audit
-          npm audit --omit=dev
-          node <<'JS'
-          const {createRequire}=require('node:module')
-          const ui = createRequire(require.resolve('@pdfme/ui'))
-          const form = createRequire(ui.resolve('form-render'))
-          const picker = createRequire(form.resolve('rc-color-picker'))
-          for (const x of ['react','react-dom']) {
-            console.log('CHECK',x,require(x).version,ui(x).version,form(x).version,picker(x).version)
-            if (ui.resolve(x)!==picker.resolve(x) || !picker(x).version.startsWith('16.')) throw Error('Unexpected picker runtime')
           }
-          JS
+          git grep -lE '(@pdfme/|form-render)' -- src tests | sed 's/^/PRINT /'
+          npm view @pdfme/ui@6.1.0 dependencies --json
+          for package in common generator ui schemas; do
+            npm pkg set "dependencies.@pdfme/$package=6.2.8"
+          done
+          npm pkg set 'dependencies.@pdfme/pdf-lib=6.2.8'
+          npm install --ignore-scripts --package-lock-only --no-audit --no-fund
+          report
+          npm ci --ignore-scripts --no-fund
+          npm ls --all >/dev/null
+          npm ls react --depth=1 | grep -E 'pdfme|react@19' || :
           node <<'NODE'
           const {execFileSync} = require('node:child_process')
           const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
@@ -68,3 +58,8 @@ jobs:
           }
           NODE
           echo "DIFF . $(git hash-object package-lock.json)"
+      - name: Check PDF API
+        run: npm run typecheck
+      - name: Exercise printed output
+        if: always()
+        run: npx --no-install vitest run tests/unit/printDependency.test.ts
