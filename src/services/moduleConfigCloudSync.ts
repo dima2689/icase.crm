@@ -13,6 +13,11 @@ import {
   saveCustomSavedViews,
 } from '../core/config/savedViews';
 import {
+  loadSectionGuideNotes,
+  normalizeSectionGuideNotes,
+  saveSectionGuideNotes,
+} from '../core/config/sectionGuides';
+import {
   loadTableColumnsState,
   normalizeTableColumnsState,
   saveTableColumnsState,
@@ -62,6 +67,7 @@ const CloudConfigEnvelopeSchema = z.object({
   savedViews: z.unknown().optional(),
   rolePolicies: z.unknown().optional(),
   tableColumns: z.unknown().optional(),
+  guideNotes: z.unknown().optional(),
   auditLog: z.unknown().optional(),
 });
 
@@ -97,6 +103,7 @@ export async function publishModuleConfigToAllTerminals(
       savedViews: loadCustomSavedViews(),
       rolePolicies: loadRolePolicyOverrides(),
       tableColumns: loadTableColumnsState(),
+      guideNotes: loadSectionGuideNotes(),
       auditLog: getStaffAuditEntries().slice(0, 150),
     };
 
@@ -184,6 +191,7 @@ export async function pullModuleConfigFromCloud(options?: {
       savedViews: rawViews,
       rolePolicies: rawPolicies,
       tableColumns: rawColumns,
+      guideNotes: rawGuideNotes,
       auditLog: rawAudit,
     } = envelopeRes.data;
     const prevMeta = moduleConfigSyncMetaSlot.read();
@@ -221,6 +229,9 @@ export async function pullModuleConfigFromCloud(options?: {
     }
     if (rawColumns !== undefined) {
       saveTableColumnsState(normalizeTableColumnsState(rawColumns));
+    }
+    if (rawGuideNotes !== undefined) {
+      saveSectionGuideNotes(normalizeSectionGuideNotes(rawGuideNotes));
     }
 
     moduleConfigSyncMetaSlot.write({

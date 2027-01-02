@@ -195,13 +195,14 @@ describe('Боковое меню навигации AppShell.Navbar (отсут
     const navLinks = Array.from(
       scrollSection.querySelectorAll<HTMLAnchorElement>('[data-testid^="sidebar-nav-link-"]'),
     );
-    expect(navLinks).toHaveLength(13);
+    expect(navLinks).toHaveLength(14);
     expect(navLinks[0]?.getAttribute('data-testid')).toBe('sidebar-nav-link-pos');
     expect(navLinks[0]).toHaveTextContent('Касса (POS)');
     expect(navLinks[1]?.getAttribute('data-testid')).toBe('sidebar-nav-link-summary');
     expect(navLinks[8]?.getAttribute('data-testid')).toBe('sidebar-nav-link-telegram-bot');
     expect(navLinks[9]?.getAttribute('data-testid')).toBe('sidebar-nav-link-tradein-bot');
-    expect(navLinks[12]?.getAttribute('data-testid')).toBe('sidebar-nav-link-settings');
+    expect(navLinks[12]?.getAttribute('data-testid')).toBe('sidebar-nav-link-help');
+    expect(navLinks[13]?.getAttribute('data-testid')).toBe('sidebar-nav-link-settings');
   });
 
   it('2. RBAC через usePermissions(): под owner видны все 13 пунктов (включая Telegram-бот и Trade-in · бот), под seller и manager закрытые разделы скрыты', () => {

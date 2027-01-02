@@ -33,7 +33,9 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   BarChart3,
+  BookOpen,
   CalendarCheck,
+  HelpCircle,
   LayoutDashboard,
   LogOut,
   Package,
@@ -158,6 +160,12 @@ export const NAV_SECTIONS: readonly NavSectionConfig[] = [
     icon: <Printer size={18} />,
   },
   {
+    key: 'help',
+    label: 'Инструкции',
+    description: 'Памятки по всем разделам',
+    icon: <BookOpen size={18} />,
+  },
+  {
     key: 'settings',
     label: 'Настройки',
     description: 'Точки, сотрудники и интеграции',
@@ -171,6 +179,7 @@ function mapRouteSegmentAlias(segment: string): string {
   if (segment === 'market' || segment === 'prices') return 'price-monitor';
   if (segment === 'tg-bot' || segment === 'telegram-price-bot' || segment === 'publish') return 'telegram-bot';
   if (segment === 'tradein') return 'tradein-bot';
+  if (segment === 'guides' || segment === 'docs' || segment === 'instructions') return 'help';
   return segment;
 }
 
@@ -222,6 +231,7 @@ interface CrmAppShellProps {
   activeSection: AppSectionKey;
   currentRoutePath?: string;
   onSelectSection: (section: AppSectionKey) => void;
+  onOpenContextualHelp?: () => void;
   onSignOut: () => Promise<void>;
   onOpenWarrantyChecker?: () => void;
   onOpenSpotlight?: () => void;
@@ -238,6 +248,7 @@ export function CrmAppShell({
   stores,
   selectedStoreId,
   onSelectSection,
+  onOpenContextualHelp,
   activeSection,
   currentRoutePath,
   onSelectStore,
@@ -644,6 +655,28 @@ export function CrmAppShell({
               )}
 
               <OfflineSyncBadge staff={staff} currentStore={currentStore} />
+
+              {perms.canAccessSection('help') && (
+                <Tooltip label="Инструкция по текущему разделу">
+                  <ActionIcon
+                    variant={activeSection === 'help' ? 'light' : 'subtle'}
+                    color={activeSection === 'help' ? 'blue' : 'gray'}
+                    size="md"
+                    radius="md"
+                    aria-label="Открыть инструкцию по разделу"
+                    data-testid="header-contextual-help-btn"
+                    onClick={() => {
+                      if (onOpenContextualHelp) {
+                        onOpenContextualHelp();
+                      } else {
+                        onSelectSection('help');
+                      }
+                    }}
+                  >
+                    <HelpCircle size={17} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
 
               <Divider orientation="vertical" h={28} visibleFrom="md" />
 

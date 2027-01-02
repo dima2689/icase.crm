@@ -446,6 +446,7 @@ const SECTION_ROLES: Record<AppSectionKey, readonly StaffRole[]> = {
   analytics: ['owner', 'manager'],
   printing: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
   settings: ['owner', 'manager'],
+  help: ['owner', 'manager', 'seller', 'master', 'storekeeper'],
 };
 
 const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
@@ -462,6 +463,7 @@ const SECTION_DENIED_TOKENS: Record<AppSectionKey, readonly string[]> = {
   analytics: ['reports', 'view:reports', 'analytics', 'view:analytics'],
   printing: ['print', 'view:printing'],
   settings: ['settings', 'view:settings'],
+  help: ['view:help'],
 };
 
 export function checkPermissionForStaff(

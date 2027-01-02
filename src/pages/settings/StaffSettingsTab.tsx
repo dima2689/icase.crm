@@ -135,6 +135,7 @@ const MATRIX_SECTIONS: Array<{ key: AppSectionKey; label: string; defaultRoles: 
   { key: 'shifts', label: 'Смены и касса', defaultRoles: ['owner', 'manager', 'seller'] },
   { key: 'clients', label: 'Клиенты', defaultRoles: ['owner', 'manager', 'seller', 'master'] },
   { key: 'printing', label: 'Печать ценников и актов', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
+  { key: 'help', label: 'Инструкции и регламенты', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
   { key: 'analytics', label: 'Аналитика руководителя', defaultRoles: ['owner', 'manager'] },
   { key: 'settings', label: 'Настройки CRM', defaultRoles: ['owner', 'manager'] },
 ];
@@ -1097,7 +1098,7 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
                     onChange={(v) => setMatrixMode(v as 'permissions' | 'sections')}
                     data={[
                       { value: 'permissions', label: 'Действия и поля (16)' },
-                      { value: 'sections', label: 'Разделы меню (10)' },
+                      { value: 'sections', label: 'Разделы меню (11)' },
                     ]}
                   />
                   {perms.isOwner && hasPolicyOverrides && (

@@ -110,6 +110,9 @@ const LazyPrintingPage = lazyWithRetry(() =>
 const LazySettingsPage = lazyWithRetry(() =>
   import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
+const LazyHelpGuidesPage = lazyWithRetry(() =>
+  import('./pages/help/HelpGuidesPage').then((m) => ({ default: m.HelpGuidesPage })),
+);
 const LazyCustomerDisplayPage = lazyWithRetry(() => import('./pages/pos/CustomerDisplayPage'));
 const LazyWarrantyCheckerModal = lazyWithRetry(() =>
   import('./features/warranty/WarrantyCheckerModal').then((m) => ({
@@ -137,6 +140,7 @@ const ALL_SECTIONS: readonly AppSectionKey[] = [
   'tradein-bot',
   'analytics',
   'printing',
+  'help',
   'settings',
 ];
 
@@ -153,6 +157,7 @@ const SECTION_LABELS: Record<AppSectionKey, string> = {
   'tradein-bot': 'Trade-in · бот',
   analytics: 'Аналитика',
   printing: 'Редактор шаблонов',
+  help: 'Инструкции',
   settings: 'Настройки',
 };
 
@@ -171,6 +176,7 @@ function normalizeSectionAlias(raw: string): string {
   if (raw === 'market' || raw === 'prices') return 'price-monitor';
   if (raw === 'tg-bot' || raw === 'telegram-price-bot' || raw === 'publish') return 'telegram-bot';
   if (raw === 'tradein') return 'tradein-bot';
+  if (raw === 'guides' || raw === 'docs' || raw === 'instructions') return 'help';
   return raw;
 }
 
@@ -362,6 +368,7 @@ export function App() {
   const [pendingSpotlightStockSearch, setPendingSpotlightStockSearch] = useState<string | null>(null);
   const [pendingOpenClientId, setPendingOpenClientId] = useState<string | null>(null);
   const [pendingOpenCreateRepair, setPendingOpenCreateRepair] = useState(false);
+  const [helpFocusSection, setHelpFocusSection] = useState<Exclude<AppSectionKey, 'help'> | null>(null);
 
   // Автосинхронизация справочника Услуг, резервов, серийников аксессуаров и общих настроек между всеми ПК через Supabase
   useEffect(() => {
@@ -961,6 +968,12 @@ export function App() {
             : `/${effectiveSection}`
         }
         onSelectSection={handleSelectSection}
+        onOpenContextualHelp={() => {
+          if (effectiveSection !== 'help') {
+            setHelpFocusSection(effectiveSection);
+          }
+          handleSelectSection('help');
+        }}
         onSignOut={handleSignOut}
         onOpenWarrantyChecker={() => setWarrantyCheckerOpened(true)}
         onOpenSpotlight={openGlobalSpotlight}
@@ -1225,6 +1238,18 @@ export function App() {
                 pendingOpenClientId={pendingOpenClientId}
                 onConsumePendingOpenClientId={() => setPendingOpenClientId(null)}
               />,
+            );
+          }
+
+          if (effectiveSection === 'help' && staffPerms.canAccessSection('help')) {
+            return wrapRouteView(
+              <LazyHelpGuidesPage
+                staff={staff}
+                focusSection={helpFocusSection}
+                onConsumeFocusSection={() => setHelpFocusSection(null)}
+                onNavigateToSection={(target) => handleSelectSection(target)}
+              />,
+              'Инструкции и регламенты',
             );
           }
 
