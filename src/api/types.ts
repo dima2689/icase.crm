@@ -127,6 +127,7 @@ export interface ShiftRecord {
   closeNote?: string;
   metrics?: ShiftKpiMetrics;
   manualOps?: CashOperationRecord[];
+  operations?: CashOperationRecord[];
 }
 
 export type ReceiptPeriodFilter = 'today' | 'shift' | '7d' | 'all';
@@ -254,6 +255,7 @@ export const STOCK_STATUS_LABELS: Record<StockStatusKey, { label: string; color:
 };
 
 export interface StockRow {
+  inheritsCatalogPrice?: boolean;
   rowId: string;
   isSerialized: boolean;
   unitId: string | null;
@@ -320,7 +322,7 @@ export interface StockListResponse {
 
 export interface ImeiTimelineEvent {
   id: string;
-  kind: 'receive' | 'transfer' | 'repair' | 'sale' | 'status';
+  kind: 'receive' | 'transfer' | 'repair' | 'sale' | 'status' | 'return' | 'reserve';
   title: string;
   subtitle: string;
   timestamp: string;
@@ -329,6 +331,7 @@ export interface ImeiTimelineEvent {
 }
 
 export interface ImeiHistoryDetails {
+  incomplete?: boolean;
   events: ImeiTimelineEvent[];
   photoUrls: string[];
   saleInfo: {
@@ -396,6 +399,7 @@ export interface CreateSaleInput {
 }
 
 export interface CreatedSaleReceipt {
+  preorderWarning?: string;
   saleId: string;
   saleNum: string;
   createdAt: string;

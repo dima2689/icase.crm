@@ -2052,9 +2052,10 @@ export function PosScreen({
       requestIdRef.current = createOperationId();
 
       notifications.show({
-        color: 'teal',
+        color: receipt.preorderWarning ? 'orange' : 'teal',
+        autoClose: receipt.preorderWarning ? false : undefined,
         title: `Чек №${receipt.saleNum} проведён`,
-        message: `Сумма продажи: ${formatMoney(receipt.total)}. Остатки склада обновлены.`,
+        message: receipt.preorderWarning ?? `Сумма продажи: ${formatMoney(receipt.total)}. Остатки склада обновлены.`,
       });
 
       // Асинхронные антифрод-уведомления владельцу в Telegram (fire-and-forget)

@@ -80,10 +80,77 @@ for suite in point_with_warehouse pos_warehouse retail_availability single_shop 
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
-for db in tenant_a tenant_b raceqa exchangeqa; do
+# Only the disposable PostgreSQL instance sees the draft functions. Roll back even the DDL.
+{
+  echo 'begin;'
+  cat proposals/phase3/transactions.sql
+  echo
+  cat tests/pilot/phase3_fixture.sql
+  cat tests/pilot/phase3.sql
+} | sql restored -f - > "$scratch/phase3"
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-phase3"
+cmp "$scratch/expected-sale" "$scratch/after-phase3"
+echo "PASS phase 3 transactions and original schema fingerprint"
+for db in tenant_a tenant_b raceqa exchangeqa checkoutqa; do
   sql postgres -c "create database $db template restored"
   sql postgres -c "alter database $db set search_path=public,extensions"
 done
+
+# A second disposable clone is needed for independent sessions to see the same rows.
+# The container is network-isolated and destroyed on exit. No connection outside the fixture.
+sql checkoutqa -1 -f - < proposals/phase3/transactions.sql
+sql checkoutqa -1 -f - < tests/pilot/phase3_fixture.sql
+sql checkoutqa -f - > "$scratch/stock-race" <<'SQL'
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
+select save_stock_document(null,
+  jsonb_build_object('type','in','wh_to','bad55000-0000-4000-8000-000000000020','request_id',gen_random_uuid()),
+  '[{"product_id":"bad55000-0000-4000-8000-000000000031","qty":1,"cost":50,"new_units":[{"serial_no":"QARACE12345"}]}]'::jsonb,true);
+commit;
+SQL
+cashier="begin; set local role authenticated; set local statement_timeout='25s'; set local request.jwt.claim.sub="
+primary_actor="$cashier'bad55000-0000-4000-8000-000000000001';"
+other_actor="$cashier'bad55000-0000-4000-8000-000000000002';"
+sale_request="bad55000-0000-4000-8000-000000000071"
+checkout_args="'bad55000-0000-4000-8000-000000000010',current_shift('bad55000-0000-4000-8000-000000000010'),
+  jsonb_build_object('p_wh','bad55000-0000-4000-8000-000000000020',
+  'p_items',jsonb_build_array(jsonb_build_object('product_id','bad55000-0000-4000-8000-000000000031',
+     'unit_id',(select id from units where serial_no='QARACE12345'),'qty',1,'price',100)),
+  'p_payments',jsonb_build_array(jsonb_build_object('method','cash','amount',100)))"
+checkout_call="select icase3_checkout('$sale_request',$checkout_args)"
+sql checkoutqa -c "$primary_actor $checkout_call; select pg_sleep(6); commit" </dev/null > "$scratch/first-sale" &
+first_checkout=$!
+for _ in {1..50}; do
+  sleeping=$(sql checkoutqa -c "select count(*) from pg_stat_activity where datname='checkoutqa' and wait_event='PgSleep'")
+  if [[ "$sleeping" = 1 ]]; then break; fi
+  sleep 0.1
+done
+test "$sleeping" = 1
+sql checkoutqa -c "$primary_actor $checkout_call; commit" </dev/null > "$scratch/repeated-sale" &
+same_checkout=$!
+sql checkoutqa -c "$other_actor select icase3_checkout(gen_random_uuid(),$checkout_args); commit" </dev/null > "$scratch/other-sale" 2>&1 &
+other_checkout=$!
+for _ in {1..40}; do
+  blocked=$(sql checkoutqa -c "select count(*) from pg_stat_activity where datname='checkoutqa' and wait_event_type='Lock'")
+  if [[ "$blocked" = 2 ]]; then break; fi
+  sleep 0.1
+done
+wait "$first_checkout"
+wait "$same_checkout"
+if wait "$other_checkout"; then echo "Competing sale succeeded" >&2; exit 1; fi
+if ! grep -q 'нет в наличии на складе' "$scratch/other-sale"; then
+  head -n 2 "$scratch/other-sale" >&2
+  exit 1
+fi
+echo "Competing transactions waiting on locks: $blocked"
+test "$blocked" = 2
+test "$(head -n 1 "$scratch/first-sale")" = "$(cat "$scratch/repeated-sale")"
+test "$(sql checkoutqa -c "select count(*) from sales")" = 1
+test "$(sql checkoutqa -c "select count(*) from pos_register_requests where kind='sale'")" = 1
+test "$(sql checkoutqa -c "select count(*) from units where serial_no='QARACE12345' and status='sold'")" = 1
+test "$(sql checkoutqa -c "select count(*) from cash_ops where type='sale' and amount=100")" = 1
+echo "PASS simultaneous retry and competing checkout for a single serial"
 
 sed 's/^rollback;$/commit;/' db/tests/single_shop.sql | sql exchangeqa -f - > "$scratch/checkout"
 # Node 24 strip-only mode cannot load the TypeScript parameter properties of WooSyncService.

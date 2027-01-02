@@ -1,3 +1,4 @@
+import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import {
   cleanScannedSerialOrImei,
@@ -513,10 +514,10 @@ export async function createPosSale(
     throw new Error('Откройте кассовую смену перед оформлением продажи');
   }
 
-  const { customerId, deferredCustomer } = await resolveOrCreateCustomer(
-    input.customerPhone,
-    input.customerName,
-  );
+  const atomic = isFeatureEnabled('enableTransactionalDocuments');
+  const { customerId, deferredCustomer } = atomic || input.preorderCheckout
+    ? { customerId: null, deferredCustomer: null }
+    : await resolveOrCreateCustomer(input.customerPhone, input.customerName);
   const saleOutboxTitle = `Продажа на сумму ${Math.round(input.total)} ₽`;
   const canOverrideCatalogPriceDirectly = checkPermissionForStaff(staff, 'canManageStock');
 
@@ -583,26 +584,55 @@ export async function createPosSale(
   const cleanTiImei = input.tradeIn.enabled ? cleanImeiDigits(input.tradeIn.imei) : '';
   const poCtx = input.preorderCheckout ?? null;
   let saleId = '';
+  let preorderWarning: string | undefined;
 
-  if (poCtx) {
-    // Проверяем актуальный статус предзаказа в БД (на случай авто-резерва при приёмке)
-    let livePo: unknown = null;
-    try {
-      const poRes = await supabase
-        .from('preorders')
-        .select('id,num,status,price,unit_id,product_id,note')
-        .eq('id', poCtx.preorderId)
-        .maybeSingle();
-      livePo = poRes.data ?? null;
-    } catch {
-      livePo = null;
+  if (atomic) {
+    const index = poCtx ? input.items.findIndex(item =>
+      !item.isCustom && item.productId === poCtx.productId &&
+      (item.unitId || null) === (poCtx.unitId || null) && item.qty === 1) : -1;
+    if (poCtx && index < 0) throw new Error('Проверьте позицию и серийный номер предзаказа.');
+    const payload = {
+      p_wh: input.point.cashWh, p_items: pItems, p_payments: pPayments, p_discount: 0,
+      p_tradein_device: input.tradeIn.enabled && !input.tradeIn.alreadyReceivedToStock
+        ? input.tradeIn.device.trim() || null : null,
+      p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
+      p_tradein_imei: input.tradeIn.enabled && !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
+      customer: { phone: extractPhone10(input.customerPhone), name: input.customerName.trim() },
+      preorder: poCtx ? {
+        index, id: poCtx.preorderId, customer_id: poCtx.customerId, product_id: poCtx.productId,
+        unit_id: poCtx.unitId || null, price: toKopeks(poCtx.agreedPrice) / 100,
+        deposit: toKopeks(poCtx.depositPaid) / 100,
+      } : null,
+    };
+    const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+      requestId: input.requestId, rpcName: 'icase3_checkout', title: saleOutboxTitle,
+      args: { p_request: input.requestId, p_point: input.point.id, p_shift: input.shiftId, p: payload },
+    });
+    if (error) throw mapBackendError(error, 'icase3_checkout');
+    saleId = String(data ?? '');
+  } else if (poCtx) {
+    const { data: livePo, error: readError } = await supabase.from('preorders')
+      .select('id,point_id,customer_id,status,price,unit_id,product_id,note,sale_id')
+      .eq('id', poCtx.preorderId).maybeSingle();
+    if (readError || !livePo) {
+      throw new Error('Не удалось проверить предзаказ. Обновите данные перед выдачей.');
     }
-
-    const liveStatus = String((livePo as { status?: string } | null)?.status ?? poCtx.dbStatus);
-    const livePoPrice = Number((livePo as { price?: number } | null)?.price ?? poCtx.agreedPrice);
-    const poItemIdx = input.items.findIndex(
-      (it) => !it.isCustom && it.productId === poCtx.productId,
-    );
+    const liveStatus = String(livePo.status);
+    const livePoPrice = Number(livePo.price);
+    const parsedNote = parsePreorderNote(String(livePo.note ?? ''));
+    if (!['waiting', 'arrived'].includes(liveStatus) || livePo.sale_id ||
+        parsedNote.meta.fulfilledSaleId || parsedNote.meta.fulfilledSaleNum ||
+        livePo.point_id !== input.point.id || livePo.customer_id !== poCtx.customerId ||
+        (livePo.product_id ?? '') !== (poCtx.productId || '') ||
+        (livePo.unit_id ?? null) !== (poCtx.unitId || null) ||
+        !Number.isFinite(livePoPrice) || toKopeks(livePoPrice) !== toKopeks(poCtx.agreedPrice)) {
+      throw new Error('Предзаказ изменён или уже закрыт. Проверьте его перед выдачей.');
+    }
+    const poItemIdx = input.items.findIndex(it =>
+      !it.isCustom && it.productId === poCtx.productId && (it.unitId || null) === (poCtx.unitId || null));
+    if (liveStatus === 'arrived' && poItemIdx < 0) {
+      throw new Error('Проверьте товар и серийный номер поступившего предзаказа.');
+    }
 
     if (liveStatus === 'arrived' && poItemIdx >= 0 && !input.tradeIn.enabled) {
       if (input.items.length === 1 && toKopeks(input.items[0]?.discount ?? 0) === 0) {
@@ -667,8 +697,10 @@ export async function createPosSale(
               p_bonus: 0,
             },
           });
-          if (extraErr) throw mapBackendError(extraErr, 'create_pos_sale_once');
-          saleId = String(extraUuid ?? saleId);
+          if (extraErr || !extraUuid) {
+            throw new Error('Предзаказ уже выдан. Допродажа не подтверждена. Сверьте чеки и очередь кассы перед повтором.');
+          }
+          saleId = String(extraUuid);
         }
       }
     } else {
@@ -722,25 +754,24 @@ export async function createPosSale(
       if (error) throw mapBackendError(error, 'create_pos_sale_once');
       saleId = String(saleUuid ?? '');
 
-      // Закрываем предзаказ отметкой о выдаче чеком
-      const rawNoteNow = String((livePo as { note?: string } | null)?.note ?? poCtx.rawNote ?? '');
-      const parsedNote = parsePreorderNote(rawNoteNow);
-      const { data: saleNumRow } = await supabase
-        .from('sales')
-        .select('num')
-        .eq('id', saleId)
-        .maybeSingle();
-      const resolvedNum = String((saleNumRow as { num?: string } | null)?.num ?? saleId.slice(0, 8));
-      const updatedNote = encodePreorderNote(parsedNote.cleanComment, {
-        ...parsedNote.meta,
-        manualReady: undefined,
-        fulfilledSaleId: saleId,
-        fulfilledSaleNum: resolvedNum,
-      });
-      await supabase.rpc('preorder_update', {
-        p_id: poCtx.preorderId,
-        p: { note: updatedNote },
-      });
+      if (!saleId) throw new Error('Сверьте историю продаж. Сервер не подтвердил чек.');
+      // The sale has committed. A failed note update must not invite the cashier to sell it twice.
+      try {
+        const { data: saleNumRow } = await supabase.from('sales').select('num').eq('id', saleId).maybeSingle();
+        const updatedNote = encodePreorderNote(parsedNote.cleanComment, {
+          ...parsedNote.meta,
+          manualReady: undefined,
+          fulfilledSaleId: saleId,
+          fulfilledSaleNum: String(saleNumRow?.num ?? saleId.slice(0, 8)),
+        });
+        const result = await supabase.rpc('preorder_update', {
+          p_id: poCtx.preorderId, p: { note: updatedNote },
+        });
+        if (result.error) throw result.error;
+      } catch {
+        preorderWarning = 'Предзаказ №' + poCtx.preorderNum +
+          ' не удалось отметить выданным. Сверьте документы. Не пробивайте чек повторно.';
+      }
     }
   } else {
     const payload = {
@@ -786,7 +817,8 @@ export async function createPosSale(
     .from('sales')
     .select('num,created_at')
     .eq('id', saleId)
-    .maybeSingle();
+    .maybeSingle()
+    .then(result => result, () => ({ data: null }));
   if (saleMeta) {
     const row = saleMeta as { num?: string; created_at?: string };
     if (row.num) saleNum = row.num;
@@ -826,7 +858,7 @@ export async function createPosSale(
 
     // Best-effort попытка записать serial в sale_items для позиций без unit_id (если RLS разрешает UPDATE; при отказе игнорируется)
     const nonUnitManual = manualSerialLines.filter((l) => Boolean(l.productId));
-    if (nonUnitManual.length > 0) {
+    if (!atomic && nonUnitManual.length > 0) {
       try {
         const { data: createdRows } = await supabase
           .from('sale_items')
@@ -863,6 +895,7 @@ export async function createPosSale(
   return {
     saleId,
     saleNum,
+    ...(preorderWarning ? { preorderWarning } : {}),
     createdAt,
     storeName: input.point.name,
     storeAddress: input.point.address,

@@ -8,6 +8,7 @@ const key = (root: string, ...parts: unknown[]) =>
   scope ? [root, ...parts, { access: scope }] as const : [root, ...parts] as const;
 
 export const queryKeys = {
+  device: (...filters: unknown[]) => key('imeiHistory', ...filters),
   clients: () => key('clients', 'list'),
   history: (id: string | null) => key('clients', 'history', id),
   lookup: (phone: string) => key('customerLookup', phone),
@@ -28,10 +29,10 @@ const customer = ['clients', 'customerLookup', 'customer-lookup', 'preorderCusto
 const history = ['imeiHistory', 'warranty-lookup'];
 const sale = [...shift, ...stock, ...customer, ...history, 'preorders'];
 const receive = [...stock, ...history, 'stockDocs', 'currentShift', 'preorders', 'preorderCatalogModels'];
-const repair = ['repairs', ...customer, 'warranty-lookup', 'analytics-dashboard-raw'];
+const repair = ['repairs', ...customer, ...history, 'analytics-dashboard-raw'];
 export const changeRoots = {
   shift, stock, customer, sale, refund: sale, receive, repair,
-  preorder: ['preorders', ...stock, ...shift, ...customer],
+  preorder: ['preorders', ...history, ...stock, ...shift, ...customer],
   repairStock: [...repair, ...stock, 'serviceParts'],
   repairPayment: [...repair, ...shift],
   replay: [...new Set([...sale, ...receive, ...repair, 'serviceParts'])],

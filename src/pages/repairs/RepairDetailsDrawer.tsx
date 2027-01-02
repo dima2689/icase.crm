@@ -2946,6 +2946,7 @@ function CompleteRepairModal({
   const settingsQuery = useShopSettings();
   const requireShift = settingsQuery.data?.requireShift ?? true;
   const completeMutation = useCompleteRepair();
+  const issueRequest = useMemo(() => generateUuid(), [repair.id, opened]);
 
   const allowDiscount = isOwnerOrAdminUser(staff);
   const [issuedDone, setIssuedDone] = useState(false);
@@ -2979,7 +2980,7 @@ function CompleteRepairModal({
       splitCash: 0,
       splitCard: 0,
       splitSbp: 0,
-      warrantyDays: repair.warrantyDays || 90,
+      warrantyDays: repair.warrantyDays ?? 90,
     },
   });
 
@@ -2994,7 +2995,7 @@ function CompleteRepairModal({
         splitCash: 0,
         splitCard: 0,
         splitSbp: 0,
-        warrantyDays: repair.warrantyDays || 90,
+        warrantyDays: repair.warrantyDays ?? 90,
       });
     }
   }, [opened, repair.id, repair.warrantyDays, baseTotal, reset]);
@@ -3058,6 +3059,7 @@ function CompleteRepairModal({
 
     try {
       await completeMutation.mutateAsync({
+        requestId: issueRequest,
         repairId: repair.id,
         finalPrice: finalPriceRub,
         payments,
@@ -3087,7 +3089,7 @@ function CompleteRepairModal({
     setPrintingWarranty(true);
     try {
       await printByTemplateType('document', [
-        repairToWarrantyPrintData(repair, issuedFinalPrice, Number(watchedWarranty) || 90),
+        repairToWarrantyPrintData(repair, issuedFinalPrice, Number(watchedWarranty ?? 90)),
       ]);
     } catch {
       // уведомление показано printEngine

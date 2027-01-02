@@ -6,7 +6,7 @@ import {
 } from '../../core/api/idempotencyGuard';
 import { kopeksToMoneyExact, moneyToKopeksExact } from '../../core/money/cashMath';
 import { MoneyInput, SafeModal } from '../../core/ui';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -799,7 +799,28 @@ interface ShiftOperationsModalProps {
   onClose: () => void;
 }
 
+const operationLabels: Record<string, string> = {
+  cashin: 'Внесение', cashout: 'Выдача из кассы', sale: 'Продажа',
+  prepay: 'Аванс', repair: 'Ремонт', refund: 'Возврат',
+};
+const methodLabels: Record<string, string> = {
+  cash: 'Наличные', card: 'Карта', sbp: 'СБП', transfer: 'Перевод', prepaid: 'Зачёт аванса',
+};
+
 export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalProps) {
+  const [view, setView] = useState('ledger');
+  const journal = shift?.operations ?? shift?.manualOps ?? [];
+  const [search, setSearch] = useState('');
+  const [visible, setVisible] = useState(50);
+  useEffect(() => {
+    setView('ledger');
+    setSearch('');
+    setVisible(50);
+  }, [shift?.id]);
+  const term = search.trim().toLocaleLowerCase('ru');
+  const filtered = !term ? journal : journal.filter(op =>
+    [op.ref, op.note, op.staffName, methodLabels[op.method], operationLabels[op.type]]
+      .some(value => value?.toLocaleLowerCase('ru').includes(term)));
   const { isMobile } = useResponsive();
   const { summary } = useShiftCashOutSummary(shift, shift?.pointId);
   const cashInOps = useMemo(
@@ -836,8 +857,53 @@ export function ShiftOperationsModal({ shift, onClose }: ShiftOperationsModalPro
             </Badge>
           </Group>
 
+          <SegmentedControl
+            fullWidth size="xs" value={view} onChange={setView}
+            data={[{ value: 'ledger', label: 'Журнал (' + journal.length + ')' },
+              { value: 'manual', label: 'Внесения и расходы' }]}
+          />
+          {view === 'ledger' && journal.length > 0 && (
+            <TextInput size="xs" aria-label="Поиск по журналу" placeholder="Документ, сотрудник или способ оплаты"
+              value={search} onChange={event => { setSearch(event.currentTarget.value); setVisible(50); }} />
+          )}
           <ScrollArea.Autosize mah={360} offsetScrollbars>
-            {totalCount === 0 ? (
+            {view === 'ledger' ? (
+              <Stack gap="xs">
+                <Group justify="space-between">
+                  <Text size="xs" c="dimmed">Остаток при открытии</Text>
+                  <Text size="sm" fw={600}>{formatMoney(shift.openCash)}</Text>
+                </Group>
+                {!filtered.length && <Text size="xs" c="dimmed">{term ? 'Совпадений нет' : 'Нет движений за смену'}</Text>}
+                {filtered.slice(0, visible).map(op => (
+                  <Paper withBorder radius="md" p="sm" key={op.id}>
+                    <Group justify="space-between" wrap="wrap" gap="xs">
+                      <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+                        {operationLabels[op.type] ?? op.type} {op.ref}
+                      </Text>
+                      <Text size="sm" fw={700} className="tabular-nums" c={op.amount < 0 ? 'red' : 'teal'}>
+                        {op.amount > 0 ? '+' : ''}{formatMoney(op.amount)}
+                      </Text>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      {formatDateTime(op.createdAt)} · {methodLabels[op.method] ?? op.method} · {op.staffName}
+                    </Text>
+                    {op.note && <Text size="xs" style={{ overflowWrap: 'anywhere' }}>{op.note}</Text>}
+                  </Paper>
+                ))}
+                {filtered.length > visible && (
+                  <Button size="xs" variant="light" onClick={() => setVisible(n => n + 50)}>Показать ещё</Button>
+                )}
+                <Group justify="space-between">
+                  <Text size="sm">По расчёту за всю смену</Text>
+                  <Text size="sm" fw={700}>{formatMoney(shift.expectedCash ?? shift.openCash)}</Text>
+                </Group>
+                {shift.countedCash != null && (
+                  <Text size="xs" c="dimmed">
+                    Пересчитано {formatMoney(shift.countedCash)} · Расхождение {formatMoney(shift.diff ?? (shift.countedCash - (shift.expectedCash ?? shift.openCash)))}
+                  </Text>
+                )}
+              </Stack>
+            ) : totalCount === 0 ? (
               <Paper p="lg" style={{ backgroundColor: '#F8FAFC' }}>
                 <Text size="sm" c="dimmed" ta="center">
                   За эту смену не было внесений, инкассаций или хозрасходов

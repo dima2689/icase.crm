@@ -5,6 +5,7 @@ import { createStorageSlot } from '../storage/createStorageSlot';
 export const FEATURE_FLAGS_STORAGE_KEY = 'crm_feature_flags_v1';
 
 export type FeatureFlagName =
+  | 'enableTransactionalDocuments'
   | 'enableOutboxAutoReplay'
   | 'enablePosQuickCrossSell'
   | 'enableMarketPriceAdvisor'
@@ -23,6 +24,13 @@ export interface FeatureFlagDefinition {
 }
 
 export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
+  {
+    name: 'enableTransactionalDocuments',
+    label: 'Транзакции кассы, сервиса и переоценки',
+    description: 'Только для стенда с функциями icase3. Касса, ремонт и массовая переоценка требуют подтверждения всего документа.',
+    defaultValue: false,
+    experimental: true,
+  },
   {
     name: 'enableOutboxAutoReplay',
     label: 'Автоматическая отправка очереди',
@@ -86,6 +94,7 @@ export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
 export type FeatureFlagsState = Record<FeatureFlagName, boolean>;
 
 export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
+  enableTransactionalDocuments: false,
   enableOutboxAutoReplay: true,
   enablePosQuickCrossSell: true,
   enableMarketPriceAdvisor: true,
@@ -97,6 +106,7 @@ export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
 };
 
 const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknown> = z.object({
+  enableTransactionalDocuments: z.boolean().default(false),
   enableOutboxAutoReplay: z.boolean().default(true),
   enablePosQuickCrossSell: z.boolean(),
   enableMarketPriceAdvisor: z.boolean(),
@@ -110,6 +120,7 @@ const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknow
 function normalizeFeatureFlagsRecord(raw: unknown): FeatureFlagsState {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
+    enableTransactionalDocuments: src.enableTransactionalDocuments === true,
     enableOutboxAutoReplay:
       typeof src.enableOutboxAutoReplay === 'boolean'
         ? src.enableOutboxAutoReplay
