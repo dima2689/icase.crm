@@ -3,9 +3,10 @@ import { setupMockCrm, gotoCrmRoute } from './frozen/e2e/helpers/mockApi';
 import fs from 'node:fs';
 
 const owner = ['pos','summary','preorders','stock','stock/inventory','repairs','shifts',
-  'clients','price-monitor','telegram-bot','tradein-bot','analytics','printing','settings','customer-display'];
+  'clients','price-monitor','telegram-bot','tradein-bot','analytics','printing','settings'];
 const roles = {
   owner,
+  guest: ['customer-display'],
   seller: ['pos','summary','preorders','stock','repairs','shifts','clients','printing'],
   manager: ['summary','stock','analytics'],
   master: ['repairs','clients'],
@@ -30,7 +31,7 @@ async function start(page: Page, role: string, route: string) {
     role: role === 'seller' ? 'seller' : 'admin', rawEmployeePatch: { role },
   });
   if (route === 'customer-display') {
-    await page.goto('http://icase.test/#customer-display');
+    await page.goto('http://icase.test/customer-display');
     await expect(page.getByText(/Добро пожаловать/).first()).toBeVisible();
   } else {
     await gotoCrmRoute(page, '/' + route);
