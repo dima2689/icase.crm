@@ -1,4 +1,4 @@
-name: UI freeze
+name: iCase UI style
 on:
   workflow_call:
   push:

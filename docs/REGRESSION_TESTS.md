@@ -3,9 +3,9 @@
 ## Автоматический прогон
 
 1. Использовать отдельный checkout без рабочих переменных. Выполнить npm ci, npm run verify и npm run test:unit. Последняя команда охватывает общий набор Vitest. Не пропускать Git-хуки.
-2. Установить Chromium соответствующей версии Playwright и выполнить npm run test:e2e. Для визуальных тестов использовать отдельный workflow [UI freeze](../.github/workflows/ui-freeze.yml) внутри CI.
+2. Установить Chromium соответствующей версии Playwright и выполнить npm run test:e2e. Для визуальных тестов использовать отдельный workflow [iCase UI style](../.github/workflows/ui-freeze.yml) внутри CI.
 3. Проверить статусы всех заданий CI, включая Edge, установку с нуля, сравнение схемы, бизнес-контракты PostgreSQL, RLS, тест восстановления и откат в изоляции. Пропущенная после сбоя проверка не считается пройденной.
-4. Проверить артефакты каждого размера. Для локального воспроизведения в двух чистых checkout, candidate и reference, зафиксировать SHA из [UI_FREEZE.md](UI_FREEZE.md), собрать оба как в workflow. Из candidate выполнить `UI_WIDTH=1366 bash tests/visual/compare.sh ../reference` с установленным Chromium. Использовать чистый каталог результатов.
+4. Просмотреть сводку и артефакты каждого размера. Изменения компоновки в рамках стиля допустимы. Проверить кликабельность, читаемость и отсутствие перекрытий. Для локального воспроизведения в двух чистых checkout, candidate и reference, зафиксировать SHA из [UI_FREEZE.md](UI_FREEZE.md), собрать оба как в workflow. Из candidate выполнить `UI_WIDTH=1366 bash tests/visual/compare.sh ../reference` с установленным Chromium. Использовать чистый каталог результатов.
 
 ## Что фотографируем
 

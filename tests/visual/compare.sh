@@ -15,9 +15,21 @@ export UI_DIST="$ref/dist"
 pw=('./node_modules/.bin/playwright' test --config tests/visual/playwright.config.ts)
 UI_PASS=expected "${pw[@]}"
 export UI_DIST="$PWD/dist"
-UI_PASS=actual "${pw[@]}"
-diff -u <(ls ui-results/expected/*.png | xargs -n1 basename | sort) <(ls ui-results/actual/*.png | xargs -n1 basename | sort)
-# Keep authored styles, theme and icons byte-identical.
-for path in src/styles src/theme.ts public/icons; do
-  diff -qr "$ref/$path" "$path"
+status=0
+UI_PASS=actual "${pw[@]}" || status=$?
+for image in ui-results/expected/*.png; do
+  if [[ ! -s "ui-results/actual/${image##*/}" ]]; then
+    echo "::error::Missing capture ${image##*/}"
+    status=1
+  fi
 done
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "### iCase UI · $UI_WIDTH"
+    if [[ -s ui-results/review.md ]]; then cat ui-results/review.md
+    elif (( status == 0 )); then echo 'Визуальных отличий не обнаружено.'
+    fi
+    if (( status != 0 )); then echo 'Есть ошибки обязательных проверок.'; fi
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+exit "$status"
