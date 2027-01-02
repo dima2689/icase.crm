@@ -465,6 +465,7 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
   const [cfType, setCfType] = useState<CustomFieldType>('text');
   const [cfOptionsText, setCfOptionsText] = useState<string>('');
   const [cfRequired, setCfRequired] = useState<boolean>(false);
+  const [cfShowInPrint, setCfShowInPrint] = useState<boolean>(true);
 
   const sectionDesc = useMemo(
     () =>
@@ -635,11 +636,13 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
       type: cfType,
       options: parsedOptions,
       required: cfRequired,
+      showInPrint: cfShowInPrint,
     });
 
     setCfLabel('');
     setCfOptionsText('');
     setCfRequired(false);
+    setCfShowInPrint(true);
     setCfFormOpen(false);
     notifications.show({
       color: 'teal',
@@ -1159,12 +1162,20 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
                 )}
 
                 <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                  <Checkbox
-                    size="xs"
-                    label="Отметить поле звёздочкой (*)"
-                    checked={cfRequired}
-                    onChange={(e) => setCfRequired(e.currentTarget.checked)}
-                  />
+                  <Group gap="md" wrap="wrap">
+                    <Checkbox
+                      size="xs"
+                      label="Отметить поле звёздочкой (*)"
+                      checked={cfRequired}
+                      onChange={(e) => setCfRequired(e.currentTarget.checked)}
+                    />
+                    <Checkbox
+                      size="xs"
+                      label="Печатать в чеке / документе"
+                      checked={cfShowInPrint}
+                      onChange={(e) => setCfShowInPrint(e.currentTarget.checked)}
+                    />
+                  </Group>
                   <Group gap="xs">
                     <Button
                       type="button"
@@ -1218,6 +1229,11 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
                         <Badge size="xs" color="indigo" variant="light">
                           {CUSTOM_FIELD_TYPE_LABELS[cf.type]}
                         </Badge>
+                        {cf.showInPrint && (
+                          <Badge size="xs" color="teal" variant="outline">
+                            В печать
+                          </Badge>
+                        )}
                         {cf.options && cf.options.length > 0 && (
                           <Text size="11px" c="dimmed">
                             ({cf.options.join(', ')})

@@ -78,6 +78,9 @@ export function buildSaleReceiptMessengerText(
       const codeLabel = /^\d{15}$/.test(item.imei) ? 'IMEI' : 'S/N';
       lines.push(`  ${codeLabel}: ${item.imei}`);
     }
+    if (item.comment && item.comment.trim()) {
+      lines.push(`  ${item.comment.trim()}`);
+    }
   }
 
   if (receipt.tradeIn) {

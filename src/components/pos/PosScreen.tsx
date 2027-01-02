@@ -5,6 +5,7 @@ import {
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
 import { appendCustomFieldsToText, getVisibleDictionaryItems, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
+import { evaluatePosSaleRules } from '../../core/config/moduleConfig';
 import { useFeatureFlag } from '../../core/flags';
 import { DynamicCustomFields, HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal, SectionSettingsButton } from '../../core/ui';
 import { canonicalCategoryMergeKey, normalizeCatalogCategoryLabel } from '../../utils/categoryLabel';
@@ -1972,6 +1973,22 @@ export function PosScreen({
           amount: fromKopeks(computed.totalKopeks),
         },
       ];
+    }
+
+    const saleRuleCheck = evaluatePosSaleRules({
+      logic: posCfg.logic,
+      customerPhone: values.customerPhone,
+      baseGrossKopeks: computed.baseGrossKopeks,
+      totalMarkdownKopeks: computed.totalMarkdownKopeks,
+      canBypassDiscountLimit: canViewCostPrice || canManageServices,
+    });
+    if (!saleRuleCheck.allowed) {
+      notifications.show({
+        color: 'orange',
+        title: 'Ограничение правил кассы',
+        message: saleRuleCheck.reason ?? 'Продажа заблокирована настройками раздела Касса',
+      });
+      return;
     }
 
     const currentSaleOpId = requestIdRef.current;

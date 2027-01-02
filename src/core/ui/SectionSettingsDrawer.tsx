@@ -1323,6 +1323,46 @@ export function SectionSettingsDrawer({
                     />
                   </Group>
                 </Paper>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Box style={{ flex: 1 }}>
+                      <Text size="xs" fw={600}>
+                        Требовать телефон клиента при продаже
+                      </Text>
+                      <Text size="11px" c="dimmed">
+                        Не даёт закрыть чек без указанного номера телефона клиента.
+                      </Text>
+                    </Box>
+                    <Switch
+                      size="sm"
+                      checked={config.pos.logic.requireCustomerOnSale}
+                      data-testid="section-logic-pos-requireCustomerOnSale"
+                      onChange={(e) =>
+                        setLogic('pos', { requireCustomerOnSale: e.currentTarget.checked })
+                      }
+                    />
+                  </Group>
+                </Paper>
+
+                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
+                  <SafeNumberInput
+                    size="xs"
+                    label="Лимит скидки для продавца (%)"
+                    description="0 = без ограничения. Владелец и админ могут давать любую скидку."
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    suffix="%"
+                    value={config.pos.logic.maxSellerDiscountPct}
+                    data-testid="section-logic-pos-maxSellerDiscountPct"
+                    onChange={(val) =>
+                      setLogic('pos', {
+                        maxSellerDiscountPct: Math.min(100, Math.max(0, Math.round(val || 0))),
+                      })
+                    }
+                  />
+                </Paper>
               </Stack>
             )}
 

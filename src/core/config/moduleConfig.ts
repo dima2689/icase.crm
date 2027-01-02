@@ -86,6 +86,7 @@ export const CustomFieldDefinitionSchema = z.object({
   type: z.enum(['text', 'number', 'boolean', 'select']),
   options: z.array(z.string().trim().min(1)).optional(),
   required: z.boolean().optional(),
+  showInPrint: z.boolean().optional(),
   hidden: z.boolean().optional(),
 });
 export type CustomFieldDefinition = z.infer<typeof CustomFieldDefinitionSchema>;
@@ -279,6 +280,8 @@ export const PosLogicSchema = z.object({
   requireImeiForSerial: z.boolean().default(true),
   scannerSoundEnabled: z.boolean().default(true),
   autoPrintAfterSale: z.boolean().default(false),
+  requireCustomerOnSale: z.boolean().default(false),
+  maxSellerDiscountPct: z.number().min(0).max(100).default(0),
 });
 export type PosLogicConfig = z.infer<typeof PosLogicSchema>;
 
@@ -297,6 +300,8 @@ export const PosSectionConfigSchema = z.object({
     requireImeiForSerial: true,
     scannerSoundEnabled: true,
     autoPrintAfterSale: false,
+    requireCustomerOnSale: false,
+    maxSellerDiscountPct: 0,
   })),
   dictionaries: z.object({
     quickServices: z.array(PricedDictionaryItemSchema),
@@ -700,6 +705,8 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         requireImeiForSerial: true,
         scannerSoundEnabled: true,
         autoPrintAfterSale: false,
+        requireCustomerOnSale: false,
+        maxSellerDiscountPct: 0,
       },
       dictionaries: {
         quickServices: [
@@ -1110,6 +1117,7 @@ function normalizeCustomFields(raw: unknown): CustomFieldDefinition[] {
       type,
       ...(options && options.length > 0 ? { options } : {}),
       ...(entry.required === true ? { required: true } : {}),
+      ...(entry.showInPrint === true ? { showInPrint: true } : {}),
       ...(entry.hidden === true ? { hidden: true } : {}),
     });
   }
@@ -1275,6 +1283,17 @@ function normalizePosLogic(raw: unknown, fallback: PosLogicConfig): PosLogicConf
       typeof raw.autoPrintAfterSale === 'boolean'
         ? raw.autoPrintAfterSale
         : fallback.autoPrintAfterSale,
+    requireCustomerOnSale:
+      typeof raw.requireCustomerOnSale === 'boolean'
+        ? raw.requireCustomerOnSale
+        : fallback.requireCustomerOnSale,
+    maxSellerDiscountPct:
+      typeof raw.maxSellerDiscountPct === 'number' &&
+      Number.isFinite(raw.maxSellerDiscountPct) &&
+      raw.maxSellerDiscountPct >= 0 &&
+      raw.maxSellerDiscountPct <= 100
+        ? Math.round(raw.maxSellerDiscountPct)
+        : fallback.maxSellerDiscountPct,
   };
 }
 
@@ -2291,6 +2310,7 @@ export function addModuleCustomField<S extends ModuleSectionKey>(
     type: CustomFieldType;
     options?: string[];
     required?: boolean;
+    showInPrint?: boolean;
   },
 ): CrmModuleConfigV1 {
   const cleanLabel = String(input.label ?? '').trim();
@@ -2314,6 +2334,7 @@ export function addModuleCustomField<S extends ModuleSectionKey>(
       ? { options: cleanOptions }
       : {}),
     ...(input.required ? { required: true } : {}),
+    ...(input.showInPrint ? { showInPrint: true } : {}),
   };
 
   return saveModuleConfig({
@@ -2633,3 +2654,69 @@ export function detectKnownBrandFromText(
 }
 
 export const crmModuleConfigSlot = moduleConfigSlot;
+
+export interface PosSaleRuleCheckResult {
+  allowed: boolean;
+  reason?: string;
+}
+
+/**
+ * Проверяет настраиваемые без кода бизнес-правила Кассы (POS) перед проведением чека:
+ * 1) Обязательность телефона клиента (`requireCustomerOnSale`);
+ * 2) Максимальный % скидки для продавца (`maxSellerDiscountPct`, 0 = без лимита).
+ */
+export function evaluatePosSaleRules(params: {
+  logic: Pick<PosLogicConfig, 'requireCustomerOnSale' | 'maxSellerDiscountPct'>;
+  customerPhone?: string | null;
+  baseGrossKopeks: number;
+  totalMarkdownKopeks: number;
+  canBypassDiscountLimit: boolean;
+}): PosSaleRuleCheckResult {
+  if (params.logic.requireCustomerOnSale) {
+    const digits = String(params.customerPhone ?? '').replace(/\D+/g, '');
+    if (digits.length < 10) {
+      return {
+        allowed: false,
+        reason: 'По правилам магазина укажите номер телефона клиента перед закрытием чека.',
+      };
+    }
+  }
+
+  const maxPct = Number(params.logic.maxSellerDiscountPct) || 0;
+  if (
+    maxPct > 0 &&
+    !params.canBypassDiscountLimit &&
+    params.baseGrossKopeks > 0 &&
+    params.totalMarkdownKopeks > 0
+  ) {
+    const actualPct = (params.totalMarkdownKopeks / params.baseGrossKopeks) * 100;
+    if (actualPct > maxPct + 0.01) {
+      return {
+        allowed: false,
+        reason: `Скидка ${actualPct.toFixed(1)}% превышает лимит для продавца (${maxPct}%). Обратитесь к администратору или уменьшите скидку.`,
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Возвращает только пользовательские поля, отмеченные флагом «Печатать в чеке / документе».
+ */
+export function formatPrintableCustomFields(
+  defs: ReadonlyArray<CustomFieldDefinition>,
+  values: CustomFieldValuesMap,
+): Array<{ label: string; value: string }> {
+  const out: Array<{ label: string; value: string }> = [];
+  for (const def of defs) {
+    if (def.hidden || !def.showInPrint) continue;
+    const val = values[def.id];
+    if (val === undefined || val === null || val === '' || val === false) continue;
+    out.push({
+      label: def.label,
+      value: def.type === 'boolean' ? 'Да' : String(val).trim(),
+    });
+  }
+  return out;
+}
