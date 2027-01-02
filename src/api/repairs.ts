@@ -1,3 +1,4 @@
+import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { normalizeApiRepair } from '../core/api';
@@ -903,11 +904,17 @@ export async function createRepairOrder(
   },
   staff: StaffProfile,
 ): Promise<RepairRecord> {
-  const customer = await resolveOrCreateServiceCustomer(input.customerPhone, input.customerName);
+  const atomic = isFeatureEnabled('enableTransactionalDocuments');
+  if (input.uploadedPhotos.some(photo => !photo.storagePath || /^(blob:|data:)/i.test(photo.storagePath))) {
+    throw new Error('Не все фотографии загружены. Повторите загрузку или уберите незагруженные снимки.');
+  }
   const estimateRub = Math.max(0, toKopeks(input.estimate)) / 100;
   const rawPrepayRub =
     input.prepay && input.prepay > 0 ? Math.max(0, toKopeks(input.prepay)) / 100 : 0;
-  const clampedPrepayRub = estimateRub > 0 ? Math.min(rawPrepayRub, estimateRub) : rawPrepayRub;
+  if (estimateRub > 0 && rawPrepayRub > estimateRub) throw new Error('Аванс превышает стоимость ремонта.');
+  const customer = atomic
+    ? { id: '', name: input.customerName.trim() || 'Клиент', phone: formatPhoneDisplay(input.customerPhone) }
+    : await resolveOrCreateServiceCustomer(input.customerPhone, input.customerName);
   const reqId = input.requestId || generateUuid();
   const resolvedMasterId =
     input.masterId !== undefined
@@ -956,106 +963,69 @@ export async function createRepairOrder(
     basePayload.warranty_days = Math.round(input.warrantyDays);
   }
 
-  const payload =
-    clampedPrepayRub > 0
-      ? {
-          ...basePayload,
-          prepay: clampedPrepayRub,
-          prepay_method: input.prepayMethod ?? 'cash',
-        }
-      : basePayload;
-
-  let repairId = '';
-  let recordedPaidAmount = 0;
-  const { data: rpcId, error: rpcErr } = await supabase.rpc('repair_create', { p: payload });
-  if (rpcErr) {
-    const errMsg = String((rpcErr as { message?: string }).message ?? '');
-    if (clampedPrepayRub > 0 && /смена\s+закрыт|откройте\s+кассов/iu.test(errMsg)) {
-      const retryReqId = generateUuid();
-      const retryRes = await supabase.rpc('repair_create', {
-        p: { ...basePayload, request_id: retryReqId },
-      });
-      if (retryRes.error) {
-        throw mapBackendError(retryRes.error, 'repair_create');
-      }
-      repairId = String(retryRes.data ?? retryReqId);
-    } else if (isMissingRpcError(rpcErr)) {
-      const fb = await supabase
-        .from('repairs')
-        .insert({
-          point_id: input.point.id,
-          customer_id: customer.id,
-          device: basePayload.device,
-          imei: basePayload.imei,
-          problem: basePayload.problem,
-          kit: basePayload.kit,
-          appearance: basePayload.appearance,
-          device_pass: basePayload.device_pass,
-          master: normalizeUserRole(staff) === 'master' ? staff.fullName : null,
-          estimate: estimateRub,
-          due_date: basePayload.due_date,
-        })
-        .select('id')
-        .single();
-      if (fb.error) throw mapBackendError(fb.error, 'repairs');
-      repairId = String((fb.data as { id: string }).id);
-    } else {
-      throw mapBackendError(rpcErr, 'repair_create');
+  const payload = rawPrepayRub > 0
+    ? { ...basePayload, prepay: rawPrepayRub, prepay_method: input.prepayMethod ?? 'cash' }
+    : basePayload;
+  const workLines = (input.workLines ?? []).filter(line => line.name.trim());
+  const insertedServices: RepairServiceLine[] = [];
+  let repairId: string;
+  let num: string;
+  let createdAt: string;
+  let masterName = normalizeUserRole(staff) === 'master' ? staff.fullName : 'Не назначен';
+  const recordedPaidAmount = rawPrepayRub;
+  if (atomic) {
+    const { data, error } = await supabase.rpc('icase3_intake', { p: {
+      ...payload,
+      customer: { phone: extractPhone10(input.customerPhone), name: customer.name },
+      works: workLines.map(line => ({
+        name: line.name.trim(), price: toKopeks(line.price) / 100, qty: line.qty ?? 1,
+        service_id: line.serviceId && UUID_RE.test(line.serviceId) ? line.serviceId : null,
+      })),
+      photos: input.uploadedPhotos.map(photo => photo.storagePath),
+    } });
+    if (error) throw mapBackendError(error, 'icase3_intake');
+    const ack = data as Record<string, unknown> | null;
+    if (!ack || ack.id !== reqId || !ack.num || !ack.customer_id || !ack.created_at ||
+        ack.paid == null || toKopeks(Number(ack.paid)) !== toKopeks(rawPrepayRub) ||
+        !Array.isArray(ack.works) || ack.works.length !== workLines.length ||
+        ack.photos !== input.uploadedPhotos.length) {
+      throw new Error('Приёмка не подтверждена полностью. Сверьте заказ по номеру операции ' + reqId);
+    }
+    repairId = reqId;
+    num = String(ack.num);
+    createdAt = String(ack.created_at);
+    if (ack.master) masterName = String(ack.master);
+    customer.id = String(ack.customer_id);
+    for (const work of ack.works) {
+      insertedServices.push({ id: Number(work.id), repairId, serviceId: work.service_id || null,
+        name: String(work.name), price: Number(work.price), qty: Number(work.qty) });
     }
   } else {
-    repairId =
-      typeof rpcId === 'string' && rpcId.trim()
-        ? rpcId.trim()
-        : rpcId && typeof rpcId === 'object' && 'id' in (rpcId as Record<string, unknown>)
-          ? String((rpcId as Record<string, unknown>).id)
-          : reqId;
-    recordedPaidAmount = clampedPrepayRub;
-  }
-
-  // Атомарно сохраняем все добавленные при приёмке работы ДО возврата и инвалидации кэша!
-  const insertedServices: RepairServiceLine[] = [];
-  for (const wl of input.workLines ?? []) {
-    if (!wl.name.trim()) continue;
-    const inserted = await insertRepairWorkRowSafe({
-      repairId,
-      name: wl.name,
-      price: wl.price,
-      qty: wl.qty ?? 1,
-      serviceId: wl.serviceId,
-    });
-    insertedServices.push(inserted);
-  }
-
-  // Сохраняем привязку фото состояния до ремонта в repair_photos
-  const remotePhotos = input.uploadedPhotos.filter((ph) => !ph.storagePath.startsWith('blob:'));
-  for (const ph of remotePhotos) {
-    await supabase
-      .from('repair_photos')
-      .insert({
-        repair_id: repairId,
-        path: ph.storagePath,
-        kind: 'intake',
-        created_by: staff.id,
-      })
-      .then(
-        () => undefined,
-        () => undefined,
-      );
-  }
-
-  let num = repairId.slice(0, 8).toUpperCase();
-  let createdAt = new Date().toISOString();
-  let masterName = normalizeUserRole(staff) === 'master' ? staff.fullName : 'Не назначен';
-  const meta = await supabase
-    .from('repairs')
-    .select('num,created_at,master')
-    .eq('id', repairId)
-    .maybeSingle();
-  if (!meta.error && meta.data) {
-    const row = meta.data as { num?: string; created_at?: string; master?: string | null };
-    if (row.num) num = row.num;
-    if (row.created_at) createdAt = row.created_at;
-    if (row.master) masterName = row.master;
+    // Старый API. При отказе кассы повтор без аванса недопустим.
+    const { data: rpcId, error } = await supabase.rpc('repair_create', { p: payload });
+    if (error) throw mapBackendError(error, 'repair_create');
+    if (!rpcId || typeof rpcId !== 'string') throw new Error('Проверьте приёмку по номеру операции ' + reqId);
+    repairId = rpcId;
+    try {
+      for (const wl of workLines) {
+        insertedServices.push(await insertRepairWorkRowSafe({
+          repairId, name: wl.name, price: wl.price, qty: wl.qty ?? 1, serviceId: wl.serviceId,
+        }));
+      }
+      if (input.uploadedPhotos.length) {
+        const photos = await supabase.from('repair_photos').insert(input.uploadedPhotos.map(ph => ({
+          repair_id: repairId, path: ph.storagePath, kind: 'intake', created_by: staff.id,
+        })));
+        if (photos.error) throw photos.error;
+      }
+    } catch {
+      throw new Error('Ремонт ' + repairId + ' уже создан. Проверьте работы и фото в карточке. Не создавайте заказ повторно.');
+    }
+    const meta = await supabase.from('repairs').select('num,created_at,master')
+      .eq('id', repairId).maybeSingle().then(result => result.data, () => null);
+    num = String(meta?.num || repairId.slice(0, 8).toUpperCase());
+    createdAt = String(meta?.created_at || new Date().toISOString());
+    if (meta?.master) masterName = String(meta.master);
   }
 
   const appearanceStr = String(basePayload.appearance ?? '').trim();
@@ -1752,24 +1722,15 @@ export async function returnRepairPartAction(
 }
 
 export async function completeRepairAction(input: {
+  requestId?: string;
   repairId: string;
   finalPrice: number;
   payments: SalePaymentPayload[];
   warrantyDays?: number;
 }): Promise<void> {
-  if (input.warrantyDays !== undefined) {
-    await supabase
-      .rpc('repair_update', {
-        p_id: input.repairId,
-        p: { warranty_days: input.warrantyDays },
-      })
-      .then(
-        () => undefined,
-        () => undefined,
-      );
-  }
-
-  const finalRub = Math.max(0, toKopeks(input.finalPrice)) / 100;
+  if (!Number.isFinite(input.finalPrice) || input.finalPrice < 0 ||
+      input.payments.some(p => !Number.isFinite(p.amount))) throw new Error('Проверьте сумму выдачи');
+  const finalRub = toKopeks(input.finalPrice) / 100;
   const cleanPayments = input.payments
     .filter((p) => toKopeks(p.amount) !== 0)
     .map((p) => ({
@@ -1777,6 +1738,21 @@ export async function completeRepairAction(input: {
       amount: toKopeks(p.amount) / 100,
     }));
 
+  if (isFeatureEnabled('enableTransactionalDocuments')) {
+    const { data, error } = await supabase.rpc('icase3_issue', {
+      p_request: input.requestId || generateUuid(), p_id: input.repairId, p_final: finalRub,
+      p_payments: cleanPayments, p_warranty: input.warrantyDays ?? null,
+    });
+    if (error) throw mapBackendError(error, 'icase3_issue');
+    if (data !== input.repairId) throw new Error('Проверьте статус выдачи в карточке ремонта.');
+    return;
+  }
+  if (input.warrantyDays !== undefined) {
+    const update = await supabase.rpc('repair_update', {
+      p_id: input.repairId, p: { warranty_days: input.warrantyDays },
+    });
+    if (update.error) throw mapBackendError(update.error, 'repair_update');
+  }
   const { error } = await supabase.rpc('repair_issue', {
     p_id: input.repairId,
     p_final: finalRub,

@@ -124,6 +124,14 @@ begin
   if not exists(select from sales where id=result_id and shift_id is not distinct from p_shift and point_id=p_point) then
     raise exception 'Смена изменилась во время продажи' using errcode='23514';
   end if;
+  -- A manually scanned serial belongs to this receipt line, not to the whole catalogue card.
+  with ordered as (
+    select id, (row_number() over(order by id)-1)::integer as idx
+    from sale_items where sale_id=result_id
+  )
+  update sale_items si set serial=trim(items->ordered.idx->>'serial') from ordered
+    where si.id=ordered.id and si.unit_id is null and si.product_id is not null
+      and nullif(trim(items->ordered.idx->>'serial'),'') is not null;
   if o.id is not null then
     select num into strict sale_no from sales where id=result_id;
     delete from cash_ops where ref=sale_no and method='prepaid' and type='sale';
@@ -177,7 +185,7 @@ begin
     end if;
     insert into repair_photos(repair_id,path,kind,created_by) values(rid,path_key,'intake',auth.uid());
   end loop;
-  select jsonb_build_object('id',r.id,'num',r.num,'customer_id',cid,'created_at',r.created_at,
+  select jsonb_build_object('id',r.id, 'num',r.num,'master',r.master,'customer_id',cid,'created_at',r.created_at,
     'works',work,'paid',repair_paid(rid),'photos',jsonb_array_length(p->'photos')) into strict reply from repairs r where r.id=rid;
   insert into pos_register_requests(request_id,operator_id,point_id,kind,payload,result)
     values(req,auth.uid(),pt,'intake',fingerprint,reply::text);

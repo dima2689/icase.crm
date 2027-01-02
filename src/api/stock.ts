@@ -1,3 +1,4 @@
+import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { classifyWarehouseZone } from '../hooks/useVisibleLocations';
 import { normalizeApiStockRow } from '../core/api';
@@ -1943,6 +1944,30 @@ export interface BatchRepriceEntry {
   newPrice: number;
 }
 
+export function buildRepricePlan(entries: BatchRepriceEntry[]) {
+  const targets = new Map<string, {
+    product_id: string; unit_id: string | null; warehouse_id: string; before: number; after: number;
+  }>();
+  for (const { row, newPrice } of entries) {
+    if (!row.productId || (row.isSerialized && !row.unitId) ||
+        !Number.isFinite(newPrice) || newPrice < 0 || !Number.isFinite(row.price) || row.price < 0) {
+      throw new Error('Проверьте товар, серийный номер и цену.');
+    }
+    const key = row.isSerialized ? 'unit:' + row.unitId : 'product:' + row.productId;
+    const target = { product_id: row.productId, unit_id: row.isSerialized ? row.unitId : null,
+      warehouse_id: row.warehouseId, before: toKopeks(row.price) / 100, after: toKopeks(newPrice) / 100 };
+    const previous = targets.get(key);
+    if (previous && (previous.before !== target.before || previous.after !== target.after ||
+        previous.product_id !== target.product_id || (row.isSerialized && previous.warehouse_id !== target.warehouse_id))) {
+      throw new Error('Для одного товара указаны разные цены или склады. Проверьте выбор.');
+    }
+    targets.set(key, target);
+  }
+  const plan = Array.from(targets.values()).filter(row => row.before !== row.after);
+  if (plan.length > 1000) throw new Error('Выберите до 1000 позиций за одну переоценку.');
+  return plan;
+}
+
 export async function batchRepriceStockItems(
   entries: BatchRepriceEntry[],
   staff: StaffProfile,
@@ -1954,48 +1979,41 @@ export async function batchRepriceStockItems(
     return { updatedCount: 0 };
   }
 
-  const affectedProductIds = new Set<string>();
-  const productPriceMap = new Map<string, number>();
-
-  for (const entry of entries) {
-    const cleanPrice = Math.max(0, Math.round(Number(entry.newPrice) * 100) / 100);
-    affectedProductIds.add(entry.row.productId);
-    productPriceMap.set(entry.row.productId, cleanPrice);
-
-    if (entry.row.isSerialized && entry.row.unitId) {
-      const { error } = await supabase
-        .from('units')
-        .update({ price: cleanPrice })
-        .eq('id', entry.row.unitId);
-      if (error) {
-        throw mapBackendError(error, 'units');
+  const plan = buildRepricePlan(entries);
+  if (!plan.length) return { updatedCount: 0 };
+  if (isFeatureEnabled('enableTransactionalDocuments')) {
+    const { data, error } = await supabase.rpc('icase3_reprice', { p_rows: plan });
+    if (error) throw mapBackendError(error, 'icase3_reprice');
+    if (data !== plan.length) throw new Error('Сервер не подтвердил пакет. Сверьте цены перед повтором.');
+  } else {
+    let confirmed = 0;
+    for (const target of plan) {
+      try {
+        const response = target.unit_id
+          ? await supabase.from('units').update({ price: target.after }).eq('id', target.unit_id)
+            .eq('product_id', target.product_id).eq('warehouse_id', target.warehouse_id)
+            .eq('status', 'in_stock').select('id').single()
+          : await supabase.from('products').update({ price: target.after }).eq('id', target.product_id)
+            .eq('price', target.before).select('id').single();
+        if (response.error || !response.data?.id) throw new Error('Нет подтверждения позиции');
+        confirmed++;
+      } catch {
+        throw new Error('Подтверждено ' + confirmed + ' из ' + plan.length +
+          '. Обновите склад и сверьте цены перед повтором.');
       }
     }
   }
-
-  for (const [productId, cleanPrice] of productPriceMap.entries()) {
-    const { error } = await supabase
-      .from('products')
-      .update({ price: cleanPrice })
-      .eq('id', productId);
-    if (error) {
-      throw mapBackendError(error, 'products');
-    }
-  }
-
   triggerWooSyncInBackground({
-    reason: 'price_change',
-    productIds: Array.from(affectedProductIds),
+    reason: 'price_change', productIds: Array.from(new Set(plan.map(row => row.product_id))),
   });
-
-  return { updatedCount: entries.length };
+  return { updatedCount: plan.length };
 }
 
 export function useBatchRepriceStockItems(staff: StaffProfile) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (entries: BatchRepriceEntry[]) => batchRepriceStockItems(entries, staff),
-    onSuccess: () => {
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
       void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });

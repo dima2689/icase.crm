@@ -1,3 +1,4 @@
+import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import {
   cleanScannedSerialOrImei,
@@ -513,10 +514,10 @@ export async function createPosSale(
     throw new Error('Откройте кассовую смену перед оформлением продажи');
   }
 
-  const { customerId, deferredCustomer } = await resolveOrCreateCustomer(
-    input.customerPhone,
-    input.customerName,
-  );
+  const atomic = isFeatureEnabled('enableTransactionalDocuments');
+  const { customerId, deferredCustomer } = atomic
+    ? { customerId: null, deferredCustomer: null }
+    : await resolveOrCreateCustomer(input.customerPhone, input.customerName);
   const saleOutboxTitle = `Продажа на сумму ${Math.round(input.total)} ₽`;
   const canOverrideCatalogPriceDirectly = checkPermissionForStaff(staff, 'canManageStock');
 
@@ -584,7 +585,31 @@ export async function createPosSale(
   const poCtx = input.preorderCheckout ?? null;
   let saleId = '';
 
-  if (poCtx) {
+  if (atomic) {
+    const index = poCtx ? input.items.findIndex(item =>
+      !item.isCustom && item.productId === poCtx.productId &&
+      (item.unitId || null) === (poCtx.unitId || null) && item.qty === 1) : -1;
+    if (poCtx && index < 0) throw new Error('Проверьте позицию и серийный номер предзаказа.');
+    const payload = {
+      p_wh: input.point.cashWh, p_items: pItems, p_payments: pPayments, p_discount: 0,
+      p_tradein_device: input.tradeIn.enabled && !input.tradeIn.alreadyReceivedToStock
+        ? input.tradeIn.device.trim() || null : null,
+      p_tradein_amount: input.tradeIn.enabled ? toKopeks(input.tradeIn.amount) / 100 : 0,
+      p_tradein_imei: input.tradeIn.enabled && !input.tradeIn.alreadyReceivedToStock ? cleanTiImei || null : null,
+      customer: { phone: extractPhone10(input.customerPhone), name: input.customerName.trim() },
+      preorder: poCtx ? {
+        index, id: poCtx.preorderId, customer_id: poCtx.customerId, product_id: poCtx.productId,
+        unit_id: poCtx.unitId || null, price: toKopeks(poCtx.agreedPrice) / 100,
+        deposit: toKopeks(poCtx.depositPaid) / 100,
+      } : null,
+    };
+    const { data, error } = await invokeIdempotentRpcWithOutbox<string>({
+      requestId: input.requestId, rpcName: 'icase3_checkout', title: saleOutboxTitle,
+      args: { p_request: input.requestId, p_point: input.point.id, p_shift: input.shiftId, p: payload },
+    });
+    if (error) throw mapBackendError(error, 'icase3_checkout');
+    saleId = String(data ?? '');
+  } else if (poCtx) {
     // Проверяем актуальный статус предзаказа в БД (на случай авто-резерва при приёмке)
     let livePo: unknown = null;
     try {
@@ -786,7 +811,8 @@ export async function createPosSale(
     .from('sales')
     .select('num,created_at')
     .eq('id', saleId)
-    .maybeSingle();
+    .maybeSingle()
+    .then(result => result, () => ({ data: null }));
   if (saleMeta) {
     const row = saleMeta as { num?: string; created_at?: string };
     if (row.num) saleNum = row.num;
@@ -826,7 +852,7 @@ export async function createPosSale(
 
     // Best-effort попытка записать serial в sale_items для позиций без unit_id (если RLS разрешает UPDATE; при отказе игнорируется)
     const nonUnitManual = manualSerialLines.filter((l) => Boolean(l.productId));
-    if (nonUnitManual.length > 0) {
+    if (!atomic && nonUnitManual.length > 0) {
       try {
         const { data: createdRows } = await supabase
           .from('sale_items')

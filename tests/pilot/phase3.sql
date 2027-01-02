@@ -59,6 +59,7 @@ begin
   assert (select status='done' and sale_id=sale from preorders where id=po);
   assert (select count(*)=1 and sum(total)=200 from sales);
   assert (select count(*)=2 from sale_items where sale_id=sale);
+  assert (select serial='QA-MANUAL' from sale_items where sale_id=sale and product_id=pid);
   assert (select sum(amount)=200 from cash_ops where shift_id=sh);
   assert (select count(*)=1 from sale_payments where sale_id=sale and method='prepaid' and amount=20);
   assert (select status='sold' from units where id=uid);

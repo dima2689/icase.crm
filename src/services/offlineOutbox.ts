@@ -421,8 +421,10 @@ registerOutboxExecutor('supabase_rpc', async (item) => {
 
   if (workspace !== initialWorkspace) throw { status: 401, message: 'Сеанс изменился' };
   const { data, error } = await supabase.rpc(fnName, baseArgs);
-  if (error) {
-    throw error;
+  if (error) throw error;
+  if ((fnName === 'icase3_checkout' || fnName === 'create_pos_sale_once') &&
+      (typeof data !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(data))) {
+    throw { status: 409, message: 'Нет подтверждения номера продажи. Сверьте чек перед повтором.' };
   }
   return data;
 });
