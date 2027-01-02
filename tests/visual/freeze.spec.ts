@@ -24,10 +24,14 @@ async function capture(page: Page, name: string) {
   const palette = await page.evaluate(() => {
     const colours = new Set<string>();
     for (const element of document.body.querySelectorAll('*')) {
-      if (!element.getClientRects().length) continue;
+      if (element.localName !== 'stop' && !element.getClientRects().length) continue;
       const s = getComputedStyle(element);
       for (const value of [s.color,s.backgroundColor,s.borderTopColor,s.borderRightColor,
-        s.borderBottomColor,s.borderLeftColor,s.fill,s.stroke,s.boxShadow,s.textShadow]) colours.add(value);
+        s.borderBottomColor,s.borderLeftColor,s.fill,s.stroke,s.boxShadow,s.textShadow]) {
+        // React useId varies with render order. Keep the gradient name and compare its stops.
+        colours.add(value.replace(/^(url\("#):r[a-z0-9]+:(?=-)/i,'$1:react:'));
+      }
+      if (element.localName === 'stop') colours.add(s.stopColor + '/' + s.stopOpacity);
     }
     return [...colours].sort();
   });
