@@ -1,3 +1,4 @@
+import { getQueryScope } from '../core/workspace/queryKeys';
 import { useMemo } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { usePermissions } from '../auth/permissions';
@@ -890,6 +891,7 @@ async function fetchAnalyticsRaw(params: {
   staff: StaffProfile;
   allowCost: boolean;
   isCurrentStaffOwner: boolean;
+  reportPoint?: string;
 }): Promise<AnalyticsRawPayload> {
   const win = getPeriodWindow(params.period, params.customRange);
   const prevWin = getPreviousPeriodWindow(win);
@@ -988,6 +990,7 @@ async function fetchAnalyticsRaw(params: {
     }
   };
 
+  const strict = params.reportPoint ? await import('./operations/report') : null;
   const [
     salesRes,
     staffRes,
@@ -997,7 +1000,9 @@ async function fetchAnalyticsRaw(params: {
     cashOpsRes,
     saleItemCostMap,
     repairPartCostMap,
-  ] = await Promise.all([
+  ] = strict && params.reportPoint
+    ? await strict.readPointWindow(params.reportPoint, fetchStartIso, periodEndExclusiveIso)
+    : await Promise.all([
     fetchSalesSafe(),
     fetchStaffSafe(),
     fetchRepairsSafe().catch(() => [] as Array<Record<string, unknown>>),
@@ -1108,7 +1113,7 @@ async function fetchAnalyticsRaw(params: {
     }
     return res;
   };
-
+  const saleIdChunks = chunkIds(saleIds, strict ? 80 : 250);
   const saleIdChunks = chunkIds(saleIds, 250);
 
   const rawSaleItems: RawSaleItemRow[] = [];
@@ -1140,7 +1145,9 @@ async function fetchAnalyticsRaw(params: {
           }
         };
 
-        const [itemsChunk, paymentsChunk, returnsChunk] = await Promise.all([
+        const [itemsChunk, paymentsChunk, returnsChunk] = strict
+          ? await strict.readReceiptGroup(idsChunk, saleItemCols)
+          : await Promise.all([
           fetchChunkItems(),
           safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
             supabase
@@ -1224,7 +1231,7 @@ async function fetchAnalyticsRaw(params: {
   const repairPartsCostByRepairId = new Map<string, number>();
 
   if (params.allowCost && repairIds.length > 0) {
-    const partsRes = await supabase
+    const partsRes = strict ? await strict.readRepairCosts(repairIds, repairPartCostMap) : await supabase
       .from('repair_parts')
       .select('id,repair_id,product_id,qty,returned')
       .in('repair_id', repairIds.slice(0, 250))
@@ -1295,6 +1302,9 @@ async function fetchAnalyticsRaw(params: {
     };
   });
 
+  if (strict && params.allowCost) {
+    await strict.readCosts('costs_sale_items', rawSaleItems.map(row => String(row.id)), saleItemCostMap);
+  }
   const saleItemCosts: Record<string, number> = {};
   if (params.allowCost) {
     for (const [k, v] of saleItemCostMap.entries()) {
@@ -1359,6 +1369,8 @@ export interface UseAnalyticsDataParams {
   staff: StaffProfile;
   stores?: StorePoint[];
   archivedIds?: string[];
+  /** Strict point-scoped reads for the opt-in operations report only. */
+  operationsReport?: boolean;
 }
 
 export function useAnalyticsData({
@@ -1370,6 +1382,7 @@ export function useAnalyticsData({
   staff,
   stores,
   archivedIds,
+  operationsReport = false,
 }: UseAnalyticsDataParams) {
   const perms = usePermissions(staff);
   const showCost = perms.canViewCostPrice;
@@ -1403,6 +1416,7 @@ export function useAnalyticsData({
       staff.id,
       perms.role ?? 'seller',
       showCost,
+      ...(operationsReport ? ['operations', locationId, getQueryScope()] : []),
     ],
     queryFn: () =>
       fetchAnalyticsRaw({
@@ -1411,9 +1425,11 @@ export function useAnalyticsData({
         staff,
         allowCost: showCost,
         isCurrentStaffOwner,
+        reportPoint: operationsReport ? locationId : undefined,
       }),
     staleTime: 60_000,
-    placeholderData: keepPreviousData,
+    placeholderData: operationsReport ? undefined : keepPreviousData,
+    ...(operationsReport ? { gcTime: 0, retry: false } : {}),
   });
 
   const data = useMemo<AnalyticsAggregatedData>(() => {
