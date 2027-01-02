@@ -1,6 +1,6 @@
 import * as dns from 'node:dns';
 try { dns.setDefaultResultOrder('ipv4first'); } catch { /* ignore */ }
-import * as cheerio from 'cheerio';
+import { JSDOM } from 'jsdom';
 import {
   extractCanonicalStorage,
   extractPriceFromLine,
@@ -130,22 +130,20 @@ export function parseTelegramChannelHtml(
   offers: Array<RawParsedOffer & NormalizedDeviceIdentity>;
   lastPostDate?: string;
 } {
-  const $ = cheerio.load(html);
+  const document = JSDOM.fragment(html);
   const allPosts: ExtractedTelegramPost[] = [];
 
-  $('.tgme_widget_message_wrap, .tgme_widget_message').each((_, wrapEl) => {
-    const $msg = $(wrapEl);
-    const $text = $msg.find('.tgme_widget_message_text').first();
-    if ($text.length === 0) return;
+  document.querySelectorAll('.tgme_widget_message_wrap, .tgme_widget_message').forEach((wrapEl) => {
+    const text = wrapEl.querySelector('.tgme_widget_message_text');
+    if (!text) return;
 
-    const $clone = $text.clone();
-    $clone.find('br').replaceWith('\n');
-    const plainText = $clone.text().trim();
+    const clone = text.cloneNode(true) as Element;
+    clone.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    const plainText = (clone.textContent ?? '').trim();
     if (!plainText) return;
 
     const rawDatetime =
-      $msg.find('time[datetime]').first().attr('datetime') ||
-      $msg.find('time').first().attr('datetime') ||
+      wrapEl.querySelector('time[datetime]')?.getAttribute('datetime') ||
       '';
     const parsedTs = rawDatetime ? Date.parse(rawDatetime) : NaN;
     const timestampMs = Number.isFinite(parsedTs) ? parsedTs : 0;
