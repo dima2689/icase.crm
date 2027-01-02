@@ -21,10 +21,15 @@ import { useBatchRepriceStockItems } from '../../api/stock';
 import type { StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useResponsive } from '../../hooks/useResponsive';
+import {
+  findMarketBenchmarkForReceiving,
+  useMarketPricesQuery,
+} from '../../services/marketPricesService';
 import { formatMoney } from '../../utils/format';
 
-export type RepriceMode = 'percent' | 'amount' | 'fixed';
+export type RepriceMode = 'percent' | 'amount' | 'fixed' | 'market';
 export type RoundingMode = 'none' | '100' | '90' | '990';
+export type MarketRowFilter = 'all' | 'above_market' | 'below_market';
 
 const ROUNDING_OPTIONS: Array<{ value: RoundingMode; label: string }> = [
   { value: 'none', label: 'Без округления' },
@@ -53,6 +58,7 @@ export function computeBatchRepricePrice(
   mode: RepriceMode,
   deltaValue: number,
   rounding: RoundingMode,
+  marketBenchmarkPrice?: number | null,
 ): number {
   const safeOld = Math.max(0, Number(oldPrice) || 0);
   const safeDelta = Number(deltaValue) || 0;
@@ -61,6 +67,12 @@ export function computeBatchRepricePrice(
     computed = safeOld * (1 + safeDelta / 100);
   } else if (mode === 'amount') {
     computed = safeOld + safeDelta;
+  } else if (mode === 'market') {
+    if (marketBenchmarkPrice != null && marketBenchmarkPrice > 0) {
+      computed = Math.max(0, marketBenchmarkPrice + safeDelta);
+    } else {
+      return safeOld;
+    }
   } else {
     computed = Math.max(0, safeDelta);
   }
@@ -86,10 +98,13 @@ export function BatchRepriceModal({
   const perms = usePermissions(staff);
   const canReprice = perms.canViewCostPrice;
   const repriceMutation = useBatchRepriceStockItems(staff);
+  const marketQuery = useMarketPricesQuery(opened && canReprice);
+  const marketItems = marketQuery.data?.items ?? [];
 
   const [mode, setMode] = useState<RepriceMode>('percent');
   const [deltaValue, setDeltaValue] = useState<number>(5);
   const [rounding, setRounding] = useState<RoundingMode>('90');
+  const [marketFilter, setMarketFilter] = useState<MarketRowFilter>('all');
   const [allowBelowCost, setAllowBelowCost] = useState<boolean>(false);
 
   useEffect(() => {
@@ -97,24 +112,73 @@ export function BatchRepriceModal({
     setMode('percent');
     setDeltaValue(5);
     setRounding('90');
+    setMarketFilter('all');
     setAllowBelowCost(false);
   }, [opened]);
 
-  const previewRows = useMemo(() => {
+  const allPreviewRows = useMemo(() => {
     return rows.map((row) => {
       const oldPrice = Number(row.price ?? 0);
-      const newPrice = computeBatchRepricePrice(oldPrice, mode, deltaValue, rounding);
+      const benchmark =
+        marketItems.length > 0
+          ? findMarketBenchmarkForReceiving({
+              modelName: row.model,
+              storage: row.memory,
+              marketItems,
+            })
+          : null;
+      const marketPrice = benchmark?.matchedItem.minCompetitorPrice ?? null;
+      const newPrice = computeBatchRepricePrice(
+        oldPrice,
+        mode,
+        deltaValue,
+        rounding,
+        marketPrice,
+      );
       const diff = newPrice - oldPrice;
       const belowCost = row.cost != null && newPrice < row.cost;
+      const newMargin = row.cost != null ? newPrice - row.cost : null;
+      const vsMarket = marketPrice != null ? oldPrice - marketPrice : null;
       return {
         row,
         oldPrice,
         newPrice,
         diff,
         belowCost,
+        marketPrice,
+        marketSource: benchmark?.matchedItem.minCompetitorName ?? null,
+        newMargin,
+        vsMarket,
       };
     });
-  }, [rows, mode, deltaValue, rounding]);
+  }, [rows, mode, deltaValue, rounding, marketItems]);
+
+  const marketStats = useMemo(() => {
+    let matched = 0;
+    let above = 0;
+    let below = 0;
+    for (const item of allPreviewRows) {
+      if (item.marketPrice == null) continue;
+      matched += 1;
+      if (item.oldPrice > item.marketPrice) above += 1;
+      else if (item.oldPrice < item.marketPrice) below += 1;
+    }
+    return { matched, above, below };
+  }, [allPreviewRows]);
+
+  const previewRows = useMemo(() => {
+    if (marketFilter === 'above_market') {
+      return allPreviewRows.filter(
+        (item) => item.marketPrice != null && item.oldPrice > item.marketPrice,
+      );
+    }
+    if (marketFilter === 'below_market') {
+      return allPreviewRows.filter(
+        (item) => item.marketPrice != null && item.oldPrice < item.marketPrice,
+      );
+    }
+    return allPreviewRows;
+  }, [allPreviewRows, marketFilter]);
 
   const belowCostCount = useMemo(
     () => previewRows.filter((item) => item.belowCost).length,
@@ -178,6 +242,11 @@ export function BatchRepriceModal({
           <Badge color="blue" variant="light" className="tabular-nums">
             {rows.length} поз.
           </Badge>
+          {marketStats.matched > 0 && (
+            <Badge color="indigo" variant="light" className="tabular-nums">
+              Рынок найден: {marketStats.matched}
+            </Badge>
+          )}
         </Group>
       }
       styles={{
@@ -200,12 +269,14 @@ export function BatchRepriceModal({
                 setMode(next);
                 if (next === 'percent') setDeltaValue(5);
                 else if (next === 'amount') setDeltaValue(1000);
+                else if (next === 'market') setDeltaValue(-500);
                 else setDeltaValue(rows[0]?.price ?? 0);
               }}
               data={[
-                { value: 'percent', label: 'Изменить на %' },
-                { value: 'amount', label: 'Изменить на сумму (₽)' },
-                { value: 'fixed', label: 'Задать единую цену (₽)' },
+                { value: 'percent', label: 'На %' },
+                { value: 'amount', label: 'На сумму (₽)' },
+                { value: 'market', label: 'По рынку (±₽)' },
+                { value: 'fixed', label: 'Единая цена' },
               ]}
             />
           </Box>
@@ -225,10 +296,12 @@ export function BatchRepriceModal({
                       ? 'Процент изменения (можно со знаком «-»)'
                       : mode === 'amount'
                         ? 'Сумма изменения в ₽ (можно со знаком «-»)'
-                        : 'Новая единая розничная цена (₽)'
+                        : mode === 'market'
+                          ? 'Сдвиг от мин. цены конкурентов (₽)'
+                          : 'Новая единая розничная цена (₽)'
                   }
                   size={isMobile ? 'md' : 'sm'}
-                  w={isMobile ? '100%' : 260}
+                  w={isMobile ? '100%' : 280}
                   min={mode === 'fixed' ? 0 : undefined}
                   thousandSeparator={mode === 'percent' ? undefined : ' '}
                   suffix={mode === 'percent' ? '%' : ' ₽'}
@@ -270,7 +343,30 @@ export function BatchRepriceModal({
                     ))}
                   </Group>
                 )}
+
+                {mode === 'market' && (
+                  <Group gap={6} wrap="wrap">
+                    {[-1000, -500, 0, 500, 1000].map((preset) => (
+                      <Button
+                        key={preset}
+                        type="button"
+                        size="xs"
+                        variant={deltaValue === preset ? 'filled' : 'default'}
+                        color={preset < 0 ? 'orange' : preset === 0 ? 'blue' : 'teal'}
+                        onClick={() => setDeltaValue(preset)}
+                      >
+                        {preset === 0 ? 'В рынок' : preset > 0 ? `+${preset} ₽` : `${preset} ₽`}
+                      </Button>
+                    ))}
+                  </Group>
+                )}
               </Group>
+
+              {mode === 'market' && marketStats.matched === 0 && !marketQuery.isLoading && (
+                <Text size="xs" c="orange.7">
+                  По выбранным товарам не найдены ориентиры в Мониторинге цен — их цены останутся без изменений.
+                </Text>
+              )}
 
               <Box>
                 <Text size="xs" fw={600} mb={6}>
@@ -321,10 +417,46 @@ export function BatchRepriceModal({
 
           {/* 3. Таблица предпросмотра Было -> Стало */}
           <Box>
-            <Group justify="space-between" align="center" mb={6}>
-              <Text size="xs" fw={600} c="dimmed">
-                Предпросмотр «Было → Стало»
-              </Text>
+            <Group justify="space-between" align="center" mb={6} wrap="wrap" gap="xs">
+              <Group gap={6} wrap="wrap">
+                <Text size="xs" fw={600} c="dimmed">
+                  Предпросмотр «Было → Стало»
+                </Text>
+                {marketStats.matched > 0 && (
+                  <Group gap={4}>
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      radius="xl"
+                      variant={marketFilter === 'all' ? 'filled' : 'default'}
+                      color="blue"
+                      onClick={() => setMarketFilter('all')}
+                    >
+                      Все ({allPreviewRows.length})
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      radius="xl"
+                      variant={marketFilter === 'above_market' ? 'filled' : 'default'}
+                      color="orange"
+                      onClick={() => setMarketFilter('above_market')}
+                    >
+                      Выше рынка ({marketStats.above})
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      radius="xl"
+                      variant={marketFilter === 'below_market' ? 'filled' : 'default'}
+                      color="teal"
+                      onClick={() => setMarketFilter('below_market')}
+                    >
+                      Ниже рынка ({marketStats.below})
+                    </Button>
+                  </Group>
+                )}
+              </Group>
               <Badge size="sm" variant="light" color="teal" className="tabular-nums">
                 Изменится: {changedCount} из {previewRows.length}
               </Badge>
@@ -342,61 +474,86 @@ export function BatchRepriceModal({
                     <Table.Tr>
                       <Table.Th>Модель / IMEI</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Закуп</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Рынок</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Было</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Стало</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Новая маржа</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Разница</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {previewRows.map(({ row, oldPrice, newPrice, diff, belowCost }) => (
-                      <Table.Tr
-                        key={row.rowId}
-                        style={{
-                          backgroundColor: belowCost ? '#FEF2F2' : undefined,
-                        }}
-                      >
-                        <Table.Td>
-                          <Text size="xs" fw={600} lineClamp={1}>
-                            {row.model}
-                          </Text>
-                          {(row.imei || row.serialNo) && (
-                            <Text size="11px" c="dimmed" className="mono-imei">
-                              {row.imei || row.serialNo}
+                    {previewRows.map(
+                      ({ row, oldPrice, newPrice, diff, belowCost, marketPrice, newMargin }) => (
+                        <Table.Tr
+                          key={row.rowId}
+                          style={{
+                            backgroundColor: belowCost ? '#FEF2F2' : undefined,
+                          }}
+                        >
+                          <Table.Td>
+                            <Text size="xs" fw={600} lineClamp={1}>
+                              {row.model}
                             </Text>
-                          )}
-                        </Table.Td>
-                        <Table.Td style={{ textAlign: 'right' }}>
-                          <Text size="xs" c="dimmed" className="tabular-nums">
-                            {row.cost != null ? formatMoney(row.cost) : '—'}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td style={{ textAlign: 'right' }}>
-                          <Text size="xs" c="dimmed" className="tabular-nums">
-                            {formatMoney(oldPrice)}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td style={{ textAlign: 'right' }}>
-                          <Text
-                            size="xs"
-                            fw={700}
-                            c={belowCost ? 'red.7' : 'dark'}
-                            className="tabular-nums"
-                          >
-                            {formatMoney(newPrice)}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td style={{ textAlign: 'right' }}>
-                          <Badge
-                            size="xs"
-                            variant="light"
-                            color={diff > 0 ? 'teal' : diff < 0 ? 'orange' : 'gray'}
-                            className="tabular-nums"
-                          >
-                            {diff > 0 ? `+${formatMoney(diff)}` : formatMoney(diff)}
-                          </Badge>
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
+                            {(row.imei || row.serialNo) && (
+                              <Text size="11px" c="dimmed" className="mono-imei">
+                                {row.imei || row.serialNo}
+                              </Text>
+                            )}
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="xs" c="dimmed" className="tabular-nums">
+                              {row.cost != null ? formatMoney(row.cost) : '—'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="xs" c={marketPrice != null ? 'indigo.7' : 'dimmed'} className="tabular-nums">
+                              {marketPrice != null ? formatMoney(marketPrice) : '—'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="xs" c="dimmed" className="tabular-nums">
+                              {formatMoney(oldPrice)}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text
+                              size="xs"
+                              fw={700}
+                              c={belowCost ? 'red.7' : 'dark'}
+                              className="tabular-nums"
+                            >
+                              {formatMoney(newPrice)}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text
+                              size="xs"
+                              fw={600}
+                              c={
+                                newMargin == null
+                                  ? 'dimmed'
+                                  : newMargin < 0
+                                    ? 'red.7'
+                                    : 'teal.7'
+                              }
+                              className="tabular-nums"
+                            >
+                              {newMargin != null ? formatMoney(newMargin) : '—'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              color={diff > 0 ? 'teal' : diff < 0 ? 'orange' : 'gray'}
+                              className="tabular-nums"
+                            >
+                              {diff > 0 ? `+${formatMoney(diff)}` : formatMoney(diff)}
+                            </Badge>
+                          </Table.Td>
+                        </Table.Tr>
+                      ),
+                    )}
                   </Table.Tbody>
                 </Table>
               </ScrollArea.Autosize>

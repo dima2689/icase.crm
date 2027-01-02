@@ -19,6 +19,9 @@ import {
 import { notifications } from '@mantine/notifications';
 import {
   Check,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Eye,
   EyeOff,
   Layers,
@@ -48,7 +51,12 @@ import {
   SectionSettingsDrawer,
   type HorizontalPillItem,
 } from '../../core/ui';
-import { formatMoney } from '../../utils/format';
+import { formatDateTime, formatMoney } from '../../utils/format';
+import {
+  getModuleConfigSyncMeta,
+  publishModuleConfigToAllTerminals,
+  pullModuleConfigFromCloud,
+} from '../../services/moduleConfigCloudSync';
 
 interface ToggleDescriptor {
   key: string;
@@ -413,6 +421,8 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
   const [activeSectionKey, setActiveSectionKey] = useState<ModuleSectionKey>('repairs');
   const [drawerSection, setDrawerSection] = useState<ModuleSectionKey | null>(null);
   const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState<'publish' | 'pull' | null>(null);
+  const [syncMeta, setSyncMeta] = useState(() => getModuleConfigSyncMeta());
   const [activeDictBySection, setActiveDictBySection] = useState<Partial<Record<ModuleSectionKey, string>>>({
     repairs: 'services',
     stock: 'memories',
@@ -1252,6 +1262,101 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
         </Stack>
       </Paper>
     
+      <Paper
+        p="md"
+        radius="md"
+        withBorder
+        style={{ borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' }}
+      >
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Group gap="sm" align="flex-start" wrap="nowrap">
+            <Cloud size={18} color="#2563EB" style={{ marginTop: 2, flexShrink: 0 }} />
+            <Box>
+              <Text fw={700} size="sm">
+                Синхронизация настроек на все кассы
+              </Text>
+              <Text size="xs" c="dimmed">
+                Опубликуйте настройки разделов в облако — остальные кассы подтянут их автоматически при следующем открытии.
+              </Text>
+              {(syncMeta.lastPublishedAt || syncMeta.lastPulledAt) && (
+                <Text size="11px" c="dimmed" mt={4}>
+                  Последняя синхронизация:{' '}
+                  {formatDateTime(syncMeta.lastPublishedAt || syncMeta.lastPulledAt || '')}
+                  {syncMeta.lastPublishedBy ? ` · ${syncMeta.lastPublishedBy}` : ''}
+                </Text>
+              )}
+            </Box>
+          </Group>
+
+          <Group gap="xs" wrap="wrap">
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              leftSection={<CloudDownload size={14} />}
+              loading={cloudSyncing === 'pull'}
+              disabled={cloudSyncing !== null}
+              onClick={async () => {
+                setCloudSyncing('pull');
+                try {
+                  const res = await pullModuleConfigFromCloud({ onlyIfNewer: false });
+                  setSyncMeta(getModuleConfigSyncMeta());
+                  if (!res.ok) {
+                    notifications.show({
+                      color: 'orange',
+                      title: 'Облачная копия не найдена',
+                      message: res.message || 'Сначала опубликуйте настройки с главной кассы',
+                    });
+                  } else {
+                    notifications.show({
+                      color: 'teal',
+                      title: 'Настройки загружены',
+                      message: 'Конфигурация всех разделов синхронизирована с облаком',
+                    });
+                  }
+                } finally {
+                  setCloudSyncing(null);
+                }
+              }}
+            >
+              Подтянуть с сервера
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              color="blue"
+              leftSection={<CloudUpload size={14} />}
+              loading={cloudSyncing === 'publish'}
+              disabled={cloudSyncing !== null}
+              onClick={async () => {
+                setCloudSyncing('publish');
+                try {
+                  const res = await publishModuleConfigToAllTerminals(staff.fullName || staff.email);
+                  setSyncMeta(getModuleConfigSyncMeta());
+                  if (res.ok) {
+                    notifications.show({
+                      color: 'teal',
+                      title: 'Опубликовано на все кассы',
+                      message: 'Другие терминалы автоматически применят эти настройки при входе',
+                    });
+                  } else {
+                    notifications.show({
+                      color: 'red',
+                      title: 'Ошибка публикации',
+                      message: res.message || 'Проверьте соединение с сервером',
+                    });
+                  }
+                } finally {
+                  setCloudSyncing(null);
+                }
+              }}
+            >
+              Опубликовать на все кассы
+            </Button>
+          </Group>
+        </Group>
+      </Paper>
+
       {drawerSection && (
         <SectionSettingsDrawer
           opened={drawerSection !== null}

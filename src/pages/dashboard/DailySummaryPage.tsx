@@ -26,7 +26,9 @@ import {
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Banknote,
+  Clock,
   BookmarkCheck,
   CalendarCheck,
   CheckCircle2,
@@ -73,6 +75,7 @@ import { useVisibleLocations } from '../../hooks/useVisibleLocations';
 import { QuickPreorderModal } from '../../features/preorders/QuickPreorderModal';
 import { CashOutModal } from '../../features/shifts/CashOutModal';
 import { useShiftCashOutSummary } from '../../services/cashOutService';
+import { computeOperationsControlAlerts } from '../../services/operationsAlerts';
 import {
   isReservationExpired,
   loadStockReservationsMap,
@@ -264,6 +267,16 @@ export function DailySummaryPage({
   );
 
   const stockQuery = useStockList(staff);
+
+  const opsAlerts = useMemo(
+    () =>
+      computeOperationsControlAlerts({
+        repairs: repairsQuery.data ?? [],
+        preorders: preordersQuery.data ?? [],
+        stockRows: stockQuery.data?.rows ?? [],
+      }),
+    [repairsQuery.data, preordersQuery.data, stockQuery.data?.rows],
+  );
 
   const analyticsToday = useAnalyticsData({
     period: 'today',
@@ -946,6 +959,222 @@ export function DailySummaryPage({
           )}
         </Paper>
       </SimpleGrid>
+
+      {/* 2.5 ОПЕРАЦИОННЫЙ КОНТРОЛЬ ЗАВИСШИХ РЕМОНТОВ И ПРЕДЗАКАЗОВ В НАЛИЧИИ */}
+      {opsAlerts.totalAlertsCount > 0 && (
+        <Paper
+          p="md"
+          radius="md"
+          withBorder
+          style={{ borderColor: '#FED7AA', backgroundColor: '#FFFBEB' }}
+        >
+          <Stack gap="sm">
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Group gap={8} align="center" wrap="nowrap">
+                <ThemeIcon size={28} radius="md" variant="light" color="orange">
+                  <AlertTriangle size={15} />
+                </ThemeIcon>
+                <Box>
+                  <Text fw={700} size="sm">
+                    Контроль зависших ремонтов и предзаказов
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    Требуют звонка клиенту или выдачи со склада
+                  </Text>
+                </Box>
+              </Group>
+              <Badge color="orange" variant="filled" className="tabular-nums">
+                {opsAlerts.totalAlertsCount} событий
+              </Badge>
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="sm">
+              {opsAlerts.staleInProgressRepairs.length > 0 && (
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#FDE68A', backgroundColor: '#FFFFFF' }}>
+                  <Group justify="space-between" mb={6}>
+                    <Group gap={6}>
+                      <Clock size={14} color="#D97706" />
+                      <Text size="xs" fw={700}>
+                        В работе ≥ 3 дн.
+                      </Text>
+                    </Group>
+                    <Badge size="xs" color="orange" variant="light" className="tabular-nums">
+                      {opsAlerts.staleInProgressRepairs.length}
+                    </Badge>
+                  </Group>
+                  <Stack gap={6}>
+                    {opsAlerts.staleInProgressRepairs.slice(0, 4).map(({ repair, daysElapsed }) => (
+                      <Group key={repair.id} justify="space-between" gap={6} wrap="nowrap">
+                        <Box
+                          style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                          onClick={() => onOpenRepairOrder(repair.id)}
+                        >
+                          <Text size="xs" fw={600} lineClamp={1}>
+                            №{repair.num} · {repair.device}
+                          </Text>
+                          <Text size="11px" c="dimmed" lineClamp={1}>
+                            {repair.customerName || 'Клиент'} · {daysElapsed} дн.
+                          </Text>
+                        </Box>
+                        <Group gap={4} wrap="nowrap">
+                          {repair.customerPhone && (
+                            <MessengerActionMenu
+                              phone={repair.customerPhone}
+                              context="repair"
+                              variables={{
+                                clientName: repair.customerName,
+                                model: repair.device,
+                                orderNumber: repair.num,
+                                sum: repair.estimate ?? undefined,
+                                storeName: storeLabel,
+                              }}
+                            />
+                          )}
+                          <ActionIcon
+                            size="sm"
+                            variant="subtle"
+                            color="blue"
+                            aria-label={`Открыть ремонт №${repair.num}`}
+                            onClick={() => onOpenRepairOrder(repair.id)}
+                          >
+                            <ExternalLink size={13} />
+                          </ActionIcon>
+                        </Group>
+                      </Group>
+                    ))}
+                  </Stack>
+                </Paper>
+              )}
+
+              {opsAlerts.unclaimedReadyRepairs.length > 0 && (
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#FECACA', backgroundColor: '#FFFFFF' }}>
+                  <Group justify="space-between" mb={6}>
+                    <Group gap={6}>
+                      <Wrench size={14} color="#DC2626" />
+                      <Text size="xs" fw={700}>
+                        Готовы ≥ 7 дн. (не забрали)
+                      </Text>
+                    </Group>
+                    <Badge size="xs" color="red" variant="light" className="tabular-nums">
+                      {opsAlerts.unclaimedReadyRepairs.length}
+                    </Badge>
+                  </Group>
+                  <Stack gap={6}>
+                    {opsAlerts.unclaimedReadyRepairs.slice(0, 4).map(({ repair, daysElapsed }) => (
+                      <Group key={repair.id} justify="space-between" gap={6} wrap="nowrap">
+                        <Box
+                          style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                          onClick={() => onOpenRepairOrder(repair.id)}
+                        >
+                          <Text size="xs" fw={600} lineClamp={1}>
+                            №{repair.num} · {repair.device}
+                          </Text>
+                          <Text size="11px" c="dimmed" lineClamp={1}>
+                            {repair.customerName || 'Клиент'} · ждёт {daysElapsed} дн.
+                          </Text>
+                        </Box>
+                        <Group gap={4} wrap="nowrap">
+                          {repair.customerPhone && (
+                            <MessengerActionMenu
+                              phone={repair.customerPhone}
+                              context="repair"
+                              defaultTemplateId="repair_ready"
+                              variables={{
+                                clientName: repair.customerName,
+                                model: repair.device,
+                                orderNumber: repair.num,
+                                sum: repair.estimate ?? undefined,
+                                storeName: storeLabel,
+                              }}
+                            />
+                          )}
+                          <ActionIcon
+                            size="sm"
+                            variant="subtle"
+                            color="blue"
+                            aria-label={`Открыть ремонт №${repair.num}`}
+                            onClick={() => onOpenRepairOrder(repair.id)}
+                          >
+                            <ExternalLink size={13} />
+                          </ActionIcon>
+                        </Group>
+                      </Group>
+                    ))}
+                  </Stack>
+                </Paper>
+              )}
+
+              {opsAlerts.matchedPreordersInStock.length > 0 && (
+                <Paper p="sm" radius="md" withBorder style={{ borderColor: '#A7F3D0', backgroundColor: '#FFFFFF' }}>
+                  <Group justify="space-between" mb={6}>
+                    <Group gap={6}>
+                      <BookmarkCheck size={14} color="#059669" />
+                      <Text size="xs" fw={700}>
+                        Предзаказы уже на складе
+                      </Text>
+                    </Group>
+                    <Badge size="xs" color="teal" variant="light" className="tabular-nums">
+                      {opsAlerts.matchedPreordersInStock.length}
+                    </Badge>
+                  </Group>
+                  <Stack gap={6}>
+                    {opsAlerts.matchedPreordersInStock
+                      .slice(0, 4)
+                      .map(({ preorder, matchedStockRows, totalAvailableQty }) => {
+                        const modelTitle = preorder.displayModelName || preorder.productName;
+                        return (
+                          <Group key={preorder.id} justify="space-between" gap={6} wrap="nowrap">
+                            <Box
+                              style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                              onClick={() =>
+                                onOpenStockItem(matchedStockRows[0] ?? null, modelTitle)
+                              }
+                            >
+                              <Text size="xs" fw={600} lineClamp={1}>
+                                {modelTitle}
+                              </Text>
+                              <Text size="11px" c="dimmed" lineClamp={1}>
+                                {preorder.customerName || 'Клиент'} · на складе {totalAvailableQty} шт.
+                              </Text>
+                            </Box>
+                            <Group gap={4} wrap="nowrap">
+                              {preorder.customerPhone && (
+                                <MessengerActionMenu
+                                  phone={preorder.customerPhone}
+                                  context="preorder"
+                                  defaultTemplateId="preorder_arrived"
+                                  variables={{
+                                    clientName: preorder.customerName,
+                                    model: modelTitle,
+                                    orderNumber: preorder.num,
+                                    remainingSum: preorder.remainingAmount,
+                                    sum: preorder.remainingAmount,
+                                    storeName: storeLabel,
+                                  }}
+                                />
+                              )}
+                              <ActionIcon
+                                size="sm"
+                                variant="subtle"
+                                color="teal"
+                                aria-label={`Открыть товар ${modelTitle}`}
+                                onClick={() =>
+                                  onOpenStockItem(matchedStockRows[0] ?? null, modelTitle)
+                                }
+                              >
+                                <ExternalLink size={13} />
+                              </ActionIcon>
+                            </Group>
+                          </Group>
+                        );
+                      })}
+                  </Stack>
+                </Paper>
+              )}
+            </SimpleGrid>
+          </Stack>
+        </Paper>
+      )}
 
       {/* 3. ТРИ ОПЕРАЦИОННЫЕ КАРТОЧКИ */}
       <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">

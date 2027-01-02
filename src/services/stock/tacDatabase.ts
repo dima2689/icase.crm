@@ -580,6 +580,27 @@ export const BUILTIN_TAC_DICTIONARY: Readonly<Record<string, BuiltinTacRecord>> 
   '86895706': { brand: 'Xiaomi', model: 'Poco F6' },
   '86910406': { brand: 'Xiaomi', model: 'Poco F6 Pro' },
   '86941206': { brand: 'Xiaomi', model: 'Poco M6 Pro' },
+
+  // === Свежие модели 2025–2026 (Apple / Samsung / Xiaomi / Google) ===
+  '35271700': { brand: 'Apple', model: 'iPhone 17' },
+  '35271701': { brand: 'Apple', model: 'iPhone 17' },
+  '35271800': { brand: 'Apple', model: 'iPhone 17 Air' },
+  '35271801': { brand: 'Apple', model: 'iPhone 17 Air' },
+  '35271900': { brand: 'Apple', model: 'iPhone 17 Pro' },
+  '35271901': { brand: 'Apple', model: 'iPhone 17 Pro' },
+  '35272000': { brand: 'Apple', model: 'iPhone 17 Pro Max' },
+  '35272001': { brand: 'Apple', model: 'iPhone 17 Pro Max' },
+  '35273100': { brand: 'Apple', model: 'iPad Air M3' },
+  '35273200': { brand: 'Apple', model: 'iPad Pro M4' },
+  '35274100': { brand: 'Apple', model: 'Apple Watch Series 11' },
+  '35274200': { brand: 'Apple', model: 'Apple Watch Ultra 3' },
+  '35390150': { brand: 'Samsung', model: 'Galaxy S25 Edge' },
+  '35390250': { brand: 'Samsung', model: 'Galaxy Z Fold7' },
+  '35390350': { brand: 'Samsung', model: 'Galaxy Z Flip7' },
+  '86039507': { brand: 'Xiaomi', model: 'Xiaomi 15 Ultra' },
+  '35481020': { brand: 'Google', model: 'Pixel 9a' },
+  '35481120': { brand: 'Google', model: 'Pixel 10' },
+  '35481220': { brand: 'Google', model: 'Pixel 10 Pro' },
 };
 
 /**

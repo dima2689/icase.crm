@@ -8,12 +8,22 @@ import {
   Paper,
   Stack,
   Text,
+  TextInput,
   ThemeIcon,
   Title,
 } from '@mantine/core';
-import { useState } from 'react';
+import { notifications } from '@mantine/notifications';
+import { useEffect, useMemo, useState } from 'react';
 import { useResponsive } from '../../hooks/useResponsive';
-import { CheckCircle2, FileText, Plus, Printer } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  FileText,
+  MessageCircle,
+  Plus,
+  Printer,
+  Send,
+} from 'lucide-react';
 import type { CreatedSaleReceipt } from '../../api/types';
 import {
   receiptToThermalPrintData,
@@ -24,6 +34,12 @@ import {
   printSalesReceipt80mm,
 } from '../../services/printing/printEngine';
 import { formatDateTime, formatMoney, toKopeks } from '../../utils/format';
+import {
+  buildTelegramPhoneLink,
+  buildWhatsAppLink,
+  copyTextToClipboardSafe,
+  normalizeMessengerPhone,
+} from '../../utils/messengerLinks';
 
 const PAY_METHOD_LABELS: Record<string, string> = {
   cash: 'Наличные',
@@ -31,6 +47,66 @@ const PAY_METHOD_LABELS: Record<string, string> = {
   sbp: 'СБП (QR)',
   transfer: 'Перевод',
 };
+
+/**
+ * Формирует компактный электронный чек + гарантийную памятку для отправки
+ * клиенту в WhatsApp / Telegram в 1 клик.
+ */
+export function buildSaleReceiptMessengerText(
+  receipt: CreatedSaleReceipt,
+  receiptFooter = 'Спасибо за покупку!',
+): string {
+  const storeTitle = receipt.storeName.toLowerCase().includes('icase')
+    ? receipt.storeName
+    : `iCase · ${receipt.storeName}`;
+  const formattedDate = formatDateTime(receipt.createdAt);
+
+  const lines: string[] = [
+    `${storeTitle}`,
+    ...(receipt.storeAddress ? [`Адрес: ${receipt.storeAddress}`] : []),
+    `Электронный чек и гарантия №${receipt.saleNum}`,
+    `Дата: ${formattedDate}`,
+    '',
+    'Позиции:',
+  ];
+
+  for (const item of receipt.items) {
+    const lineTotal = (toKopeks(item.price) * item.qty - toKopeks(item.discount)) / 100;
+    const qtyLabel = item.qty > 1 ? ` × ${item.qty}` : '';
+    lines.push(`• ${item.name}${qtyLabel} — ${formatMoney(lineTotal)}`);
+    if (item.imei) {
+      const codeLabel = /^\d{15}$/.test(item.imei) ? 'IMEI' : 'S/N';
+      lines.push(`  ${codeLabel}: ${item.imei}`);
+    }
+  }
+
+  if (receipt.tradeIn) {
+    lines.push('');
+    lines.push(
+      `Зачёт Trade-In (${receipt.tradeIn.device}): −${formatMoney(receipt.tradeIn.amount)}`,
+    );
+  }
+
+  lines.push('');
+  lines.push(`Итого: ${formatMoney(receipt.total)}`);
+
+  if (receipt.payments.length > 0) {
+    const paymentSummary = receipt.payments
+      .map((p) => `${PAY_METHOD_LABELS[p.method] ?? p.method}: ${formatMoney(p.amount)}`)
+      .join(', ');
+    lines.push(`Оплата: ${paymentSummary}`);
+  }
+
+  lines.push('');
+  lines.push(
+    'Гарантийный талон действует по номеру чека и IMEI/S/N устройства. Сохраните это сообщение.',
+  );
+  if (receiptFooter.trim()) {
+    lines.push(receiptFooter.trim());
+  }
+
+  return lines.join('\n');
+}
 
 interface SaleSuccessModalProps {
   receipt: CreatedSaleReceipt | null;
@@ -46,7 +122,22 @@ export function SaleSuccessModal({
   const { isMobile } = useResponsive();
   const [printingWarranty, setPrintingWarranty] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
+  const [messengerPhone, setMessengerPhone] = useState('');
   const formattedDate = receipt ? formatDateTime(receipt.createdAt) : '';
+
+  useEffect(() => {
+    setMessengerPhone(receipt?.customerPhone ?? '');
+  }, [receipt?.saleNum, receipt?.customerPhone]);
+
+  const messengerText = useMemo(
+    () => (receipt ? buildSaleReceiptMessengerText(receipt, receiptFooter) : ''),
+    [receipt, receiptFooter],
+  );
+
+  const normalizedPhone = useMemo(
+    () => normalizeMessengerPhone(messengerPhone),
+    [messengerPhone],
+  );
 
   const handlePrintWarranty = async () => {
     if (!receipt) return;
@@ -70,6 +161,54 @@ export function SaleSuccessModal({
     } finally {
       setPrintingReceipt(false);
     }
+  };
+
+  const handleSendWhatsApp = () => {
+    if (!receipt) return;
+    const link = buildWhatsAppLink(messengerPhone, messengerText);
+    if (!link) {
+      notifications.show({
+        color: 'orange',
+        title: 'Укажите номер телефона',
+        message: 'Введите номер телефона клиента для отправки чека в WhatsApp',
+      });
+      return;
+    }
+    window.open(link, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleSendTelegram = async () => {
+    if (!receipt) return;
+    const link = buildTelegramPhoneLink(messengerPhone);
+    if (!link) {
+      notifications.show({
+        color: 'orange',
+        title: 'Укажите номер телефона',
+        message: 'Введите номер телефона клиента для открытия чата в Telegram',
+      });
+      return;
+    }
+    const copied = await copyTextToClipboardSafe(messengerText);
+    window.open(link, '_blank', 'noopener,noreferrer');
+    if (copied) {
+      notifications.show({
+        color: 'blue',
+        title: 'Текст чека скопирован',
+        message: 'Чат в Telegram открыт — просто нажмите Ctrl+V для отправки чека клиенту',
+      });
+    }
+  };
+
+  const handleCopyReceiptText = async () => {
+    if (!receipt) return;
+    const ok = await copyTextToClipboardSafe(messengerText);
+    notifications.show({
+      color: ok ? 'teal' : 'red',
+      title: ok ? 'Электронный чек скопирован' : 'Не удалось скопировать текст',
+      message: ok
+        ? 'Можно вставить в любой мессенджер или SMS'
+        : 'Разрешите доступ к буферу обмена в браузере',
+    });
   };
 
   return (
@@ -198,6 +337,60 @@ export function SaleSuccessModal({
               </Stack>
             </Paper>
 
+            {/* Отправка электронного чека и гарантии в 1 клик */}
+            <Paper
+              p="sm"
+              radius="md"
+              withBorder
+              style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }}
+            >
+              <Stack gap="xs">
+                <Text size="xs" fw={600} c="dimmed">
+                  Электронный чек и гарантия в мессенджер
+                </Text>
+                <TextInput
+                  size="xs"
+                  placeholder="+7 (999) 123-45-67"
+                  value={messengerPhone}
+                  onChange={(e) => setMessengerPhone(e.currentTarget.value)}
+                  aria-label="Телефон клиента для отправки чека"
+                />
+                <Group gap="xs" grow>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    color="teal"
+                    leftSection={<MessageCircle size={14} />}
+                    disabled={!normalizedPhone}
+                    onClick={handleSendWhatsApp}
+                  >
+                    WhatsApp
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="light"
+                    color="blue"
+                    leftSection={<Send size={14} />}
+                    disabled={!normalizedPhone}
+                    onClick={() => void handleSendTelegram()}
+                  >
+                    Telegram
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    leftSection={<Copy size={14} />}
+                    onClick={() => void handleCopyReceiptText()}
+                  >
+                    Текст
+                  </Button>
+                </Group>
+              </Stack>
+            </Paper>
+
             <Stack gap="xs" className="crm-sticky-modal-footer">
               <Button
                 variant="light"
@@ -236,7 +429,9 @@ export function SaleSuccessModal({
         <div className="printable-receipt" aria-hidden="true">
           <div style={{ maxWidth: 320, margin: '0 auto' }}>
             <div style={{ fontWeight: 700, fontSize: 15, textAlign: 'center' }}>
-              {receipt.storeName.toLowerCase().includes('icase') ? receipt.storeName : `iCase · ${receipt.storeName}`}
+              {receipt.storeName.toLowerCase().includes('icase')
+                ? receipt.storeName
+                : `iCase · ${receipt.storeName}`}
             </div>
             {receipt.storeAddress && (
               <div style={{ textAlign: 'center', fontSize: 11, marginBottom: 6 }}>

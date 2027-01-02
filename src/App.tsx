@@ -1,5 +1,6 @@
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { syncServicesCatalogFromSupabase } from './services/servicesCatalog';
+import { pullModuleConfigFromCloud } from './services/moduleConfigCloudSync';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Button, Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
@@ -370,8 +371,10 @@ export function App() {
   useEffect(() => {
     if (!staff) return;
     void syncServicesCatalogFromSupabase();
+    void pullModuleConfigFromCloud({ onlyIfNewer: true });
     const onFocus = () => {
       void syncServicesCatalogFromSupabase();
+      void pullModuleConfigFromCloud({ onlyIfNewer: true });
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
