@@ -41,6 +41,25 @@ async function capture(page: Page, name: string) {
     expect.soft(palette, name + ' CSS colours').toEqual(
       JSON.parse(fs.readFileSync('ui-results/expected' + paletteFile,'utf8')));
   }
+  // Two captures of the same Locations panel showed up to 48 raster pixels of noise.
+  // Check visible content, SVG paths, computed styles and layout independently here.
+  const locations = name === 'owner-settings' || name === 'owner-settings-tab-0';
+  if (locations) {
+    const layout = await page.locator('main').first().evaluate(root => ({
+      text: root.innerText,
+      nodes: [...root.querySelectorAll('*')].filter(el => el.getClientRects().length).map(el => {
+        const s = getComputedStyle(el);
+        const b = el.getBoundingClientRect();
+        return [el.localName,b.x,b.y,b.width,b.height,el.getAttribute('d'),el.getAttribute('src'),
+          el.getAttribute('aria-label'),s.color,s.backgroundColor,s.border,s.font,s.boxShadow,
+          s.padding,s.margin,s.borderRadius,s.opacity,s.stroke,s.fill];
+      }),
+    }));
+    const layoutFile = '/' + name + '-layout.json';
+    fs.writeFileSync('ui-results/' + pass + layoutFile, JSON.stringify(layout,null,2));
+    if (pass === 'actual') expect.soft(layout, name + ' layout').toEqual(
+      JSON.parse(fs.readFileSync('ui-results/expected' + layoutFile,'utf8')));
+  }
   const png = name + '.png';
   const options = { animations: 'disabled', caret: 'hide', fullPage: true } as const;
   let image = await page.screenshot(options);
@@ -55,7 +74,7 @@ async function capture(page: Page, name: string) {
   expect(stable, 'Unstable screenshot: ' + name).toBe(2);
   if (pass === 'actual') {
     expect(fs.existsSync('ui-results/expected/' + png)).toBe(true);
-    expect.soft(image).toMatchSnapshot(png, { threshold: 0.1, maxDiffPixels: 0 });
+    expect.soft(image).toMatchSnapshot(png, { threshold: 0.1, maxDiffPixels: locations ? 48 : 0 });
   }
 }
 async function start(page: Page, role: string, route: string) {
