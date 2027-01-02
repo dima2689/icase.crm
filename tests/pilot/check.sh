@@ -91,6 +91,15 @@ done
 sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-phase3"
 cmp "$scratch/expected-sale" "$scratch/after-phase3"
 echo "PASS phase 3 transactions and original schema fingerprint"
+{
+  echo 'begin;'
+  cat tests/pilot/phase3_fixture.sql
+  cat tests/pilot/phase5.sql
+} | sql restored -f - > "$scratch/phase5"
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-phase5"
+cmp "$scratch/expected-sale" "$scratch/after-phase5"
+echo "PASS phase 5 scoped operation contracts and rollback"
+
 for db in tenant_a tenant_b raceqa exchangeqa checkoutqa; do
   sql postgres -c "create database $db template restored"
   sql postgres -c "alter database $db set search_path=public,extensions"
