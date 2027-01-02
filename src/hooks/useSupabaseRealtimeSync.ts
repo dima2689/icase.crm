@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { changeRoots } from '../core/workspace/queryKeys';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase, supabaseConfig } from '../api/client';
 import { OFFLINE_OUTBOX_FLUSHED_EVENT } from '../services/offlineOutbox';
@@ -11,26 +12,9 @@ export const REALTIME_INVALIDATION_DEBOUNCE_MS = 350;
  * в единый debounced-сброс затронутых витрин без шторма сетевых запросов.
  */
 export const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  sales: [
-    'receipts',
-    'shift',
-    'shifts',
-    'currentShift',
-    'analytics-dashboard-raw',
-    'clients',
-    'imeiHistory',
-    'warranty-lookup',
-  ],
+  sales: changeRoots.sale,
   sale_items: ['receipts', 'imeiHistory', 'warranty-lookup'],
-  returns: [
-    'receipts',
-    'shift',
-    'shifts',
-    'currentShift',
-    'analytics-dashboard-raw',
-    'imeiHistory',
-    'warranty-lookup',
-  ],
+  returns: changeRoots.refund,
   return_items: ['receipts', 'imeiHistory', 'warranty-lookup'],
   stock: ['stock', 'stockList', 'posCatalog', 'wooAdminState'],
   units: [
@@ -43,30 +27,38 @@ export const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, ReadonlyArray<st
   ],
   products: ['stock', 'stockList', 'posCatalog', 'products', 'wooAdminState'],
   categories: ['stock', 'stockList', 'posCatalog'],
-  stock_docs: ['stockDocs', 'stock', 'stockList', 'posCatalog'],
+  stock_docs: changeRoots.receive,
   stock_doc_items: ['stockDocs', 'stock', 'stockList'],
   shifts: ['shift', 'shifts', 'currentShift', 'receipts', 'analytics-dashboard-raw'],
   cash_ops: ['shift', 'shifts', 'currentShift', 'receipts', 'analytics-dashboard-raw'],
-  repairs: ['repairs', 'warranty-lookup'],
-  repair_parts: ['repairs', 'serviceParts', 'stock', 'stockList'],
-  repair_services: ['repairs'],
-  preorders: ['preorders', 'posCatalog', 'clients', 'analytics-dashboard-raw'],
+  repairs: changeRoots.repairPayment,
+  repair_parts: changeRoots.repairStock,
+  repair_services: changeRoots.repair,
+  preorders: changeRoots.preorder,
   site_orders: ['siteOrders', 'wooAdminState', 'stock', 'stockList', 'posCatalog'],
-  customers: ['clients', 'customer-lookup'],
+  customers: changeRoots.customer,
   points: ['stores', 'settings'],
   tasks: ['tasks'],
 };
 
-const OUTBOX_FLUSH_INVALIDATION_KEYS: ReadonlyArray<string> = [
-  'receipts',
-  'shift',
-  'shifts',
-  'currentShift',
-  'stock',
-  'stockList',
-  'posCatalog',
-  'analytics-dashboard-raw',
-];
+const OUTBOX_FLUSH_INVALIDATION_KEYS = changeRoots.replay;
+const refreshRoots = [...new Set(Object.values(REALTIME_TABLE_QUERY_KEYS).flat())];
+
+export type RealtimeStatus = 'idle' | 'connecting' | 'connected' | 'disconnected';
+let status: RealtimeStatus = 'idle';
+const observers = new Set<() => void>();
+function setStatus(value: RealtimeStatus): void {
+  if (status === value) return;
+  status = value;
+  observers.forEach(callback => callback());
+}
+function watchStatus(callback: () => void) {
+  observers.add(callback);
+  return () => { observers.delete(callback); };
+}
+export function useRealtimeStatus(): RealtimeStatus {
+  return useSyncExternalStore(watchStatus, () => status, () => 'idle');
+}
 
 export function resolveRealtimeInvalidationKeys(tableName: string): ReadonlyArray<string> {
   const normalized = String(tableName || '')
@@ -127,31 +119,50 @@ export function startSupabaseRealtimeSubscription(params: {
     }
   };
 
+  let interrupted = false;
+  const onStatus = (value: string) => {
+    if (disposed) return;
+    if (value === 'SUBSCRIBED') {
+      setStatus('connected');
+      if (interrupted) scheduleKeys(refreshRoots);
+      interrupted = false;
+    } else if (['CLOSED', 'TIMED_OUT', 'CHANNEL_ERROR'].includes(value)) {
+      interrupted = true;
+      setStatus('disconnected');
+    }
+  };
+  const recover = () => scheduleKeys(refreshRoots);
+  const onFocus = () => { if (status !== 'connected') recover(); };
   const handleOutboxFlushed = () => {
     scheduleKeys(OUTBOX_FLUSH_INVALIDATION_KEYS);
   };
 
   if (typeof window !== 'undefined') {
     window.addEventListener(OFFLINE_OUTBOX_FLUSHED_EVENT, handleOutboxFlushed);
+    window.addEventListener('online', recover);
+    window.addEventListener('focus', onFocus);
   }
 
   let activeChannel: ReturnType<NonNullable<SupabaseRealtimeClientLike['channel']>> | null = null;
+  setStatus(typeof rtClient?.channel === 'function' ? 'connecting' : 'disconnected');
   if (typeof rtClient?.channel === 'function') {
     try {
       const ch = rtClient.channel('crm-realtime-db-sync');
       ch.on('postgres_changes', { event: '*', schema: 'public' }, (payload) => {
         const mappedKeys = resolveRealtimeInvalidationKeys(payload?.table ?? '');
         scheduleKeys(mappedKeys);
-      }).subscribe();
+      }).subscribe(onStatus);
       activeChannel = ch;
     } catch {
       // В тестовом окружении или при блокировке WebSocket провайдером продолжаем работу через штатный REST
+      onStatus('CHANNEL_ERROR');
       activeChannel = null;
     }
   }
 
   return () => {
     disposed = true;
+    setStatus('idle');
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
@@ -159,6 +170,8 @@ export function startSupabaseRealtimeSubscription(params: {
     pendingRoots.clear();
     if (typeof window !== 'undefined') {
       window.removeEventListener(OFFLINE_OUTBOX_FLUSHED_EVENT, handleOutboxFlushed);
+      window.removeEventListener('online', recover);
+      window.removeEventListener('focus', onFocus);
     }
     if (activeChannel) {
       try {

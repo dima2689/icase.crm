@@ -1,3 +1,4 @@
+import { bindOutbox } from './services/offlineOutbox';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { MantineProvider } from '@mantine/core';
@@ -22,12 +23,12 @@ import { hydrateUsedPhotosMetaFromIdb } from './services/stock/stockPhotoStorage
 import { crmTheme } from './theme';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import {
-  hydrateOfflineQueryCache,
   isLikelyNetworkOfflineError,
   subscribeOfflineQueryCache,
 } from './utils/offlineCache';
 import { requestPersistentBrowserStorage } from './utils/storageQuotaGuard';
 
+bindOutbox(null);
 installFlightRecorderGlobalHandlers();
 installVitePreloadErrorHandler();
 void requestPersistentBrowserStorage();
@@ -66,7 +67,6 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 async function bootstrapCrmApp(): Promise<void> {
   await hydrateBootCachesWithWatchdog(
     [
-      hydrateOfflineQueryCache(queryClient),
       hydratePrintTemplatesFromIdb(),
       hydrateUsedPhotosMetaFromIdb(),
     ],

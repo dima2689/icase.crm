@@ -1,3 +1,4 @@
+import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { classifyWarehouseZone } from '../hooks/useVisibleLocations';
 import { normalizeApiStockRow } from '../core/api';
 import {
@@ -1273,7 +1274,7 @@ export async function transferStockBetweenWarehouses(
 export function useStockList(staff: StaffProfile, options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const allowCost = canViewCost(staff);
-  const queryKey = ['stockList', staff.id, normalizeUserRole(staff) ?? 'seller', allowCost] as const;
+  const queryKey = queryKeys.stock(staff.id, normalizeUserRole(staff) ?? 'seller', allowCost);
   return useQuery({
     queryKey,
     queryFn: () => withOfflineQueryFallback(queryClient, queryKey, () => fetchStockList(staff)),
@@ -1316,13 +1317,7 @@ export function useReceiveStock(staff: StaffProfile) {
         reason: 'receiving',
         productIds: receivedProductIds,
       });
-      void queryClient.invalidateQueries({ queryKey: ['stock'] });
-      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-      void queryClient.invalidateQueries({ queryKey: ['stockDocs'] });
-      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
-      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+      invalidateChange(queryClient, 'receive');
     },
   });
 }

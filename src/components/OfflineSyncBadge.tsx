@@ -1,3 +1,4 @@
+import { useRealtimeStatus } from '../hooks/useSupabaseRealtimeSync';
 import { useState } from 'react';
 import {
   ActionIcon,
@@ -55,6 +56,13 @@ function formatServerResponsePreview(raw: unknown): string {
 export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps) {
   const { isMobile } = useResponsive();
   const { online: isOnline } = useCrmNetworkStatus();
+  const realtime = useRealtimeStatus();
+  const liveHint = {
+    idle: 'Живые обновления отключены',
+    connecting: 'Подключение к живым обновлениям',
+    connected: 'Живые обновления подключены',
+    disconnected: 'Связь с живыми обновлениями потеряна. При возврате в окно данные обновятся.',
+  }[realtime];
   const queryClient = useQueryClient();
   const outbox = useOfflineOutboxState();
   const [detailsOpened, setDetailsOpened] = useState(false);
@@ -63,15 +71,18 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
   const hasConflicts = outbox.conflictCount > 0;
   const hasPausedAuth = outbox.isPausedAuth || outbox.pausedAuthCount > 0;
   const hasPending = outbox.pendingCount > 0;
-  const hasAttention = hasConflicts || hasPausedAuth || hasPending;
+  const hasFailed = outbox.items.some(item => item.status === 'failed');
+  const removeOperation = (id: string) => {
+    if (!outbox.isFlushing && window.confirm('Сверили результат с сервером? Удалённая операция больше не будет отправлена.')) {
+      dismissOutboxItem(id);
+    }
+  };
 
-  const handleRefreshStockAndDismiss = async (conflictId?: string) => {
+  const handleRefreshStock = async () => {
+    if (!isOnline || refreshingStock) return;
     setRefreshingStock(true);
     try {
-      if (conflictId) {
-        dismissOutboxItem(conflictId);
-      }
-      await Promise.allSettled([
+      await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['stock'] }),
         queryClient.invalidateQueries({ queryKey: ['stockList'] }),
         queryClient.invalidateQueries({ queryKey: ['posCatalog'] }),
@@ -83,9 +94,12 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
       ]);
       notifications.show({
         color: 'teal',
-        title: 'Склад и каталог обновлены',
-        message: 'Загружены актуальные остатки и статусы IMEI с сервера.',
+        title: 'Обновление запрошено',
+        message: 'Сверьте остатки и статусы IMEI. Очередь сохранена.',
       });
+    } catch {
+      notifications.show({ color: 'orange', title: 'Склад не обновлён',
+        message: 'Проверьте соединение и повторите обновление. Очередь сохранена.' });
     } finally {
       setRefreshingStock(false);
     }
@@ -123,7 +137,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             {isMobile ? `Пауза (${outbox.unsentTotalCount})` : `Очередь на паузе (${outbox.unsentTotalCount})`}
           </Badge>
         </Tooltip>
-      ) : hasPending ? (
+      ) : hasPending || hasFailed ? (
         <Tooltip label="Есть сохранённые офлайн-операции в очереди отправки">
           <Badge
             color="blue"
@@ -135,7 +149,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             onClick={() => setDetailsOpened(true)}
             data-testid="offline-sync-pending-badge"
           >
-            {isMobile ? `${outbox.pendingCount}` : `В очереди: ${outbox.pendingCount}`}
+            {isMobile ? outbox.unsentTotalCount : `В очереди: ${outbox.unsentTotalCount}`}
           </Badge>
         </Tooltip>
       ) : (
@@ -144,6 +158,17 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             component="span"
             visibleFrom="sm"
             data-testid="crm-online-status-badge"
+            data-realtime={realtime}
+            title={liveHint}
+            role="button"
+            tabIndex={0}
+            onClick={() => setDetailsOpened(true)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setDetailsOpened(true);
+              }
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -156,7 +181,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
               color: isOnline ? '#047857' : '#C2410C',
               flexShrink: 0,
               whiteSpace: 'nowrap',
-              cursor: hasAttention ? 'pointer' : 'default',
+              cursor: 'pointer',
             }}
           >
             <Box
@@ -213,11 +238,11 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
         }
       >
         <Stack gap="sm">
+          <Text size="xs" c="dimmed">{liveHint}</Text>
           {hasPausedAuth && (
             <Alert color="orange" variant="light" icon={<KeyRound size={16} />}>
               <Text size="xs" fw={600}>
-                Сессия истекла — войдите заново для отправки сохранённых операций. Все записи
-                надёжно сохранены и будут отправлены автоматически сразу после входа.
+                Сессия истекла. Войдите заново и проверьте отправку сохранённых операций.
               </Text>
             </Alert>
           )}
@@ -292,7 +317,8 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
                             color="red"
                             variant="light"
                             leftSection={<Trash2 size={14} />}
-                            onClick={() => dismissOutboxItem(item.id)}
+                            disabled={outbox.isFlushing}
+                            onClick={() => removeOperation(item.id)}
                             data-testid={`outbox-cancel-duplicate-${item.id}`}
                           >
                             Отменить дубль
@@ -303,10 +329,11 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
                             variant="light"
                             loading={refreshingStock}
                             leftSection={<RefreshCw size={14} />}
-                            onClick={() => void handleRefreshStockAndDismiss(item.id)}
+                            disabled={!isOnline}
+                            onClick={() => void handleRefreshStock()}
                             data-testid={`outbox-refresh-stock-${item.id}`}
                           >
-                            Отменить и обновить склад
+                            Сверить остатки
                           </Button>
                         </>
                       ) : (
@@ -326,7 +353,8 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
                             variant="subtle"
                             color="red"
                             leftSection={<Trash2 size={14} />}
-                            onClick={() => dismissOutboxItem(item.id)}
+                            disabled={outbox.isFlushing}
+                            onClick={() => removeOperation(item.id)}
                           >
                             Удалить из очереди
                           </Button>
@@ -346,7 +374,8 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
               size="sm"
               loading={refreshingStock}
               leftSection={<RefreshCw size={15} />}
-              onClick={() => void handleRefreshStockAndDismiss()}
+              disabled={!isOnline}
+              onClick={() => void handleRefreshStock()}
             >
               Обновить склад
             </Button>
@@ -357,7 +386,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
                   size="sm"
                   color="blue"
                   loading={outbox.isFlushing}
-                  onClick={() => void flushOutbox()}
+                  onClick={() => void flushOutbox({ manual: true })}
                 >
                   Отправить очередь
                 </Button>

@@ -5,6 +5,7 @@ import { createStorageSlot } from '../storage/createStorageSlot';
 export const FEATURE_FLAGS_STORAGE_KEY = 'crm_feature_flags_v1';
 
 export type FeatureFlagName =
+  | 'enableOutboxAutoReplay'
   | 'enablePosQuickCrossSell'
   | 'enableMarketPriceAdvisor'
   | 'enableRepairSmartIntake'
@@ -22,6 +23,13 @@ export interface FeatureFlagDefinition {
 }
 
 export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
+  {
+    name: 'enableOutboxAutoReplay',
+    label: 'Автоматическая отправка очереди',
+    description:
+      'Повторяет сохранённые операции после входа и восстановления связи. Если отключить, очередь останется доступна для ручной отправки с проверкой смены.',
+    defaultValue: true,
+  },
   {
     name: 'enablePosQuickCrossSell',
     label: 'Быстрые рекомендации аксессуаров в чеке POS',
@@ -78,6 +86,7 @@ export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
 export type FeatureFlagsState = Record<FeatureFlagName, boolean>;
 
 export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
+  enableOutboxAutoReplay: true,
   enablePosQuickCrossSell: true,
   enableMarketPriceAdvisor: true,
   enableRepairSmartIntake: true,
@@ -88,6 +97,7 @@ export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
 };
 
 const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknown> = z.object({
+  enableOutboxAutoReplay: z.boolean().default(true),
   enablePosQuickCrossSell: z.boolean(),
   enableMarketPriceAdvisor: z.boolean(),
   enableRepairSmartIntake: z.boolean().default(true),
@@ -100,6 +110,10 @@ const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknow
 function normalizeFeatureFlagsRecord(raw: unknown): FeatureFlagsState {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
+    enableOutboxAutoReplay:
+      typeof src.enableOutboxAutoReplay === 'boolean'
+        ? src.enableOutboxAutoReplay
+        : DEFAULT_FEATURE_FLAGS.enableOutboxAutoReplay,
     enablePosQuickCrossSell:
       typeof src.enablePosQuickCrossSell === 'boolean'
         ? src.enablePosQuickCrossSell

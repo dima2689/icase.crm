@@ -1,3 +1,4 @@
+import { invalidateChange, queryKeys } from '../core/workspace/queryKeys';
 import { normalizeSerialComparisonKey } from '../services/posSerialPromptConfig';
 import { normalizeApiPreorder } from '../core/api';
 import {
@@ -1163,7 +1164,7 @@ export async function cancelPreorderOrder(input: CancelPreorderInput): Promise<v
 
 export function usePreorders(pointId?: string | null, cashWhId?: string | null) {
   return useQuery({
-    queryKey: ['preorders', pointId ?? 'all', cashWhId ?? 'any'],
+    queryKey: queryKeys.preorders(pointId, cashWhId),
     queryFn: () => fetchPreorders(pointId, cashWhId),
     staleTime: 60_000,
     placeholderData: keepPreviousData,
@@ -1186,7 +1187,7 @@ export function usePreorderCatalogModels(cashWhId?: string | null, enabled = tru
 export function usePreorderCustomerSearch(query: string, enabled = true) {
   const queryClient = useQueryClient();
   const trimmed = query.trim();
-  const queryKey = ['preorderCustomerSearch', trimmed] as const;
+  const queryKey = queryKeys.preorderSearch(trimmed);
   return useQuery({
     queryKey,
     queryFn: () =>
@@ -1198,15 +1199,7 @@ export function usePreorderCustomerSearch(query: string, enabled = true) {
 }
 
 function invalidatePreorderRelatedQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  void queryClient.invalidateQueries({ queryKey: ['preorders'] });
-  void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-  void queryClient.invalidateQueries({ queryKey: ['stock'] });
-  void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-  void queryClient.invalidateQueries({ queryKey: ['shift'] });
-  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-  void queryClient.invalidateQueries({ queryKey: ['clients'] });
-  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+  invalidateChange(queryClient, 'preorder');
 }
 
 export function useCreatePreorder(cashWhId?: string | null) {

@@ -1,8 +1,26 @@
+import { z } from 'zod';
+import { createStorageSlot } from '../../core/storage/createStorageSlot';
+import { generateUuid } from '../../utils/format';
 import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
 import { getCurrentTabInstanceId } from '../../utils/tabSyncChannel';
 
-export const CUSTOMER_DISPLAY_CHANNEL = 'icase_customer_display';
-export const CUSTOMER_DISPLAY_STORAGE_KEY = 'icase_customer_display_state_v1';
+// У каждой кассовой вкладки отдельный канал. Ссылка не содержит сведений о сотруднике или чеке.
+const displaySlot = createStorageSlot({
+  key: 'icase_display_link', storage: 'session', version: 1, schema: z.string().uuid().or(z.literal('')), fallback: '',
+});
+function displayBinding() {
+  const page = typeof window !== 'undefined' ? window.location : null;
+  if (page && (page.pathname.includes('customer-display') || page.hash.includes('customer-display'))) {
+    const linked = new URLSearchParams(page.search).get('display');
+    return z.string().uuid().safeParse(linked).success ? linked! : '';
+  }
+  const id = displaySlot.read() || generateUuid();
+  displaySlot.write(id);
+  return id;
+}
+export const displayId = displayBinding();
+export const CUSTOMER_DISPLAY_CHANNEL = 'icase_customer_display:' + displayId;
+export const CUSTOMER_DISPLAY_STORAGE_KEY = 'icase_customer_display_state_v1:' + displayId;
 
 export interface CustomerDisplayLine {
   id: string;
@@ -67,7 +85,7 @@ function buildStateSignature(state: CustomerDisplayState): string {
 }
 
 export function readCustomerDisplayState(): CustomerDisplayState {
-  if (typeof window === 'undefined') return DEFAULT_CUSTOMER_DISPLAY_STATE;
+  if (typeof window === 'undefined' || !displayId) return DEFAULT_CUSTOMER_DISPLAY_STATE;
   try {
     const raw = window.localStorage.getItem(CUSTOMER_DISPLAY_STORAGE_KEY);
     if (!raw) return DEFAULT_CUSTOMER_DISPLAY_STATE;
@@ -119,7 +137,7 @@ export function publishCustomerDisplayState(state: CustomerDisplayState): void {
 export function subscribeCustomerDisplayState(
   onUpdate: (state: CustomerDisplayState) => void,
 ): () => void {
-  if (typeof window === 'undefined') return () => undefined;
+  if (typeof window === 'undefined' || !displayId) return () => undefined;
 
   const myTabId = getCurrentTabInstanceId();
   let lastReceivedSig = '';

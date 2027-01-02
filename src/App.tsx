@@ -1,6 +1,11 @@
+import { employeeScope, allowedPoint } from './core/workspace/identity';
+import { invalidateChange, getQueryScope } from './core/workspace/queryKeys';
+import { switchOfflineSession, hydrateOfflineQueryCache } from './utils/offlineCache';
+import { bindOutbox, getOutboxSnapshot } from './services/offlineOutbox';
+import { flushPendingCloudUiSettings, resetCloudConfigSession } from './services/cloudConfigSync';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { syncServicesCatalogFromSupabase } from './services/servicesCatalog';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Center, Loader, Stack, Text } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
@@ -51,13 +56,11 @@ import {
 import { useLastRouteRestoration } from './hooks/useLastRouteRestoration';
 import { useScrollRestoration } from './hooks/useScrollRestoration';
 import { useSupabaseRealtimeSync } from './hooks/useSupabaseRealtimeSync';
-import { resumeOutboxAfterAuth } from './services/offlineOutbox';
 import {
   enforceClientSecretHygieneForStaff,
   performSafeLogoutCleanup,
 } from './utils/clientSecretHygiene';
 import {
-  broadcastTabLocationChanged,
   broadcastTabLogout,
   subscribeTabSyncMessages,
 } from './utils/tabSyncChannel';
@@ -287,17 +290,18 @@ function resolveDefaultSectionForProfile(profile: StaffProfile): AppSectionKey {
   return fallbackOrder.find((key) => checkSectionAccessForStaff(profile, key)) ?? 'printing';
 }
 
-function readPersistedStoreId(): string | null {
+function readPersistedStoreId(profile: StaffProfile): string | null {
   try {
-    return localStorage.getItem(STORE_STORAGE_KEY);
+    return localStorage.getItem(STORE_STORAGE_KEY + ':' + employeeScope(profile))
+      ?? localStorage.getItem(STORE_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-function persistStoreId(storeId: string): void {
+function persistStoreId(profile: StaffProfile, storeId: string): void {
   try {
-    localStorage.setItem(STORE_STORAGE_KEY, storeId);
+    localStorage.setItem(STORE_STORAGE_KEY + ':' + employeeScope(profile), storeId);
   } catch {
     // ignore storage errors
   }
@@ -322,9 +326,9 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [initialStores, setInitialStores] = useState<StorePoint[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() =>
-    readPersistedStoreId(),
-  );
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const sessionAttempt = useRef(0);
+  const activeAuthId = useRef<string | null>(null);
   const [activeSection, setActiveSection] = useState<AppSectionKey>(
     () => readRouteFromUrl()?.section ?? 'pos',
   );
@@ -373,8 +377,13 @@ export function App() {
     const onFocus = () => {
       void syncServicesCatalogFromSupabase();
     };
+    const retrySettings = () => { void flushPendingCloudUiSettings(); };
+    window.addEventListener('online', retrySettings);
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('online', retrySettings);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [staff]);
 
   // Глобальный хоткей F9 — открывает/закрывает Гарантийный чекер с любого экрана (в т.ч. из полей ввода)
@@ -456,7 +465,7 @@ export function App() {
       const archivedSet = new Set(locCfg.archivedIds);
       const visiblePts = points.filter((p) => p.isActive && !archivedSet.has(p.id));
       const pool = visiblePts.length > 0 ? visiblePts : points;
-      const saved = readPersistedStoreId();
+      const saved = readPersistedStoreId(profile);
       const assigned = profile.pointId;
       const cfgDefault =
         locCfg.defaultLocationId && pool.some((p) => p.id === locCfg.defaultLocationId)
@@ -474,7 +483,7 @@ export function App() {
 
       if (preferred) {
         setSelectedStoreId(preferred);
-        persistStoreId(preferred);
+        persistStoreId(profile, preferred);
       }
 
       const urlRequested = readRouteFromUrl();
@@ -483,7 +492,36 @@ export function App() {
     [applyGuardedRoute],
   );
 
+  const endSession = useCallback((invalidate = true) => {
+    if (invalidate) ++sessionAttempt.current;
+    activeAuthId.current = null;
+    bindOutbox(null);
+    resetCloudConfigSession();
+    switchOfflineSession(queryClient, '');
+    setStaff(null);
+    setInitialStores([]);
+    setSelectedStoreId(null);
+    setWarrantyCheckerOpened(false);
+    setSpotlightPreorderOpen(false);
+    setPendingOpenStockReceive(false);
+    setPendingOpenCreateRepair(false);
+    setPendingMarketReceive(null);
+    setPendingPosItem(null);
+    setPendingPosCustomer(null);
+    setPendingPreorderCheckout(null);
+    setPendingRepairCustomer(null);
+    setPendingOpenRepairId(null);
+    setPendingWarrantyRepair(null);
+    setPendingOpenReceipt(null);
+    setWarrantyInitialCode(null);
+    setPendingSpotlightStockRowId(null);
+    setPendingSpotlightStockSearch(null);
+    setPendingOpenClientId(null);
+    setBootstrapping(false);
+  }, [queryClient]);
+
   const hydrateSession = useCallback(async () => {
+    const attempt = ++sessionAttempt.current;
     setBootstrapping(true);
     try {
       const { data, error } = await withHardTimeout(
@@ -491,39 +529,49 @@ export function App() {
         AUTH_BOOT_TIMEOUT_MS,
         'auth-get-session',
       );
+      if (attempt !== sessionAttempt.current) return;
       if (error || !data.session?.user) {
-        setStaff(null);
-        setInitialStores([]);
+        endSession();
         return;
       }
       const ctx = await fetchStartupAuthContext(data.session.user);
+      if (attempt !== sessionAttempt.current) return;
+      const scope = employeeScope(ctx.staff);
+      if (scope !== getQueryScope()) {
+        if (getQueryScope()) {
+          endSession(false);
+          setBootstrapping(true);
+        }
+        switchOfflineSession(queryClient, scope);
+        await hydrateOfflineQueryCache(queryClient);
+        if (attempt !== sessionAttempt.current) return;
+      }
       enforceClientSecretHygieneForStaff(ctx.staff);
+      activeAuthId.current = data.session.user.id;
       setStaff(ctx.staff);
       setInitialStores(ctx.points);
       setAuthError(null);
       resolveInitialSelection(ctx.staff, ctx.points);
-      void resumeOutboxAfterAuth();
     } catch (err) {
-      setStaff(null);
+      if (attempt !== sessionAttempt.current) return;
+      endSession();
       setAuthError(err instanceof Error ? err.message : 'Ошибка проверки доступа');
     } finally {
-      setBootstrapping(false);
+      if (attempt === sessionAttempt.current) setBootstrapping(false);
     }
-  }, [resolveInitialSelection]);
+  }, [resolveInitialSelection, queryClient, endSession]);
 
   useEffect(() => {
     void hydrateSession();
 
     const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT' || !session?.user) {
-        setStaff(null);
-        setInitialStores([]);
-        setWarrantyCheckerOpened(false);
-        queryClient.clear();
+        endSession();
         return;
       }
-      if (event === 'SIGNED_IN') {
-        setBootstrapping(true);
+      // Повторное уведомление при возврате фокуса не должно размонтировать открытую форму.
+      if (event === 'SIGNED_IN' && activeAuthId.current !== session.user.id) {
+        if (activeAuthId.current) endSession();
         void hydrateSession();
       }
     });
@@ -531,7 +579,7 @@ export function App() {
     return () => {
       subscription.subscription.unsubscribe();
     };
-  }, [hydrateSession, queryClient]);
+  }, [hydrateSession, endSession]);
 
   // Защита от прямого перехода по URL (#summary, /summary, #analytics, /analytics, #settings и др.)
   // + перехват внешних ссылок /telegram-price-bot/nav.js внутри SPA без ухода из оболочки CRM
@@ -565,7 +613,10 @@ export function App() {
   }, [staff, applyGuardedRoute]);
 
   const visibleLocationsState = useVisibleLocations(initialStores);
-  const stores = staff ? visibleLocationsState.locations : [];
+  const boundPoint = staff && evaluatePermissions(staff).isBoundToAssignedPoint ? staff.pointId : null;
+  const stores = staff ? visibleLocationsState.locations.filter(store =>
+    (!boundPoint || store.id === boundPoint) && initialStores.some(s => s.id === store.id && s.isActive)
+  ) : [];
   const defaultVisibleLocation = visibleLocationsState.defaultLocation;
 
   // Защита от «зависшей» тестовой точки: если выбранную точку отправили в архив — сразу переключаем на основную
@@ -573,9 +624,9 @@ export function App() {
     if (!staff || stores.length === 0) return;
     const stillVisible = Boolean(selectedStoreId && stores.some((s) => s.id === selectedStoreId));
     if (!stillVisible) {
-      const nextId = defaultVisibleLocation?.id ?? stores[0].id;
+      const nextId = stores.find(store => store.id === defaultVisibleLocation?.id)?.id ?? stores[0].id;
       setSelectedStoreId(nextId);
-      persistStoreId(nextId);
+      persistStoreId(staff, nextId);
     }
   }, [staff, stores, selectedStoreId, defaultVisibleLocation]);
 
@@ -602,10 +653,23 @@ export function App() {
     }
   }, [staff, bootstrapping, isSectionDenied, isInventoryDenied, defaultAllowedSection]);
 
-  const handleSelectStore = (storeId: string) => {
+  const handleSelectStore = (storeId: string): boolean => {
+    if (!staff || !allowedPoint(storeId, stores, boundPoint)) return false;
+    if (storeId === selectedStoreId) return true;
+    const queue = getOutboxSnapshot();
+    if (queryClient.isMutating() || queue.isFlushing || queue.unsentTotalCount > 0) {
+      notifications.show({ color: 'orange', title: 'Смена точки приостановлена',
+        message: 'Сначала завершите сохранение и проверьте очередь операций.' });
+      return false;
+    }
+    if (document.querySelector('[role="dialog"] form')) {
+      notifications.show({ color: 'orange', title: 'Открыт документ',
+        message: 'Сохраните или закройте документ перед сменой точки.' });
+      return false;
+    }
     setSelectedStoreId(storeId);
-    persistStoreId(storeId);
-    broadcastTabLocationChanged(storeId);
+    persistStoreId(staff, storeId);
+    return true;
   };
 
   const handleSelectSection = (
@@ -629,7 +693,7 @@ export function App() {
   const handleNavigateToDeadStock = (locationId?: string) => {
     if (!staff) return;
     if (locationId && locationId !== 'all' && stores.some((s) => s.id === locationId)) {
-      handleSelectStore(locationId);
+      if (!handleSelectStore(locationId)) return;
     }
     setPendingStockAgeFilter('aging_30');
     applyGuardedRoute(staff, { section: 'stock', stockSubView: 'list' }, true, {
@@ -643,45 +707,22 @@ export function App() {
     } finally {
       await performSafeLogoutCleanup();
       broadcastTabLogout();
-      setStaff(null);
-      setInitialStores([]);
-      setWarrantyCheckerOpened(false);
-      queryClient.clear();
+      endSession();
     }
   };
 
   // Межтерминальная синхронизация через WebSocket supabase_realtime (с дебаунсом 350 мс)
   useSupabaseRealtimeSync(Boolean(staff && !bootstrapping));
 
-  // Межвкладочная синхронизация через BroadcastChannel('crm_tab_sync_v1'): logout, смена точки и статус смены
-  useEffect(() => {
-    return subscribeTabSyncMessages((msg) => {
-      if (msg.type === 'logout') {
-        void performSafeLogoutCleanup();
-        setStaff(null);
-        setInitialStores([]);
-        setWarrantyCheckerOpened(false);
-        queryClient.clear();
-        return;
-      }
-      if (msg.type === 'location_changed') {
-        if (staff && evaluatePermissions(staff).isBoundToAssignedPoint) {
-          return;
-        }
-        setSelectedStoreId(msg.locationId);
-        persistStoreId(msg.locationId);
-        void queryClient.invalidateQueries({ queryKey: ['shift'] });
-        void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-        return;
-      }
-      if (msg.type === 'shift_changed') {
-        void queryClient.invalidateQueries({ queryKey: ['shift'] });
-        void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-        void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-        void queryClient.invalidateQueries({ queryKey: ['receipts'] });
-      }
-    });
-  }, [staff, queryClient]);
+  // Соседняя вкладка может обновить данные, но не переключает рабочее место кассира.
+  useEffect(() => subscribeTabSyncMessages(msg => {
+    if (msg.type === 'logout') {
+      endSession();
+      void performSafeLogoutCleanup();
+    } else if (msg.type === 'shift_changed' && staff) {
+      invalidateChange(queryClient, 'shift');
+    }
+  }), [staff, queryClient, endSession]);
 
   useEffect(() => {
     if (!bootstrapping) {
@@ -791,7 +832,7 @@ export function App() {
         });
         return;
       }
-      handleSelectStore(matchingStore.id);
+      if (!handleSelectStore(matchingStore.id)) return;
     } else if (currentStore?.cashWh && row.warehouseId !== currentStore.cashWh) {
       notifications.show({
         color: 'orange',
@@ -868,7 +909,7 @@ export function App() {
       stores.some((s) => s.id === target.pointId) &&
       (!staffPerms.isBoundToAssignedPoint || !staff.pointId || staff.pointId === target.pointId)
     ) {
-      handleSelectStore(target.pointId);
+      if (!handleSelectStore(target.pointId)) return;
     }
     setPendingOpenReceipt(target);
     handleSelectSection('shifts', target.saleId ? { key: 'shift', value: target.saleId } : null);

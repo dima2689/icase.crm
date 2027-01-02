@@ -1,3 +1,4 @@
+import { queryKeys } from '../core/workspace/queryKeys';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
@@ -1323,7 +1324,7 @@ export function useClientsList(params?: UseClientsListParams) {
   const queryClient = useQueryClient();
   const search = params?.search ?? '';
   const segment = params?.segment ?? 'all';
-  const queryKey = ['clients', 'list'] as const;
+  const queryKey = queryKeys.clients();
 
   return useQuery({
     queryKey,
@@ -1345,7 +1346,7 @@ export function useClientsList(params?: UseClientsListParams) {
 
 export function useClientHistory(clientId: string | null) {
   return useQuery({
-    queryKey: ['clients', 'history', clientId],
+    queryKey: queryKeys.history(clientId),
     queryFn: () => fetchClientHistory(clientId!),
     enabled: Boolean(clientId),
     staleTime: 10_000,

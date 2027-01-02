@@ -1,3 +1,4 @@
+import { getQueryScope, setQueryScope } from '../core/workspace/queryKeys';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 export const OFFLINE_IDB_NAME = 'crm_offline_cache_v1';
@@ -458,10 +459,36 @@ function enforceSnapshotByteCap(records: PersistedQueryRecord[]): PersistedQuery
   });
 }
 
+let sessionRevision = 0;
+const snapshotId = (scope: string) => scope ? SNAPSHOT_IDB_KEY + ':' + scope : SNAPSHOT_IDB_KEY;
+const statsId = (scope: string) => scope ? STATS_IDB_KEY + ':' + scope : STATS_IDB_KEY;
+
+// Смена сеанса инвалидирует и незавершённые чтения, даже при повторном входе того же сотрудника.
+export function switchOfflineSession(client: QueryClient, next: string): void {
+  if (next === getQueryScope() && next) return;
+  const previous = getQueryScope();
+  ++sessionRevision;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  hydratedDataByKeyHash.clear();
+  lastPersistExecutedAtMs = 0;
+  lastPersistedSignature = '';
+  isHydratingSnapshot = false;
+  client.clear();
+  setQueryScope(next);
+  emitOfflineCacheUpdated({ ...EMPTY_STATS });
+  if (previous) {
+    void idbDel(snapshotId(previous));
+    void idbDel(statsId(previous));
+  }
+}
+
 export async function persistOfflineQuerySnapshot(
   queryClient: QueryClient,
   options?: { updateSyncTimestamp?: boolean; force?: boolean },
 ): Promise<OfflineCacheStats> {
+  const revision = sessionRevision;
+  const scope = getQueryScope();
   const allQueries = queryClient.getQueryCache().getAll();
   const rawRecords: PersistedQueryRecord[] = [];
   const sigParts: string[] = [];
@@ -503,10 +530,11 @@ export async function persistOfflineQuerySnapshot(
     queries: records,
   };
 
-  await idbSet(SNAPSHOT_IDB_KEY, snapshot);
+  await idbSet(snapshotId(scope), snapshot);
+  if (revision !== sessionRevision) return currentStats;
   const nextStats = computeStatsFromRecords(records, nextSyncedAt);
-  await idbSet(STATS_IDB_KEY, nextStats);
-  emitOfflineCacheUpdated(nextStats);
+  await idbSet(statsId(scope), nextStats);
+  if (revision === sessionRevision) emitOfflineCacheUpdated(nextStats);
   return nextStats;
 }
 
@@ -555,6 +583,8 @@ export function scheduleOfflineSnapshotPersist(
 export async function hydrateOfflineQueryCache(
   queryClient: QueryClient,
 ): Promise<OfflineCacheStats> {
+  const scope = getQueryScope();
+  const revision = sessionRevision;
   let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
 
@@ -580,15 +610,16 @@ export async function hydrateOfflineQueryCache(
         }
       }
 
-      const snapshot = await idbGet<PersistedQuerySnapshotV1>(SNAPSHOT_IDB_KEY);
-      if (timedOut) return currentStats;
+      const snapshot = await idbGet<PersistedQuerySnapshotV1>(snapshotId(scope));
+      if (timedOut || revision !== sessionRevision) return currentStats;
 
       if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.queries)) {
         if (snapshot !== undefined) {
           // Снимок повреждён или имеет несовместимую схему — удаляем только временный снимок
-          void idbDel(SNAPSHOT_IDB_KEY);
+          void idbDel(snapshotId(scope));
         }
-        const savedStats = await idbGet<OfflineCacheStats>(STATS_IDB_KEY);
+        const savedStats = await idbGet<OfflineCacheStats>(statsId(scope));
+        if (timedOut || revision !== sessionRevision) return currentStats;
         if (savedStats && typeof savedStats === 'object') {
           emitOfflineCacheUpdated(savedStats);
           return savedStats;
@@ -621,8 +652,9 @@ export async function hydrateOfflineQueryCache(
       emitOfflineCacheUpdated(stats);
       return stats;
     } catch {
+      if (revision !== sessionRevision) return currentStats;
       isHydratingSnapshot = false;
-      void idbDel(SNAPSHOT_IDB_KEY);
+      void idbDel(snapshotId(scope));
       return currentStats;
     }
   })();
@@ -678,11 +710,13 @@ export function isLikelyNetworkOfflineError(error: unknown): boolean {
 }
 
 async function readSingleCachedQueryFromIdb<T>(queryHash: string): Promise<T | undefined> {
+  const revision = sessionRevision;
+  const scope = getQueryScope();
   const mem = hydratedDataByKeyHash.get(queryHash);
   if (mem !== undefined) return mem as T;
 
-  const snapshot = await idbGet<PersistedQuerySnapshotV1>(SNAPSHOT_IDB_KEY);
-  if (!snapshot?.queries) return undefined;
+  const snapshot = await idbGet<PersistedQuerySnapshotV1>(snapshotId(scope));
+  if (revision !== sessionRevision || !snapshot?.queries) return undefined;
   const hit = snapshot.queries.find((q) => q.queryHash === queryHash);
   if (hit && hit.data !== undefined) {
     hydratedDataByKeyHash.set(queryHash, hit.data);
@@ -696,6 +730,7 @@ export async function withOfflineQueryFallback<T>(
   queryKey: QueryKey,
   fetcher: () => Promise<T>,
 ): Promise<T> {
+  const revision = sessionRevision;
   const hash = stableQueryKeyHash(queryKey);
   const eligible = isEligibleOfflineQueryKey(queryKey);
   const existingInClient = queryClient.getQueryData<T>(queryKey);
@@ -718,12 +753,14 @@ export async function withOfflineQueryFallback<T>(
 
   try {
     const fresh = await fetcher();
+    if (revision !== sessionRevision) throw new Error('Рабочий сеанс изменился');
     if (eligible) {
       hydratedDataByKeyHash.set(hash, fresh);
       scheduleOfflineSnapshotPersist(queryClient, true);
     }
     return fresh;
   } catch (err) {
+    if (revision !== sessionRevision) throw err;
     if (isLikelyNetworkOfflineError(err)) {
       if (existingInMem !== undefined) {
         return existingInMem;
@@ -742,6 +779,8 @@ export async function withOfflineQueryFallback<T>(
 export async function clearOfflineCatalogCache(
   queryClient?: QueryClient,
 ): Promise<OfflineCacheStats> {
+  const scope = getQueryScope();
+  ++sessionRevision;
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;
@@ -749,8 +788,8 @@ export async function clearOfflineCatalogCache(
   lastPersistedSignature = '';
   lastPersistExecutedAtMs = 0;
   hydratedDataByKeyHash.clear();
-  await idbDel(SNAPSHOT_IDB_KEY);
-  await idbDel(STATS_IDB_KEY);
+  await idbDel(snapshotId(scope));
+  await idbDel(statsId(scope));
 
   if (typeof window !== 'undefined' && window.localStorage) {
     try {

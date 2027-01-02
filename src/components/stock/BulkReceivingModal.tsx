@@ -1,3 +1,4 @@
+import { useWorkspace } from '../../core/workspace/Workspace';
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
 import { appendCustomFieldsToText, detectKnownBrandFromText, getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
@@ -386,13 +387,18 @@ export function BulkReceivingModal({
     onDropdownClose: () => modelCombobox.resetSelectedOption(),
   });
 
+  const book = useWorkspace()?.drafts;
+  const clearReceivingDraft = useCallback(() => {
+    if (book) book.save('receiving', null);
+    else clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+  }, [book]);
+  const readReceivingDraft = () => book
+    ? book.read<PersistedReceivingDraftV1>('receiving')
+    : readPersistedState<PersistedReceivingDraftV1 | null>(RECEIVE_DRAFT_STORAGE_KEY, null, 'local');
+
   const initialReceiveDraft = useMemo(() => {
     if (initialPreset?.product || initialPreset?.modelQuery) return null;
-    const saved = readPersistedState<PersistedReceivingDraftV1 | null>(
-      RECEIVE_DRAFT_STORAGE_KEY,
-      null,
-      'local',
-    );
+    const saved = readReceivingDraft();
     if (!saved || typeof saved !== 'object' || !saved.formValues) return null;
     const fv = saved.formValues;
     const hasMeaningfulContent = Boolean(
@@ -1165,11 +1171,7 @@ export function BulkReceivingModal({
     }
 
     if (!presetKey && justOpened) {
-      const savedDraft = readPersistedState<PersistedReceivingDraftV1 | null>(
-        RECEIVE_DRAFT_STORAGE_KEY,
-        null,
-        'local',
-      );
+      const savedDraft = readReceivingDraft();
       if (savedDraft && savedDraft.formValues) {
         const fv = savedDraft.formValues;
         const hasRealDraft = Boolean(
@@ -2457,7 +2459,7 @@ export function BulkReceivingModal({
     if (acceptedLines.length === 0) return;
     justSavedCleanRef.current = true;
     receivingOperationIdRef.current = createOperationId();
-    clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+    clearReceivingDraft();
 
     setInvoiceLines([]);
     for (const line of acceptedLines) {
@@ -3644,13 +3646,11 @@ export function BulkReceivingModal({
   flushReceiveDraftRef.current = () => {
     if (justSavedCleanRef.current) return;
     if (!hasReceiveDraftContent) {
-      clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+      clearReceivingDraft();
       return;
     }
     const snapshotValues = getValues();
-    writePersistedState<PersistedReceivingDraftV1>(
-      RECEIVE_DRAFT_STORAGE_KEY,
-      {
+    const document: PersistedReceivingDraftV1 = {
         batchStreamMode,
         formValues: {
           ...snapshotValues,
@@ -3661,12 +3661,18 @@ export function BulkReceivingModal({
         scannedBoxState,
         usedInspectionState,
         usedInspectionOpen,
-      },
-      'local',
-    );
+    };
+    if (book) book.save('receiving', document);
+    else writePersistedState(RECEIVE_DRAFT_STORAGE_KEY, document, 'local');
   };
 
-  // Автосохранение черновика незавершённой приёмки в localStorage (crm_draft_receive_v1) с debounce 220мс
+  // При уходе со страницы завершаем отложенную запись, даже если 220 мс ещё не прошли.
+  const openedRef = useRef(opened);
+  openedRef.current = opened;
+  useEffect(() => () => {
+    if (openedRef.current && !justSavedCleanRef.current) flushReceiveDraftRef.current();
+  }, []);
+
   useEffect(() => {
     if (!opened) return undefined;
     if (justSavedCleanRef.current) {
@@ -3678,7 +3684,7 @@ export function BulkReceivingModal({
     }
 
     if (!hasReceiveDraftContent) {
-      clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+      clearReceivingDraft();
       return undefined;
     }
 
@@ -3720,7 +3726,7 @@ export function BulkReceivingModal({
 
   const handleClearReceiveForm = useCallback(() => {
     justSavedCleanRef.current = false;
-    clearPersistedState(RECEIVE_DRAFT_STORAGE_KEY, 'local');
+    clearReceivingDraft();
     reset({
       warehouseId: initialWh,
       trackingType: 'imei',
@@ -3769,7 +3775,7 @@ export function BulkReceivingModal({
 
   const handleCloseModal = () => {
     // Если форма была только что успешно проведена на склад — сбрасываем остаточные поля сессии.
-    // Если приёмка НЕ завершена — синхронно сбрасываем накопленный черновик crm_draft_receive_v1 в localStorage!
+    // До закрытия сохраняем текущие позиции и реквизиты накладной.
     if (justSavedCleanRef.current) {
       handleClearReceiveForm();
     } else {

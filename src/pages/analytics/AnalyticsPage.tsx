@@ -1,3 +1,4 @@
+import { useSearchParams } from '../../hooks/useUrlEntityId';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AreaChart, BarChart, DonutChart } from '@mantine/charts';
 import {
@@ -205,10 +206,22 @@ export function AnalyticsPage({
   const analyticsCfg = moduleConfig.analytics;
   const showCost = perms.canViewCostPrice;
 
-  const [activeTab, setActiveTab] = usePersistedState<AnalyticsTabKey>(
+  const [savedTab, setSavedTab] = usePersistedState<AnalyticsTabKey>(
     'crm_page_analytics_tab',
     'overview',
   );
+  const [tabParams, setTabParams] = useSearchParams();
+  const requestedTab = tabParams.get('analyticsTab');
+  const activeTab = requestedTab === 'payroll' || requestedTab === 'overview'
+    ? requestedTab
+    : savedTab;
+  const setActiveTab = (next: AnalyticsTabKey) => {
+    setSavedTab(next);
+    setTabParams(prev => {
+      prev.set('analyticsTab', next);
+      return prev;
+    });
+  };
   const [period, setPeriod] = usePersistedState<AnalyticsPeriod>(
     'crm_page_analytics_period',
     loadModuleConfig().analytics.logic.defaultPeriod,

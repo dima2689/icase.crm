@@ -8,7 +8,13 @@ export const ENTITY_QUERY_PARAM_KEYS = [
   'preorder',
   'client',
   'shift',
+  'analyticsTab',
 ] as const;
+
+export function openPayrollSheet(): void {
+  pushSpaHistoryUrl('/?analyticsTab=payroll#analytics');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
 
 interface SpaHistoryState {
   icaseSpaDepth?: number;
