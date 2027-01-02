@@ -22,7 +22,13 @@ jobs:
           node -v
           npm -v
           for n in form-render rc-color-picker; do npm view "$n" version; done
-          npm pkg set overrides.form-render.react=16.14.0 overrides.form-render.react-dom=16.14.0
+          for version in 5 6 latest; do
+            echo "VERSION pdfme $version"
+            npm view "@pdfme/ui@$version" version | tail -1
+          done
+          npm view @pdfme/ui@latest dependencies --json
+          npm view @pdfme/ui@6.0.0 dependencies --json
+          npm view @pdfme/common@latest peerDependencies --json
           node <<'NODE'
           const fs = require('node:fs')
           const lock = require('./package-lock.json')
@@ -35,7 +41,7 @@ jobs:
           lock.packages = packages
           fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
           NODE
-          npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+          npm install --package-lock-only --install-strategy=nested --ignore-scripts --no-fund --no-audit
           npm ci --no-fund --ignore-scripts --no-audit
           npm ls --all > /dev/null
           npm audit
@@ -62,35 +68,3 @@ jobs:
           }
           NODE
           echo "DIFF . $(git hash-object package-lock.json)"
-      - name: Check existing version layout without updating package ranges
-        if: failure()
-        run: |
-          set -euo pipefail
-          git show HEAD:package.json > package.json
-          git show HEAD:package-lock.json > package-lock.json
-          node <<'NODE'
-          const fs = require('node:fs')
-          const lock = require('./package-lock.json')
-          const nested = 'node_modules/@pdfme/ui/'
-          const packages = {}
-          for (const [k,v] of Object.entries(lock.packages)) {
-            const scope = k.replace(/^node_modules\/form-render(\/|$)/, nested+'node_modules/form-render$1')
-            packages[scope] = v
-          }
-          lock.packages = packages
-          fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
-          NODE
-          npm ci --no-fund --ignore-scripts --no-audit
-          npm ls --all > /dev/null
-          npm audit
-          npm audit --omit=dev
-          node <<'JS'
-          const {createRequire}=require('node:module')
-          const ui = createRequire(require.resolve('@pdfme/ui'))
-          const form = createRequire(ui.resolve('form-render'))
-          const picker = createRequire(form.resolve('rc-color-picker'))
-          for (const x of ['react','react-dom']) {
-            console.log('CHECK',x,require(x).version,ui(x).version,form(x).version,picker(x).version)
-            if (ui.resolve(x)!==picker.resolve(x) || !picker(x).version.startsWith('16.')) throw Error('Unexpected picker runtime')
-          }
-          JS
