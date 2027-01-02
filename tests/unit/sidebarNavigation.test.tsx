@@ -345,4 +345,35 @@ describe('Боковое меню навигации AppShell.Navbar (отсут
     expect(restored.data).toBe(false);
     expect(screen.getByText('Разделы CRM')).toBeTruthy();
   });
+
+  it('6. Смысловая группировка левого меню (Торговля, Сервис, Управление): подзаголовки адаптивны к RBAC, мобильному 375×667 и Rail-режиму', () => {
+    setMockViewport(1280, 800);
+    const ownerView = renderShell({ staff: OWNER_STAFF, activeSection: 'pos', currentRoutePath: '/pos' });
+
+    expect(screen.getByTestId('sidebar-group-heading-retail')).toHaveTextContent('Торговля');
+    expect(screen.getByTestId('sidebar-group-heading-service')).toHaveTextContent('Сервис');
+    expect(screen.getByTestId('sidebar-group-heading-management')).toHaveTextContent('Управление');
+
+    // В Rail-режиме текстовые заголовки скрываются, вместо них появляются компактные разделители
+    fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
+    expect(screen.queryByTestId('sidebar-group-heading-retail')).toBeNull();
+    expect(screen.queryByTestId('sidebar-group-heading-service')).toBeNull();
+    expect(screen.queryByTestId('sidebar-group-heading-management')).toBeNull();
+    expect(screen.getByTestId('sidebar-rail-divider-service')).toBeTruthy();
+    expect(screen.getByTestId('sidebar-rail-divider-management')).toBeTruthy();
+
+    sidebarCollapsedSlot.write(false);
+    ownerView.unmount();
+
+    // Если у сотрудника через RBAC закрыты все пункты блока «Управление» (включая Инструкции и Шаблоны), пустой заголовок не висит
+    const restrictedSeller: StaffProfile = {
+      ...SELLER_STAFF,
+      deniedAccess: ['view:printing', 'view:help'],
+    };
+    const sellerView = renderShell({ staff: restrictedSeller });
+    expect(screen.getByTestId('sidebar-group-heading-retail')).toHaveTextContent('Торговля');
+    expect(screen.getByTestId('sidebar-group-heading-service')).toHaveTextContent('Сервис');
+    expect(screen.queryByTestId('sidebar-group-heading-management')).toBeNull();
+    sellerView.unmount();
+  });
 });

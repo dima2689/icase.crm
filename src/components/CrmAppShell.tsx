@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -79,94 +79,125 @@ export const sidebarCollapsedSlot = createStorageSlot<boolean>({
   migrate: (oldData) => Boolean(oldData),
 });
 
+export type NavGroupKey = 'retail' | 'service' | 'management';
+
+export interface NavGroupMeta {
+  key: NavGroupKey;
+  label: string;
+}
+
+export const NAV_GROUPS: readonly NavGroupMeta[] = [
+  { key: 'retail', label: 'Торговля' },
+  { key: 'service', label: 'Сервис' },
+  { key: 'management', label: 'Управление' },
+];
+
 export interface NavSectionConfig {
   key: AppSectionKey;
+  group: NavGroupKey;
   label: string;
   description: string;
   icon: ReactNode;
 }
 
 export const NAV_SECTIONS: readonly NavSectionConfig[] = [
+  // ── 1. Торговля ──
   {
     key: 'pos',
+    group: 'retail',
     label: 'Касса (POS)',
     description: 'Продажи, чеки и Trade-In',
     icon: <ShoppingCart size={18} />,
   },
   {
     key: 'summary',
+    group: 'retail',
     label: 'Сводка дня',
     description: 'Выручка, смена и горящие задачи',
     icon: <LayoutDashboard size={18} />,
   },
   {
-    key: 'preorders',
-    label: 'Предзаказы',
-    description: 'Бронь, предоплаты и выдача',
-    icon: <CalendarCheck size={18} />,
-  },
-  {
     key: 'stock',
+    group: 'retail',
     label: 'Склад',
     description: 'Остатки, IMEI и приёмка',
     icon: <Package size={18} />,
   },
   {
+    key: 'shifts',
+    group: 'retail',
+    label: 'Смены и касса',
+    description: 'Открытие, сверка и инкассация',
+    icon: <ArrowLeftRight size={18} />,
+  },
+  // ── 2. Сервис ──
+  {
     key: 'repairs',
+    group: 'service',
     label: 'Ремонты',
     description: 'Сервисный центр и заказы',
     icon: <Wrench size={18} />,
   },
   {
-    key: 'shifts',
-    label: 'Смены и касса',
-    description: 'Открытие, сверка и инкассация',
-    icon: <ArrowLeftRight size={18} />,
+    key: 'preorders',
+    group: 'service',
+    label: 'Предзаказы',
+    description: 'Бронь, предоплаты и выдача',
+    icon: <CalendarCheck size={18} />,
   },
   {
     key: 'clients',
+    group: 'service',
     label: 'Клиенты',
     description: 'База покупателей и скидки',
     icon: <Users size={18} />,
   },
+  // ── 3. Управление ──
   {
     key: 'price-monitor',
+    group: 'management',
     label: 'Мониторинг цен',
     description: 'Закуп поставщиков и конкуренты',
     icon: <TrendingUp size={18} />,
   },
   {
     key: 'telegram-bot',
+    group: 'management',
     label: 'Telegram-бот',
     description: 'Прайс канала и заявки',
     icon: <Send size={18} />,
   },
   {
     key: 'tradein-bot',
+    group: 'management',
     label: 'Trade-in · бот',
     description: 'Оценка выкупа и правила',
     icon: <Repeat size={18} />,
   },
   {
     key: 'analytics',
+    group: 'management',
     label: 'Аналитика',
     description: 'Выручка, маржа и дашборд',
     icon: <BarChart3 size={18} />,
   },
   {
     key: 'printing',
+    group: 'management',
     label: 'Редактор шаблонов',
     description: 'Макеты ценников, этикеток и А4',
     icon: <Printer size={18} />,
   },
   {
     key: 'help',
+    group: 'management',
     label: 'Инструкции',
     description: 'Памятки по всем разделам',
     icon: <BookOpen size={18} />,
   },
   {
     key: 'settings',
+    group: 'management',
     label: 'Настройки',
     description: 'Точки, сотрудники и интеграции',
     icon: <Settings size={18} />,
@@ -351,6 +382,14 @@ export function CrmAppShell({
   const visibleSections = useMemo(
     () => NAV_SECTIONS.filter((sec) => perms.canAccessSection(sec.key)),
     [perms],
+  );
+  const visibleGroups = useMemo(
+    () =>
+      NAV_GROUPS.map((grp) => ({
+        ...grp,
+        sections: visibleSections.filter((sec) => sec.group === grp.key),
+      })).filter((grp) => grp.sections.length > 0),
+    [visibleSections],
   );
   const canSwitchStore = perms.canSwitchStore;
   const canManageShift = perms.canAccessSection('shifts');
@@ -816,119 +855,159 @@ export function CrmAppShell({
             }}
           >
             <Stack gap={2} px={8} pt={isTablet ? 12 : 6} pb={isTablet ? 16 : 6}>
-              {visibleSections.map((sec) => {
-                const isActive = isNavSectionActive(sec.key, effectiveRoutePath);
-                const sectionHref = `/#${sec.key}`;
-                const hasPreorderBadge = sec.key === 'preorders' && readyPreordersCount > 0;
-
-                const navItem = (
-                  <NavLink
-                    key={sec.key}
-                    component="a"
-                    href={sectionHref}
-                    active={isActive}
-                    aria-current={isActive ? 'page' : undefined}
-                    aria-label={sec.label}
-                    data-testid={`sidebar-nav-link-${sec.key}`}
-                    label={sec.label}
-                    description={sec.description}
-                    leftSection={sec.icon}
-                    rightSection={
-                      hasPreorderBadge ? (
-                        <Badge size="xs" color="teal" variant="filled" className="tabular-nums">
-                          {readyPreordersCount}
-                        </Badge>
-                      ) : undefined
-                    }
-                    color="blue"
-                    variant="light"
-                    styles={{
-                      root: {
-                        borderRadius: 8,
-                        fontWeight: 500,
-                        minHeight: 38,
-                        paddingTop: 5,
-                        paddingBottom: 5,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                      },
-                      label: {
-                        fontSize: 13,
-                        lineHeight: 1.2,
-                      },
-                      description: {
-                        fontSize: 11,
-                        lineHeight: 1.15,
-                        marginTop: 1,
-                      },
-                    }}
-                    onClick={(event) => handleNavItemClick(event, sec.key)}
-                  />
-                );
-
-                if (isRailMode) {
-                  return (
-                    <Tooltip
-                      key={sec.key}
-                      label={
-                        hasPreorderBadge
-                          ? `${sec.label} (${readyPreordersCount})`
-                          : sec.label
+              {visibleGroups.map((grp, groupIdx) => (
+                <Fragment key={grp.key}>
+                  {isRailMode ? (
+                    groupIdx > 0 ? (
+                      <Divider
+                        my={4}
+                        mx={10}
+                        color="#E2E8F0"
+                        data-testid={`sidebar-rail-divider-${grp.key}`}
+                      />
+                    ) : null
+                  ) : (
+                    <Box
+                      data-testid={`sidebar-group-heading-${grp.key}`}
+                      px={10}
+                      pt={groupIdx === 0 ? 3 : 9}
+                      pb={3}
+                      mt={groupIdx === 0 ? 0 : 4}
+                      style={
+                        groupIdx > 0
+                          ? { borderTop: '1px solid #F1F5F9' }
+                          : undefined
                       }
-                      position="right"
-                      withArrow
-                      openDelay={60}
                     >
-                      <Box style={{ position: 'relative', display: 'flex', justifyContent: 'center' }}>
-                        <NavLink
-                          component="a"
-                          href={sectionHref}
-                          active={isActive}
-                          aria-current={isActive ? 'page' : undefined}
-                          aria-label={sec.label}
-                          data-testid={`sidebar-nav-link-${sec.key}`}
-                          leftSection={sec.icon}
-                          color="blue"
-                          variant="light"
-                          style={{
-                            borderRadius: 10,
-                            minHeight: 40,
-                            width: 46,
-                            padding: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                          styles={{
-                            section: { marginInlineEnd: 0 },
-                            body: { display: 'none' },
-                          }}
-                          onClick={(event) => handleNavItemClick(event, sec.key)}
-                        />
-                        {hasPreorderBadge && (
-                          <Badge
-                            size="xs"
-                            color="teal"
-                            variant="filled"
-                            circle
-                            className="tabular-nums"
-                            style={{
-                              position: 'absolute',
-                              top: 2,
-                              right: 4,
-                              pointerEvents: 'none',
-                            }}
-                          >
-                            {readyPreordersCount}
-                          </Badge>
-                        )}
-                      </Box>
-                    </Tooltip>
-                  );
-                }
+                      <Text
+                        size="10.5px"
+                        fw={700}
+                        tt="uppercase"
+                        lh={1.2}
+                        style={{
+                          color: '#64748B',
+                          letterSpacing: '0.06em',
+                          userSelect: 'none',
+                        }}
+                      >
+                        {grp.label}
+                      </Text>
+                    </Box>
+                  )}
 
-                return navItem;
-              })}
+                  {grp.sections.map((sec) => {
+                    const isActive = isNavSectionActive(sec.key, effectiveRoutePath);
+                    const sectionHref = `/#${sec.key}`;
+                    const hasPreorderBadge = sec.key === 'preorders' && readyPreordersCount > 0;
+
+                    if (isRailMode) {
+                      return (
+                        <Tooltip
+                          key={sec.key}
+                          label={
+                            hasPreorderBadge
+                              ? `${sec.label} (${readyPreordersCount})`
+                              : sec.label
+                          }
+                          position="right"
+                          withArrow
+                          openDelay={60}
+                        >
+                          <Box style={{ position: 'relative', display: 'flex', justifyContent: 'center' }}>
+                            <NavLink
+                              component="a"
+                              href={sectionHref}
+                              active={isActive}
+                              aria-current={isActive ? 'page' : undefined}
+                              aria-label={sec.label}
+                              data-testid={`sidebar-nav-link-${sec.key}`}
+                              leftSection={sec.icon}
+                              color="blue"
+                              variant="light"
+                              style={{
+                                borderRadius: 10,
+                                minHeight: 40,
+                                width: 46,
+                                padding: 0,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                              styles={{
+                                section: { marginInlineEnd: 0 },
+                                body: { display: 'none' },
+                              }}
+                              onClick={(event) => handleNavItemClick(event, sec.key)}
+                            />
+                            {hasPreorderBadge && (
+                              <Badge
+                                size="xs"
+                                color="teal"
+                                variant="filled"
+                                circle
+                                className="tabular-nums"
+                                style={{
+                                  position: 'absolute',
+                                  top: 2,
+                                  right: 4,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                {readyPreordersCount}
+                              </Badge>
+                            )}
+                          </Box>
+                        </Tooltip>
+                      );
+                    }
+
+                    return (
+                      <NavLink
+                        key={sec.key}
+                        component="a"
+                        href={sectionHref}
+                        active={isActive}
+                        aria-current={isActive ? 'page' : undefined}
+                        aria-label={sec.label}
+                        data-testid={`sidebar-nav-link-${sec.key}`}
+                        label={sec.label}
+                        description={sec.description}
+                        leftSection={sec.icon}
+                        rightSection={
+                          hasPreorderBadge ? (
+                            <Badge size="xs" color="teal" variant="filled" className="tabular-nums">
+                              {readyPreordersCount}
+                            </Badge>
+                          ) : undefined
+                        }
+                        color="blue"
+                        variant="light"
+                        styles={{
+                          root: {
+                            borderRadius: 8,
+                            fontWeight: 500,
+                            minHeight: 38,
+                            paddingTop: 5,
+                            paddingBottom: 5,
+                            paddingLeft: 10,
+                            paddingRight: 10,
+                          },
+                          label: {
+                            fontSize: 13,
+                            lineHeight: 1.2,
+                          },
+                          description: {
+                            fontSize: 11,
+                            lineHeight: 1.15,
+                            marginTop: 1,
+                          },
+                        }}
+                        onClick={(event) => handleNavItemClick(event, sec.key)}
+                      />
+                    );
+                  })}
+                </Fragment>
+              ))}
             </Stack>
           </AppShell.Section>
         </AppShell.Navbar>
