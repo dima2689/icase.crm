@@ -3,6 +3,14 @@ import {
   purgeIntegrationSecretsFromLocalStorage,
 } from '../utils/clientSecretHygiene';
 import { supabase } from '../api/client';
+import {
+  loadModuleConfig,
+  mergeCrmModuleConfigs,
+  MODULE_CONFIG_STORAGE_KEY,
+  MODULE_CONFIG_UPDATED_EVENT,
+  normalizeCrmModuleConfig,
+  saveModuleConfig,
+} from '../core/config/moduleConfig';
 import type { RecordedPosSaleSerialRecord } from './posSerialPromptConfig';
 import type { StockReservationRecord, StockReservationsMap } from './stock/stockReservations';
 
@@ -16,7 +24,8 @@ export type CloudUiConfigSlot =
   | 'warranty_defaults'
   | 'payroll_rules'
   | 'analytics_settings'
-  | 'repair_suppliers';
+  | 'repair_suppliers'
+  | 'module_config';
 
 export interface CloudServiceMetaEntry {
   category?: string;
@@ -28,7 +37,7 @@ export interface CloudServiceMetaEntry {
 export type CloudServicesMetaMap = Record<string, CloudServiceMetaEntry>;
 
 const SLOT_TO_LOCAL_KEY_AND_EVENT: Record<
-  Exclude<CloudUiConfigSlot, 'services_meta'>,
+  Exclude<CloudUiConfigSlot, 'services_meta' | 'module_config'>,
   { storageKey: string; eventName: string }
 > = {
   pos_serial_prompt: {
@@ -242,6 +251,18 @@ export async function flushPendingCloudUiSettings(): Promise<void> {
  * Асинхронно сохраняет общий раздел настроек магазина в `public.settings.fin_config.crm_ui`
  * без срабатывания триггера полной перевыгрузки сайта `trg_site_fields`.
  */
+let moduleConfigCloudListenerInstalled = false;
+
+function ensureModuleConfigCloudListener(): void {
+  if (typeof window === 'undefined' || moduleConfigCloudListenerInstalled) return;
+  moduleConfigCloudListenerInstalled = true;
+  window.addEventListener(MODULE_CONFIG_UPDATED_EVENT, (evt: Event) => {
+    const detail = (evt as CustomEvent<{ fromCloud?: boolean }>).detail;
+    if (detail?.fromCloud) return;
+    pushCloudUiSetting('module_config', loadModuleConfig());
+  });
+}
+
 export function pushCloudUiSetting(slot: CloudUiConfigSlot, payload: unknown): void {
   if (typeof window === 'undefined') return;
   const sanitizedPayload = sanitizeCloudSlotPayload(slot, payload);
@@ -336,6 +357,7 @@ export async function pushPosSaleSerialRecordToCloud(
  */
 export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServicesMetaMap> {
   if (typeof window === 'undefined') return {};
+  ensureModuleConfigCloudListener();
 
   const [settingsRes, reservationsRes, serialsRes] = await Promise.all([
     supabase
@@ -384,9 +406,41 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         cachedServicesMeta = servicesMeta;
       }
 
+      if (crmUi.module_config && typeof crmUi.module_config === 'object') {
+        try {
+          const hadLocalModule = window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY) !== null;
+          const remoteModuleCfg = normalizeCrmModuleConfig(crmUi.module_config);
+          if (!hadLocalModule) {
+            saveModuleConfig(remoteModuleCfg, { fromCloud: true, preserveUpdatedAt: true });
+          } else {
+            const localModuleCfg = loadModuleConfig();
+            const remoteIsNewer = (remoteModuleCfg.updatedAt || '') >= (localModuleCfg.updatedAt || '');
+            const mergedModuleCfg = remoteIsNewer
+              ? mergeCrmModuleConfigs(localModuleCfg, remoteModuleCfg)
+              : mergeCrmModuleConfigs(remoteModuleCfg, localModuleCfg);
+            if (JSON.stringify({ ...mergedModuleCfg, updatedAt: '' }) !== JSON.stringify({ ...localModuleCfg, updatedAt: '' })) {
+              saveModuleConfig(mergedModuleCfg, { fromCloud: true });
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      } else if (window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY) !== null) {
+        pushCloudUiSetting('module_config', loadModuleConfig());
+      }
+
       for (const [slotKey, meta] of Object.entries(SLOT_TO_LOCAL_KEY_AND_EVENT)) {
         const remoteVal = crmUi[slotKey];
-        if (remoteVal === undefined || remoteVal === null) continue;
+        if (remoteVal === undefined || remoteVal === null) {
+          const existingLocalRaw = window.localStorage.getItem(meta.storageKey);
+          if (existingLocalRaw) {
+            const parsedExisting = safeJsonParse<unknown>(existingLocalRaw, null);
+            if (parsedExisting !== null) {
+              pushCloudUiSetting(slotKey as CloudUiConfigSlot, parsedExisting);
+            }
+          }
+          continue;
+        }
         try {
           const prev = window.localStorage.getItem(meta.storageKey);
           const mergedVal = mergeHydratedSlotWithLocalSecrets(slotKey, remoteVal, prev);

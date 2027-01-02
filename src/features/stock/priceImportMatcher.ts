@@ -21,6 +21,7 @@ export interface PriceImportRules {
   markupType: MarkupType;
   markupValue: number;
   rounding: SmartRoundingMode;
+  maxPriceDropPercent?: number;
 }
 
 export interface CrmProductAggregate {
@@ -516,6 +517,12 @@ export function matchAndCalculatePriceImport(
         ? purchaseChanged
         : retailChanged || purchaseChanged;
 
+    const maxDropRatio =
+      typeof rules.maxPriceDropPercent === 'number' &&
+      Number.isFinite(rules.maxPriceDropPercent) &&
+      rules.maxPriceDropPercent > 0
+        ? rules.maxPriceDropPercent / 100
+        : undefined;
     const dropCheck =
       rules.mode === 'cost_only'
         ? {
@@ -524,7 +531,7 @@ export function matchAndCalculatePriceImport(
             dropPercent: 0,
             warningMessage: null,
           }
-        : evaluateDangerousPriceDrop(oldRetailPrice, newRetailPrice);
+        : evaluateDangerousPriceDrop(oldRetailPrice, newRetailPrice, maxDropRatio);
 
     const prev = matchedByProductId.get(foundProduct.productId);
     if (

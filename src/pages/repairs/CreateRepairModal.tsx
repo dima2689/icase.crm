@@ -147,6 +147,7 @@ import {
   buildWhatsAppLink,
   copyTextToClipboardSafe,
   normalizeMessengerPhone,
+  renderMessengerTemplate,
 } from '../../utils/messengerLinks';
 import {
   CreateRepairSchema,
@@ -1284,7 +1285,16 @@ export function CreateRepairModal({
     const storeTitle = currentStore?.name
       ? `${shopSettingsQuery.data?.shopName || 'iCase'} (${currentStore.name})`
       : shopSettingsQuery.data?.shopName || 'iCase';
-    const greeting = `Здравствуйте${watchedCustomerName.trim() ? `, ${watchedCustomerName.trim()}` : ''}! Сервисный центр ${storeTitle}${watchedDevice.trim() ? ` по поводу ремонта ${watchedDevice.trim()}` : ''}.`;
+    const acceptedTpl = repairsCfg.logic.statusMessageTemplates.accepted?.trim();
+    const greeting = acceptedTpl
+      ? renderMessengerTemplate(acceptedTpl, {
+          clientName: watchedCustomerName.trim(),
+          model: watchedDevice.trim(),
+          orderNumber: editingRepair?.num ?? 'новый',
+          sum: totals.totalEstimateRub,
+          storeName: storeTitle,
+        })
+      : `Здравствуйте${watchedCustomerName.trim() ? `, ${watchedCustomerName.trim()}` : ''}! Сервисный центр ${storeTitle}${watchedDevice.trim() ? ` по поводу ремонта ${watchedDevice.trim()}` : ''}.`;
 
     if (channel === 'whatsapp') {
       const url = buildWhatsAppLink(watchedPhone, greeting);
@@ -1463,10 +1473,12 @@ export function CreateRepairModal({
           })),
         };
 
-        learnRepairTacFromSavedOrder({
-          imei: finalImei,
-          deviceModel: finalDevice,
-        });
+        if (repairsCfg.logic.autoLearnTac) {
+          learnRepairTacFromSavedOrder({
+            imei: finalImei,
+            deviceModel: finalDevice,
+          });
+        }
 
         notifications.show({
           color: 'teal',
@@ -1495,10 +1507,12 @@ export function CreateRepairModal({
           uploadedPhotos: repairsCfg.toggles.showPhotos ? photos : [],
         });
 
-        learnRepairTacFromSavedOrder({
-          imei: finalImei,
-          deviceModel: finalDevice,
-        });
+        if (repairsCfg.logic.autoLearnTac) {
+          learnRepairTacFromSavedOrder({
+            imei: finalImei,
+            deviceModel: finalDevice,
+          });
+        }
 
         savedRecord = created;
 
@@ -1509,7 +1523,7 @@ export function CreateRepairModal({
         });
       }
 
-      if (intent === 'save_and_print') {
+      if (intent === 'save_and_print' || (!isEditMode && repairsCfg.logic.autoPrintA4OnSave)) {
         setPrintingReceipt(true);
         try {
           await printRepairActA4([
@@ -1600,6 +1614,7 @@ export function CreateRepairModal({
             {/* ══ ЛЕВАЯ КОЛОНКА: Устройство (IMEI №1), Модель/Комплект, Клиент, Сроки ══ */}
             <Stack gap="sm">
               {/* 1. IMEI / S/N — самое первое поле формы */}
+              {repairsCfg.toggles.showImeiLookup && (
               <Paper
                 p="sm"
                 radius="md"
@@ -1766,6 +1781,7 @@ export function CreateRepairModal({
                   )}
                 </Stack>
               </Paper>
+              )}
 
               {/* 2. Бренд / Модель устройства и Комплектация */}
               <Paper p="sm" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
@@ -2410,7 +2426,19 @@ export function CreateRepairModal({
                     </Box>
                   )}
 
-                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" style={{ alignItems: 'end' }}>
+                  {(repairsCfg.toggles.showPasscode || repairsCfg.toggles.showFmiCheck) && (
+                  <SimpleGrid
+                    cols={{
+                      base: 1,
+                      sm:
+                        repairsCfg.toggles.showPasscode && repairsCfg.toggles.showFmiCheck
+                          ? 2
+                          : 1,
+                    }}
+                    spacing="xs"
+                    style={{ alignItems: 'end' }}
+                  >
+                    {repairsCfg.toggles.showPasscode && (
                     <Stack gap={4}>
                       <Group justify="space-between" align="center">
                         <Text size="xs" fw={600}>
@@ -2446,7 +2474,9 @@ export function CreateRepairModal({
                         aria-label="Код-пароль устройства"
                       />
                     </Stack>
+                    )}
 
+                    {repairsCfg.toggles.showFmiCheck && (
                     <Paper
                       p="xs"
                       radius="sm"
@@ -2461,7 +2491,9 @@ export function CreateRepairModal({
                         data-testid="repair-fmi-disabled-checkbox"
                       />
                     </Paper>
+                    )}
                   </SimpleGrid>
+                  )}
 
                   {legalDisclaimer.requiresSpecialDisclaimer && (
                     <Alert
@@ -2656,6 +2688,7 @@ export function CreateRepairModal({
                   )}
 
                   {/* Произвольные запчасти с поставщиком и себестоимостью (вычитается из суммы ремонта) */}
+                  {repairsCfg.toggles.showPartsCost && (
                   <Paper
                     p="xs"
                     radius="sm"
@@ -2812,8 +2845,19 @@ export function CreateRepairModal({
                       )}
                     </Stack>
                   </Paper>
+                  )}
 
-                  <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs" style={{ alignItems: 'end' }}>
+                  <SimpleGrid
+                    cols={{
+                      base: 1,
+                      sm:
+                        1 +
+                        (repairsCfg.toggles.showPartsCost ? 1 : 0) +
+                        (repairsCfg.toggles.showPrepayment ? 1 : 0),
+                    }}
+                    spacing="xs"
+                    style={{ alignItems: 'end' }}
+                  >
                     <MoneyInput
                       size="xs"
                       label="Работы / услуги"
@@ -2833,6 +2877,7 @@ export function CreateRepairModal({
                       }}
                     />
 
+                    {repairsCfg.toggles.showPartsCost && (
                     <MoneyInput
                       size="xs"
                       label="Запчасти"
@@ -2846,7 +2891,9 @@ export function CreateRepairModal({
                         });
                       }}
                     />
+                    )}
 
+                    {repairsCfg.toggles.showPrepayment && (
                     <MoneyInput
                       size="xs"
                       label="Предоплата"
@@ -2857,9 +2904,10 @@ export function CreateRepairModal({
                         totals.isOverpaid ? 'Больше общей суммы' : undefined
                       }
                     />
+                    )}
                   </SimpleGrid>
 
-                  {!isEditMode && totals.prepaymentRub > 0 && (
+                  {repairsCfg.toggles.showPrepayment && !isEditMode && totals.prepaymentRub > 0 && (
                     <Group justify="space-between" align="center" wrap="wrap" gap="xs">
                       <Text size="11px" c="dimmed" fw={600}>
                         Способ приёма предоплаты:

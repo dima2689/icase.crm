@@ -23,16 +23,26 @@ export function getDaysInStock(
 }
 
 /**
- * Определяет статус залежалости остатка:
- * - < 30 дней (или null) -> 'fresh' (свежий остаток)
- * - 30..59 дней -> 'aging' (оранжевый бейдж 30+ дн.)
- * - >= 60 дней -> 'dead' (красный бейдж 60+ дн.)
+ * Определяет статус залежалости остатка с учётом настраиваемых порогов раздела «Склад»:
+ * - < warningDays (по умолчанию 30 дней, или null) -> 'fresh'
+ * - warningDays .. (criticalDays - 1) -> 'aging' (оранжевый бейдж)
+ * - >= criticalDays (по умолчанию 60 дней) -> 'dead' (красный бейдж)
  */
-export function getStockAgeStatus(days: number | null): StockAgeStatus {
-  if (days == null || !Number.isFinite(days) || days < 30) {
+export function getStockAgeStatus(
+  days: number | null,
+  warningDays = 30,
+  criticalDays = 60,
+): StockAgeStatus {
+  const safeWarning = Number.isFinite(warningDays) && warningDays > 0 ? warningDays : 30;
+  const safeCritical =
+    Number.isFinite(criticalDays) && criticalDays > safeWarning
+      ? criticalDays
+      : Math.max(safeWarning + 1, 60);
+
+  if (days == null || !Number.isFinite(days) || days < safeWarning) {
     return 'fresh';
   }
-  if (days >= 60) {
+  if (days >= safeCritical) {
     return 'dead';
   }
   return 'aging';

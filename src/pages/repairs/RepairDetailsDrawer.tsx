@@ -1273,9 +1273,11 @@ export function RepairDetailsDrawer({
                         phone={repair.customerPhone}
                         context="repair"
                         defaultTemplateId={
-                          repair.status === 'diag' || repair.status === 'approve'
-                            ? 'repair_diag_approval'
-                            : 'repair_ready'
+                          repair.status === 'new'
+                            ? 'repair_accepted'
+                            : repair.status === 'diag' || repair.status === 'approve'
+                              ? 'repair_diag_approval'
+                              : 'repair_ready'
                         }
                         variables={{
                           clientName: repair.customerName,

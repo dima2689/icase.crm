@@ -424,7 +424,15 @@ export function BulkReceivingModal({
   const [batchSaveProgress, setBatchSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [scannerSoundOn, setScannerSoundOn] = useState<boolean>(() => isScannerSoundEnabled());
   const [autoPrintEnabled, setAutoPrintEnabled] = useState<boolean>(() => isReceiveAutoPrintEnabled());
-  const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(() => receiveAutoAddSlot.read());
+  const [autoAddEnabled, setAutoAddEnabled] = useState<boolean>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(receiveAutoAddSlot.key) === null
+    ) {
+      return stockCfg.logic.defaultAutoAddOnScan;
+    }
+    return receiveAutoAddSlot.read();
+  });
   const [autoAddMissingFields, setAutoAddMissingFields] = useState<string[]>([]);
   const [autoAddMissingKeys, setAutoAddMissingKeys] = useState<AutoAddMissingFieldKey[]>([]);
   const [extraFieldsOpen, setExtraFieldsOpen] = useState<boolean>(() =>
@@ -5645,7 +5653,7 @@ export function BulkReceivingModal({
                         />
                       </SimpleGrid>
 
-                      {enableMarketPriceAdvisor && (
+                      {enableMarketPriceAdvisor && stockCfg.toggles.showPricePreviewInReceive && (
                       <ReceivingMarketPriceAdvisor
                         benchmark={marketBenchmark}
                         showCost={showCost}
@@ -5688,9 +5696,16 @@ export function BulkReceivingModal({
                           {watchedSupplierId || watchedComment.trim() ? ' • заполнено' : ''}
                         </Button>
 
-                        <Collapse in={stockCfg.toggles.showExtraSupplierBlock && extraFieldsOpen}>
+                        <Collapse in={extraFieldsOpen}>
                           <Stack gap="xs" mt="xs">
-                            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                            <SimpleGrid
+                              cols={{
+                                base: 1,
+                                sm: stockCfg.toggles.showSupplierInReceive ? 2 : 1,
+                              }}
+                              spacing="xs"
+                            >
+                              {stockCfg.toggles.showSupplierInReceive && (
                               <SafeSelect
                                 size="sm"
                                 label="Поставщик"
@@ -5706,6 +5721,7 @@ export function BulkReceivingModal({
                                 }
                                 data={supplierOptions}
                               />
+                              )}
 
                               <TextInput
                                 size="sm"
@@ -5715,7 +5731,8 @@ export function BulkReceivingModal({
                               />
                             </SimpleGrid>
 
-                            {configuredSupplierHints.length > 0 && (
+                            {stockCfg.toggles.showSupplierInReceive &&
+                              configuredSupplierHints.length > 0 && (
                               <Group gap={5} wrap="wrap">
                                 {configuredSupplierHints.map((supHint) => (
                                   <Button
