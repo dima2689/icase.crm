@@ -1,8 +1,6 @@
 name: Check npm dependencies
 on:
   workflow_call:
-  push:
-    branches: ['codex/phase-7-dependencies-eb2b5ca']
 permissions:
   contents: read
 jobs:
@@ -37,28 +35,3 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           npm ls --all --omit=dev
           node dist/selfTest.js
-  review:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-    timeout-minutes: 5
-    steps:
-      - name: Read synthetic screen pairs from the verified run
-        uses: actions/download-artifact@v4
-        with:
-          run-id: 53359803561
-          github-token: ${{ github.token }}
-          pattern: ui-1*
-          path: qa
-      - name: Compare the two test templates at desktop and tablet widths
-        run: |
-          set -euo pipefail
-          for width in 1024 1366 1920; do
-            for pass in previous actual; do
-              file="qa/ui-$width/$pass/owner-printing-tab-1.png"
-              test -s "$file"
-              echo "VIEW $width $pass $(stat -c %s "$file")"
-              base64 -w 6000 "$file" | sed 's/^/PRINTVIEW /'
-            done
-          done

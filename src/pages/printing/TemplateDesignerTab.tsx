@@ -226,9 +226,12 @@ function computeFitZoomLevel(
   const pagePxW = Math.max(80, widthMm * mmToPx);
   const pagePxH = Math.max(80, heightMm * mmToPx);
   const availW = Math.max(260, (containerEl?.clientWidth ?? 820) - 340);
-  const availH = Math.max(260, (containerEl?.clientHeight ?? 560) - 90);
-  const fit = Math.min(availW / pagePxW, availH / pagePxH);
-  return Math.max(0.5, Math.min(2.5, Math.round(fit * 20) / 20));
+  // pdfme 6 scales the top ruler with the sheet. Keep the floating controls
+  // (6% bottom inset plus the bar and a gap) clear of the last row of fields.
+  const height = containerEl?.clientHeight || 560;
+  const availH = Math.max(260, height * 0.94 - 56);
+  const fit = Math.min(availW / pagePxW, availH / (pagePxH + 30));
+  return Math.max(0.5, Math.min(2.5, Math.floor(fit * 20) / 20));
 }
 
 export function TemplateDesignerTab({
@@ -498,11 +501,11 @@ export function TemplateDesignerTab({
 
   const applyZoomLevel = (targetZoom: number) => {
     const clamped = Math.max(0.25, Math.min(3, Math.round(targetZoom * 20) / 20));
-    const prevZoom = zoomLevel;
     setZoomLevel(clamped);
 
     if (designerRef.current) {
       try {
+        // pdfme 6 applies zoomLevel on update. Synthetic button clicks would apply it twice.
         const curOpts = designerRef.current.getOptions();
         designerRef.current.updateOptions({
           ...curOpts,
@@ -510,21 +513,6 @@ export function TemplateDesignerTab({
         });
       } catch {
         // ignore
-      }
-    }
-
-    // Дополнительно синхронизируем внутренний Zoom контрол @pdfme/ui, если он смонтирован в DOM
-    if (containerRef.current) {
-      const zoomBtns = containerRef.current.querySelectorAll<HTMLButtonElement>(
-        '.pdfme-ui-zoom button',
-      );
-      if (zoomBtns.length >= 2) {
-        const diffSteps = Math.round((clamped - prevZoom) / 0.25);
-        if (diffSteps > 0) {
-          for (let i = 0; i < Math.min(diffSteps, 8); i += 1) zoomBtns[1]?.click();
-        } else if (diffSteps < 0) {
-          for (let i = 0; i < Math.min(-diffSteps, 8); i += 1) zoomBtns[0]?.click();
-        }
       }
     }
   };
