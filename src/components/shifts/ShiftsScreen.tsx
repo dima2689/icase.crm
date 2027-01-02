@@ -64,6 +64,8 @@ import type {
   StorePoint,
 } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { useModuleConfig } from '../../core/config';
+import { SectionSettingsButton } from '../../core/ui';
 import {
   areSerialOrImeiCodesEquivalent,
   isEsimEidBarcode,
@@ -146,6 +148,7 @@ export function ShiftsScreen({
   const { isMobile } = useResponsive();
   const queryClient = useQueryClient();
   const perms = usePermissions(staff);
+  const { sectionConfig: shiftsCfg } = useModuleConfig('shifts');
   const [activeTab, setActiveTab] = usePersistedState<string | null>('crm_page_shifts_tab', 'receipts');
   const [openShiftModal, setOpenShiftModal] = useState(false);
   const [cashOpModal, setCashOpModal] = useState(false);
@@ -879,6 +882,12 @@ export function ShiftsScreen({
   }, [allReceipts]);
 
   const displayMetrics = currentShift ? metrics : closedPeriodMetrics;
+  const isMidnightOverdueShift = useMemo(() => {
+    if (!currentShift || !shiftsCfg.logic.warnMidnightOpenShift) return false;
+    const openedTs = Date.parse(currentShift.openedAt);
+    if (!Number.isFinite(openedTs)) return false;
+    return new Date(openedTs).toDateString() !== new Date().toDateString();
+  }, [currentShift, shiftsCfg.logic.warnMidnightOpenShift]);
   const nonCashTotal = displayMetrics.cardSales + displayMetrics.sbpSales;
 
   return (
@@ -908,6 +917,7 @@ export function ShiftsScreen({
           </Box>
 
           <Group gap="xs" wrap="wrap" style={{ width: isMobile ? '100%' : 'auto' }}>
+            <SectionSettingsButton section="shifts" staff={staff} />
             <Tooltip label="Обновить сводку смены и чеков">
               <ActionIcon
                 variant="default"
@@ -938,16 +948,26 @@ export function ShiftsScreen({
               </Button>
             ) : (
               <>
-                <Button
-                  variant="filled"
-                  color="blue"
-                  className="crm-touch-btn"
-                  style={{ flex: isMobile ? '1 1 auto' : undefined }}
-                  leftSection={<Wallet size={16} />}
-                  onClick={() => handleOpenCashOut('encashment')}
-                >
-                  Инкассация / Расход
-                </Button>
+                {(shiftsCfg.toggles.showEncashmentBlock || shiftsCfg.toggles.showExpensesBlock) && (
+                  <Button
+                    variant="filled"
+                    color="blue"
+                    className="crm-touch-btn"
+                    style={{ flex: isMobile ? '1 1 auto' : undefined }}
+                    leftSection={<Wallet size={16} />}
+                    onClick={() =>
+                      handleOpenCashOut(
+                        shiftsCfg.toggles.showEncashmentBlock ? 'encashment' : 'expense',
+                      )
+                    }
+                  >
+                    {shiftsCfg.toggles.showEncashmentBlock && shiftsCfg.toggles.showExpensesBlock
+                      ? 'Инкассация / Расход'
+                      : shiftsCfg.toggles.showEncashmentBlock
+                        ? 'Инкассация'
+                        : 'Расход из кассы'}
+                  </Button>
+                )}
                 <Button
                   variant="light"
                   color="teal"
@@ -973,6 +993,19 @@ export function ShiftsScreen({
           </Group>
         </Group>
       </Paper>
+
+      {isMidnightOverdueShift && currentShift && (
+        <Alert
+          color="orange"
+          variant="light"
+          icon={<AlertCircle size={18} />}
+          title="Незакрытая смена с прошлых суток"
+          data-testid="shifts-midnight-warning"
+        >
+          Текущая смена была открыта {formatDateTime(currentShift.openedAt)}. Рекомендуется закрыть
+          Z-отчёт и открыть новую смену на текущий день.
+        </Alert>
+      )}
 
       {(currentShiftQuery.isError || receiptsQuery.isError) && (
         <Alert color="red" variant="light" icon={<AlertCircle size={18} />} title="Ошибка загрузки данных">
@@ -1005,6 +1038,7 @@ export function ShiftsScreen({
         </Paper>
 
         {/* Карточка 2: Наличные в ящике (с учётом инкассации и хозрасходов) */}
+        {shiftsCfg.toggles.showCashReconciliation && (
         <Paper p="md">
           <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -1043,6 +1077,8 @@ export function ShiftsScreen({
           )}
         </Paper>
 
+        )}
+
         {/* Карточка 3: Безнал (Карта + СБП) */}
         <Paper p="md">
           <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
@@ -1073,6 +1109,7 @@ export function ShiftsScreen({
         </Paper>
 
         {/* Карточка 4: Возвраты и Trade-In */}
+        {shiftsCfg.toggles.showReturnsBlock && (
         <Paper p="md">
           <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs" mb={6}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase">
@@ -1108,10 +1145,11 @@ export function ShiftsScreen({
             </Text>
           </Stack>
         </Paper>
+        )}
       </SimpleGrid>
 
       {/* 2b. Компактная лента / таблица всех инкассаций и хозрасходов за текущую смену */}
-      {currentShift && (
+      {currentShift && (shiftsCfg.toggles.showEncashmentBlock || shiftsCfg.toggles.showExpensesBlock) && (
         <Paper p="md">
           <Stack gap="sm">
             <Group justify="space-between" align="center" wrap="wrap" gap="xs">
@@ -1129,24 +1167,28 @@ export function ShiftsScreen({
               </Group>
 
               <Group gap={6} wrap="wrap">
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  color="blue"
-                  leftSection={<Wallet size={13} />}
-                  onClick={() => handleOpenCashOut('encashment')}
-                >
-                  + Инкассация
-                </Button>
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  color="orange"
-                  leftSection={<Receipt size={13} />}
-                  onClick={() => handleOpenCashOut('expense')}
-                >
-                  + Расход из кассы
-                </Button>
+                {shiftsCfg.toggles.showEncashmentBlock && (
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    color="blue"
+                    leftSection={<Wallet size={13} />}
+                    onClick={() => handleOpenCashOut('encashment')}
+                  >
+                    + Инкассация
+                  </Button>
+                )}
+                {shiftsCfg.toggles.showExpensesBlock && (
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    color="orange"
+                    leftSection={<Receipt size={13} />}
+                    onClick={() => handleOpenCashOut('expense')}
+                  >
+                    + Расход из кассы
+                  </Button>
+                )}
               </Group>
             </Group>
 

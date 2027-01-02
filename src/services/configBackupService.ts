@@ -1009,13 +1009,17 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
       cleanModuleCfg.repairs.customFields.length +
       cleanModuleCfg.stock.customFields.length +
       cleanModuleCfg.pos.customFields.length +
+      cleanModuleCfg.preorders.customFields.length +
+      cleanModuleCfg.shifts.customFields.length +
+      cleanModuleCfg.clients.customFields.length +
       cleanModuleCfg.tradeIn.customFields.length +
-      cleanModuleCfg.clientsPreorders.customFields.length;
+      cleanModuleCfg.summary.customFields.length +
+      cleanModuleCfg.print.customFields.length;
     summaryParts.push('конструктор разделов и справочники');
     sectionItems.push({
       key: 'moduleConfig',
       label: 'Конструктор разделов, справочники и произвольные поля',
-      detail: `5 разделов CRM · доп. полей: ${customFieldsCount}`,
+      detail: `9 разделов CRM · доп. полей: ${customFieldsCount}`,
     });
   }
 

@@ -2,7 +2,7 @@ import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
-import { CreatableSelect, EditableChipGroup } from '../../core/ui';
+import { CreatableSelect, EditableChipGroup, SectionSettingsButton } from '../../core/ui';
 import {
   ActionIcon,
   Alert,
@@ -82,11 +82,16 @@ export interface PreordersPageProps {
   onIssueInPos: (ctx: PendingPreorderCheckoutContext) => void;
 }
 
-function formatDueDateBadge(dueDate: string | null): { text: string; isOverdue: boolean } | null {
+function formatDueDateBadge(
+  dueDate: string | null,
+  highlightOverdueDays = 1,
+): { text: string; isOverdue: boolean } | null {
   if (!dueDate) return null;
   const parsed = new Date(`${dueDate}T23:59:59`);
   if (Number.isNaN(parsed.getTime())) return null;
-  const isOverdue = parsed.getTime() < Date.now();
+  const diffDays = (Date.now() - parsed.getTime()) / (24 * 60 * 60 * 1000);
+  const threshold = Math.max(0, Number(highlightOverdueDays) || 0);
+  const isOverdue = threshold === 0 ? diffDays > 0 : diffDays >= threshold;
   const formatted = new Date(`${dueDate}T00:00:00`).toLocaleDateString('ru-RU', {
     day: '2-digit',
     month: '2-digit',
@@ -104,7 +109,7 @@ export function PreordersPage({
 }: PreordersPageProps) {
   const { isMobile } = useResponsive();
   const { config: moduleConfig, addOption } = useModuleConfig();
-  const preordersCfg = moduleConfig.clientsPreorders;
+  const preordersCfg = moduleConfig.preorders;
   const visibleCancelReasons = useMemo(
     () => getVisibleDictionaryLabels(preordersCfg.dictionaries.cancelReasons),
     [preordersCfg.dictionaries.cancelReasons],
@@ -500,6 +505,7 @@ export function PreordersPage({
           </Box>
 
           <Group gap="xs" wrap="nowrap">
+            <SectionSettingsButton section="preorders" staff={staff} />
             <Tooltip label="Обновить очередь предзаказов">
               <ActionIcon
                 variant="default"
@@ -700,7 +706,7 @@ export function PreordersPage({
         <Stack gap="xs">
           {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
             const statusMeta = PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
-            const dueMeta = formatDueDateBadge(order.dueDate);
+            const dueMeta = formatDueDateBadge(order.dueDate, preordersCfg.logic.highlightOverdueDays);
 
             return (
               <Paper
@@ -846,7 +852,7 @@ export function PreordersPage({
               <Table.Tbody>
                 {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
                   const statusMeta = PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
-                  const dueMeta = formatDueDateBadge(order.dueDate);
+                  const dueMeta = formatDueDateBadge(order.dueDate, preordersCfg.logic.highlightOverdueDays);
 
                   return (
                     <Table.Tr
@@ -1224,7 +1230,7 @@ export function PreordersPage({
                 value={cancelReason}
                 onChange={(val) => setCancelReason(val ?? '')}
                 onCreateOption={(newReason) =>
-                  addOption('clientsPreorders', 'cancelReasons', newReason)
+                  addOption('preorders', 'cancelReasons', newReason)
                 }
                 data-testid="preorder-cancel-reason-select"
               />
@@ -1238,7 +1244,7 @@ export function PreordersPage({
                   inputPlaceholder="Своя причина…"
                   onChange={(val) => setCancelReason(val)}
                   onCreateOption={(newReason) =>
-                    addOption('clientsPreorders', 'cancelReasons', newReason)
+                    addOption('preorders', 'cancelReasons', newReason)
                   }
                   data-testid="preorder-cancel-reason-chips"
                 />

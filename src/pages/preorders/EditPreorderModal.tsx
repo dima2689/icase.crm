@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
+import { CreatableSelect, DynamicCustomFields, MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
+import { appendCustomFieldsToText, extractCustomFieldsFromText, getVisibleDictionaryLabels, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import {
   Alert,
   Badge,
@@ -120,6 +121,14 @@ export function EditPreorderModal({
   const [depositMethod, setDepositMethod] = useState<PreorderDepositMethod>('cash');
   const [dueDate, setDueDate] = useState<string>('');
   const [status, setStatus] = useState<PreorderEffectiveStatusKey>('waiting');
+  const { config: moduleConfig, addOption } = useModuleConfig();
+  const preordersCfg = moduleConfig.preorders;
+  const visibleLeadSources = useMemo(
+    () => getVisibleDictionaryLabels(preordersCfg.dictionaries.leadSources),
+    [preordersCfg.dictionaries.leadSources],
+  );
+  const [leadSource, setLeadSource] = useState('');
+  const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
   const [comment, setComment] = useState('');
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
@@ -191,7 +200,15 @@ export function EditPreorderModal({
     setDepositMethod(order.depositMethod ?? 'cash');
     setDueDate(order.dueDate ? String(order.dueDate).slice(0, 10) : '');
     setStatus(order.status);
-    setComment(parsed.cleanComment || order.comment || '');
+    const rawComm = parsed.cleanComment || order.comment || '';
+    const extracted = extractCustomFieldsFromText(rawComm, preordersCfg.customFields);
+    const srcMatch = /\[Источник:\s*([^\]]+)\]/iu.exec(extracted.cleanText);
+    const cleanWithoutSrc = srcMatch
+      ? extracted.cleanText.replace(srcMatch[0], '').replace(/\s{2,}/g, ' ').trim()
+      : extracted.cleanText;
+    setLeadSource(srcMatch ? (srcMatch[1] ?? '').trim() : '');
+    setCustomFieldValues(extracted.values);
+    setComment(cleanWithoutSrc);
     setConfirmDeleteStep(false);
     setFormError(null);
   }, [opened, order, currentStore?.id, storeOptions]);
@@ -284,7 +301,15 @@ export function EditPreorderModal({
         depositMethod,
         dueDate: dueDate.trim() || null,
         status: status === 'arrived' ? 'arrived' : 'waiting',
-        comment: comment.trim(),
+        comment: (() => {
+          const baseParts: string[] = [];
+          if (comment.trim()) baseParts.push(comment.trim());
+          if (leadSource.trim()) baseParts.push(`[Источник: ${leadSource.trim()}]`);
+          const baseStr = baseParts.join(' ');
+          return preordersCfg.toggles.showCustomFields
+            ? appendCustomFieldsToText(baseStr, preordersCfg.customFields, customFieldValues)
+            : baseStr;
+        })(),
       });
 
       notifications.show({
@@ -512,14 +537,16 @@ export function EditPreorderModal({
               }}
             />
 
-            <TextInput
-              type="date"
-              label="Ожидаемая дата"
-              size="sm"
-              disabled={isClosed}
-              value={dueDate}
-              onChange={(e) => setDueDate(e.currentTarget.value)}
-            />
+            {preordersCfg.toggles.showExpectedDate && (
+              <TextInput
+                type="date"
+                label="Ожидаемая дата"
+                size="sm"
+                disabled={isClosed}
+                value={dueDate}
+                onChange={(e) => setDueDate(e.currentTarget.value)}
+              />
+            )}
           </SimpleGrid>
 
           {/* 4. Цена и предоплата */}
@@ -538,24 +565,26 @@ export function EditPreorderModal({
               onChange={(safeVal) => setPrice(safeVal)}
             />
 
-            <MoneyInput
-              label="Предоплата (₽)"
-              size="sm"
-              min={order.depositPaid}
-              max={Math.max(price, order.depositPaid)}
-              decimalScale={0}
-              suffix=" ₽"
-              hideControls
-              disabled={isClosed}
-              description={
-                order.depositPaid > 0
-                  ? `Уже внесено: ${formatMoney(order.depositPaid)}`
-                  : 'Аванс клиента'
-              }
-              classNames={{ input: 'tabular-nums' }}
-              value={deposit}
-              onChange={(safeVal) => setDeposit(safeVal)}
-            />
+            {(preordersCfg.toggles.showPrepayment || order.depositPaid > 0) && (
+              <MoneyInput
+                label="Предоплата (₽)"
+                size="sm"
+                min={order.depositPaid}
+                max={Math.max(price, order.depositPaid)}
+                decimalScale={0}
+                suffix=" ₽"
+                hideControls
+                disabled={isClosed}
+                description={
+                  order.depositPaid > 0
+                    ? `Уже внесено: ${formatMoney(order.depositPaid)}`
+                    : 'Аванс клиента'
+                }
+                classNames={{ input: 'tabular-nums' }}
+                value={deposit}
+                onChange={(safeVal) => setDeposit(safeVal)}
+              />
+            )}
 
             <Paper
               p="xs"
@@ -601,17 +630,41 @@ export function EditPreorderModal({
             </Paper>
           )}
 
-          {/* 5. Комментарий */}
-          <Textarea
-            label="Комментарий к предзаказу"
-            placeholder="Пожелания клиента, поставщик, договорённости по срокам..."
-            size="sm"
-            minRows={2}
-            autosize
-            disabled={isClosed}
-            value={comment}
-            onChange={(e) => setComment(e.currentTarget.value)}
-          />
+          {/* 5. Источник, комментарий и доп. поля */}
+          {preordersCfg.toggles.showLeadSource && (
+            <CreatableSelect
+              size="sm"
+              label="Источник обращения"
+              clearable
+              disabled={isClosed}
+              placeholder="Авито, Сайт, ТЦ Союз…"
+              data={visibleLeadSources}
+              value={leadSource}
+              onChange={(val) => setLeadSource(val ?? '')}
+              onCreateOption={(newSrc) => addOption('preorders', 'leadSources', newSrc)}
+            />
+          )}
+
+          {preordersCfg.toggles.showSupplierNote && (
+            <Textarea
+              label="Комментарий к предзаказу"
+              placeholder="Пожелания клиента, поставщик, договорённости по срокам..."
+              size="sm"
+              minRows={2}
+              autosize
+              disabled={isClosed}
+              value={comment}
+              onChange={(e) => setComment(e.currentTarget.value)}
+            />
+          )}
+
+          {preordersCfg.toggles.showCustomFields && preordersCfg.customFields.length > 0 && !isClosed && (
+            <DynamicCustomFields
+              fields={preordersCfg.customFields}
+              values={customFieldValues}
+              onChange={setCustomFieldValues}
+            />
+          )}
 
           {/* Блок подтверждения отмены / удаления */}
           {confirmDeleteStep && !isClosed && (

@@ -42,6 +42,8 @@ import {
 import { useStockList } from '../../api/stock';
 import type { PendingPriceMonitorReceiveDraft, StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { useModuleConfig } from '../../core/config';
+import { SectionSettingsButton } from '../../core/ui';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -78,14 +80,35 @@ interface RepricePopoverProps {
   row: EnrichedMarketComparisonRow;
   canEditPrice: boolean;
   isSaving: boolean;
+  markupPresets?: Array<{ id: string; label: string; hidden?: boolean }>;
   onApplyPrice: (row: EnrichedMarketComparisonRow, newPrice: number) => Promise<void>;
   onStartReceive?: (draft: PendingPriceMonitorReceiveDraft) => void;
+}
+
+function computePresetFromLabel(bestSupplierPrice: number | null, label: string): number | null {
+  if (bestSupplierPrice == null || bestSupplierPrice <= 0) return null;
+  const pctMatch = label.match(/([+-]?\d+(?:[.,]\d+)?)\s*%/);
+  if (pctMatch) {
+    const pct = Number(pctMatch[1].replace(',', '.'));
+    if (Number.isFinite(pct)) {
+      return Math.max(100, Math.round((bestSupplierPrice * (1 + pct / 100)) / 100) * 100);
+    }
+  }
+  const rubMatch = label.replace(/\s+/g, '').match(/([+-]?\d+)(?:₽|р)/i);
+  if (rubMatch) {
+    const rub = Number(rubMatch[1]);
+    if (Number.isFinite(rub)) {
+      return Math.max(100, Math.round((bestSupplierPrice + rub) / 100) * 100);
+    }
+  }
+  return null;
 }
 
 function RepriceActionPopover({
   row,
   canEditPrice,
   isSaving,
+  markupPresets,
   onApplyPrice,
   onStartReceive,
 }: RepricePopoverProps) {
@@ -167,10 +190,7 @@ function RepriceActionPopover({
     row.minCompetitorPrice != null
       ? computePresetCompetitorMinus500(row.minCompetitorPrice)
       : null;
-  const presetCostPlus10 =
-    row.bestSupplierPrice != null
-      ? computePresetCostPlus10Pct(row.bestSupplierPrice)
-      : null;
+
 
   const numericDraft = Math.round(Number(draftPrice) || 0);
   const previewMargin =
@@ -241,25 +261,33 @@ function RepriceActionPopover({
               </Button>
             )}
 
-            {presetCostPlus10 != null && (
-              <Button
-                type="button"
-                size="compact-xs"
-                variant="light"
-                color="indigo"
-                justify="space-between"
-                fullWidth
-                disabled={isSaving}
-                rightSection={
-                  <Text component="span" size="11px" fw={700} className="tabular-nums">
-                    {formatMoney(presetCostPlus10)}
-                  </Text>
-                }
-                onClick={() => void submitPrice(presetCostPlus10)}
-              >
-                Закуп + 10%
-              </Button>
-            )}
+            {(markupPresets && markupPresets.length > 0
+              ? markupPresets.filter((p) => !p.hidden)
+              : [{ id: 'default-10', label: '+10%' }]
+            ).map((preset) => {
+              const target = computePresetFromLabel(row.bestSupplierPrice, preset.label);
+              if (target == null) return null;
+              return (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  size="compact-xs"
+                  variant="light"
+                  color="indigo"
+                  justify="space-between"
+                  fullWidth
+                  disabled={isSaving}
+                  rightSection={
+                    <Text component="span" size="11px" fw={700} className="tabular-nums">
+                      {formatMoney(target)}
+                    </Text>
+                  }
+                  onClick={() => void submitPrice(target)}
+                >
+                  Закуп {preset.label}
+                </Button>
+              );
+            })}
           </Stack>
 
           <Divider label="Или вручную" labelPosition="center" color="#E2E8F0" />
@@ -461,6 +489,8 @@ function SupplierBreakdownPopover({ row }: { row: EnrichedMarketComparisonRow })
 export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonitorPageProps) {
   const { isMobile } = useResponsive();
   const perms = usePermissions(staff);
+  const { config: moduleConfig } = useModuleConfig();
+  const priceMonitorCfg = moduleConfig.priceMonitor;
   const hasPageAccess = perms.canViewCostPrice || perms.canViewAnalytics;
   const canEditPrice = perms.canViewCostPrice || perms.canManageStock;
 
@@ -785,17 +815,23 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
     const diff = row.diffVsMinCompetitorRub;
     const isHigher = diff != null && diff > 0;
     const isLower = diff != null && diff < 0;
+    const diffPct =
+      diff != null && row.minCompetitorPrice != null && row.minCompetitorPrice > 0
+        ? (Math.abs(diff) / row.minCompetitorPrice) * 100
+        : 0;
+    const exceedsAlertPct =
+      isHigher && diffPct >= Math.max(0, priceMonitorCfg.logic.priceDiffAlertPercent);
 
     return (
       <Stack gap={3}>
         <Text size="sm" fw={700} className="tabular-nums">
           {formatMoney(row.ourPrice)}
         </Text>
-        {diff != null && (
+        {priceMonitorCfg.toggles.showCompetitorDiffBadge && diff != null && (
           <Badge
             size="xs"
             radius="sm"
-            variant="light"
+            variant={exceedsAlertPct ? 'filled' : 'light'}
             color={isHigher ? 'red' : isLower ? 'teal' : 'gray'}
             w="fit-content"
             className="tabular-nums"
@@ -900,6 +936,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
             >
               {refreshMutation.isPending ? 'Сбор прайсов…' : 'Обновить прайсы'}
             </Button>
+            <SectionSettingsButton section="priceMonitor" staff={staff} />
           </Group>
         </Group>
 
@@ -1184,6 +1221,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
                         row={row}
                         canEditPrice={canEditPrice}
                         isSaving={updatePriceMutation.isPending}
+                        markupPresets={priceMonitorCfg.dictionaries.markupPresets}
                         onApplyPrice={handleApplyNewCrmPrice}
                         onStartReceive={onStartReceiveFromMarket}
                       />
@@ -1322,6 +1360,7 @@ export function PriceMonitorPage({ staff, onStartReceiveFromMarket }: PriceMonit
                             row={row}
                             canEditPrice={canEditPrice}
                             isSaving={updatePriceMutation.isPending}
+                            markupPresets={priceMonitorCfg.dictionaries.markupPresets}
                             onApplyPrice={handleApplyNewCrmPrice}
                             onStartReceive={onStartReceiveFromMarket}
                           />

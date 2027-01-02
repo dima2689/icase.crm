@@ -65,6 +65,8 @@ import {
   type StorePoint,
 } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { useModuleConfig } from '../../core/config';
+import { SectionSettingsButton } from '../../core/ui';
 import { MessengerActionMenu } from '../../components/MessengerActionMenu';
 import { useDailyRevenuePlan } from '../../services/dailyPlanStorage';
 import { useVisibleLocations } from '../../hooks/useVisibleLocations';
@@ -186,6 +188,8 @@ export function DailySummaryPage({
   const { isMobile } = useResponsive();
   const queryClient = useQueryClient();
   const perms = usePermissions(staff);
+  const { config: moduleConfig } = useModuleConfig();
+  const summaryCfg = moduleConfig.summary;
   const { locations: visibleStores, config: locConfig, archivedIdsSet } = useVisibleLocations(stores);
   const archivedIds = locConfig.archivedIds;
 
@@ -217,19 +221,26 @@ export function DailySummaryPage({
   const sellerLockedSingleStore = perms.isBoundToAssignedPoint;
 
   // Строгий RBAC для маржи и редактирования дневного плана выручки
-  const canSeeMargin = perms.canViewCostPrice && (perms.canViewCostPrice || perms.canViewAnalytics);
+  const canSeeMargin =
+    summaryCfg.toggles.showMarginWidget &&
+    perms.canViewCostPrice &&
+    (perms.canViewCostPrice || perms.canViewAnalytics);
   const canEditDailyPlan =
     (perms.canViewCostPrice || perms.canViewAnalytics) &&
     (perms.canViewAnalytics || perms.canManageSettings);
 
-  const { planAmountRub, updatePlan } = useDailyRevenuePlan(currentStore?.id);
+  const { planAmountRub: storedPlanAmountRub, updatePlan } = useDailyRevenuePlan(currentStore?.id);
+  const planAmountRub =
+    summaryCfg.logic.dailyRevenueTarget > 0
+      ? summaryCfg.logic.dailyRevenueTarget
+      : storedPlanAmountRub;
   const { summary: drawerSummary } = useShiftCashOutSummary(currentShift, currentStore?.id);
 
   // Запросы операционных данных текущей активной точки
   const canSeeShifts = perms.canAccessSection('shifts');
   const canSeePreorders = perms.canAccessSection('preorders');
-  const canSeeRepairs = perms.canAccessSection('repairs');
-  const canSeeStock = perms.canAccessSection('stock');
+  const canSeeRepairs = perms.canAccessSection('repairs') && summaryCfg.toggles.showActiveRepairsWidget;
+  const canSeeStock = perms.canAccessSection('stock') && summaryCfg.toggles.showStockValueWidget;
 
   const todayReceiptsQuery = useReceiptsList({
     pointId: canSeeShifts ? (currentStore?.id ?? null) : null,
@@ -656,6 +667,7 @@ export function DailySummaryPage({
                   <RefreshCw size={15} />
                 </ActionIcon>
               </Tooltip>
+              <SectionSettingsButton section="summary" staff={staff} />
             </Group>
           </Group>
 
@@ -724,6 +736,7 @@ export function DailySummaryPage({
       {/* 2. ВЕРХНЯЯ ПОЛОСА KPI */}
       <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
         {/* KPI 1: Выручка сегодня + прогресс дневного плана */}
+        {summaryCfg.toggles.showRevenueWidget && (
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
           <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
             <Text
@@ -783,7 +796,10 @@ export function DailySummaryPage({
           </Group>
         </Paper>
 
+        )}
+
         {/* KPI 2: Чеки сегодня */}
+        {summaryCfg.toggles.showTopSalesWidget && (
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>
           <Group justify="space-between" align="flex-start" wrap="nowrap" gap={4} mb={4}>
             <Text
@@ -825,6 +841,8 @@ export function DailySummaryPage({
             Средний чек: <b>{formatMoney(todayKpis.averageCheckRub)}</b>
           </Text>
         </Paper>
+
+        )}
 
         {/* KPI 3: Наличные в кассе */}
         <Paper p="sm" style={{ backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0' }}>

@@ -102,11 +102,11 @@ export function CashOutModal({
   const { summary } = useShiftCashOutSummary(shift, store?.id);
   const currentCash = summary.currentCashInDrawer;
   const { config: moduleConfig, addOption } = useModuleConfig();
-  const posCfg = moduleConfig.pos;
+  const shiftsCfg = moduleConfig.shifts;
 
   const visibleExpenseCategories = useMemo(
-    () => getVisibleDictionaryLabels(posCfg.dictionaries.expenseCategories),
-    [posCfg.dictionaries.expenseCategories],
+    () => getVisibleDictionaryLabels(shiftsCfg.dictionaries.expenseCategories),
+    [shiftsCfg.dictionaries.expenseCategories],
   );
 
   const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
@@ -180,7 +180,7 @@ export function CashOutModal({
   };
 
   const handleCreateExpenseCategory = (newLabel: string) => {
-    addOption('pos', 'expenseCategories', newLabel);
+    addOption('shifts', 'expenseCategories', newLabel);
   };
 
   const onSubmit = async (values: CashOutFormValues) => {
@@ -194,8 +194,8 @@ export function CashOutModal({
       return;
     }
 
-    const finalComment = posCfg.toggles.showCustomFields
-      ? appendCustomFieldsToText(values.comment, posCfg.customFields, customFieldValues)
+    const finalComment = shiftsCfg.toggles.showCustomFields
+      ? appendCustomFieldsToText(values.comment, shiftsCfg.customFields, customFieldValues)
       : values.comment;
 
     try {
@@ -479,9 +479,9 @@ export function CashOutModal({
             />
           </Stack>
 
-          {posCfg.toggles.showCustomFields && (
+          {shiftsCfg.toggles.showCustomFields && (
             <DynamicCustomFields
-              fields={posCfg.customFields}
+              fields={shiftsCfg.customFields}
               values={customFieldValues}
               onChange={setCustomFieldValues}
             />

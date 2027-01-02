@@ -428,7 +428,7 @@ export function PosScreen({
     currentStore?.id ?? null,
   );
 
-  const requireShift = settingsQuery.data?.requireShift ?? true;
+  const requireShift = (settingsQuery.data?.requireShift ?? true) && moduleConfig.shifts.logic.blockSalesWithoutOpenShift;
 
   const {
     control,

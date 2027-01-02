@@ -10,6 +10,7 @@ import {
   openQuickPdfPreviewInPlace,
   printPdfBlobInPlace,
 } from '../../utils/directPdfPrint';
+import { loadModuleConfig } from '../../core/config/moduleConfig';
 import { PRESET_PRICE_TAG_IDS } from './presets';
 import {
   formatPriceTagInputs,
@@ -204,6 +205,11 @@ export async function printDocuments(
 
     const pdfBytes = new Uint8Array(await pdfBlob.arrayBuffer());
     const printTitle = `${templateRecord.name}${useA4Grid ? ' (сетка А4)' : ''}`;
+    const printCfg = loadModuleConfig().print;
+    if (printCfg.toggles.showPrintPreviewBeforePrint) {
+      openQuickPdfPreviewInPlace(pdfBytes, printTitle);
+      return { channel: 'iframe', pages: itemsData.length };
+    }
     await printPdfBlobInPlace(pdfBytes, printTitle);
     if (!silent && !isMobilePrintEnvironment()) {
       notifications.show({
@@ -282,12 +288,29 @@ export function resolveAutoPriceTagTemplate(
   return getDefaultPrintTemplateSync('price_tag');
 }
 
+export function resolveConfiguredDefaultTemplate(type: PrintTemplateType): PrintTemplateRecord {
+  const logic = loadModuleConfig().print.logic;
+  const preferredId =
+    type === 'label'
+      ? logic.defaultLabelTemplateId
+      : type === 'price_tag'
+        ? logic.defaultPriceTagTemplateId
+        : type === 'document'
+          ? logic.defaultA4TemplateId
+          : '';
+  if (preferredId) {
+    const found = getPrintTemplateByIdSync(preferredId);
+    if (found) return found;
+  }
+  return getDefaultPrintTemplateSync(type);
+}
+
 export async function printByTemplateType(
   type: PrintTemplateType,
   itemsData: PrintDataMap[],
   options?: { silentNotifications?: boolean },
 ): Promise<PrintDocumentsResult> {
-  const tpl = getDefaultPrintTemplateSync(type);
+  const tpl = resolveConfiguredDefaultTemplate(type);
   return printDocuments(tpl, itemsData, options);
 }
 

@@ -18,6 +18,7 @@ import { ArrowLeft, LayoutTemplate, PenTool, Printer, Settings2 } from 'lucide-r
 import { usePrintTemplates } from '../../api/printTemplates';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { RequirePermission, usePermissions } from '../../auth/permissions';
+import { SectionSettingsButton } from '../../core/ui';
 import { CrmErrorBoundary } from '../../components/CrmErrorBoundary';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { navigateBack } from '../../hooks/useUrlEntityId';
@@ -95,17 +96,20 @@ export function PrintingPage({
               </Text>
             </Box>
 
-            {onNavigateBack && (
-              <Button
-                variant="default"
-                size="sm"
-                leftSection={<ArrowLeft size={16} />}
-                onClick={handleBack}
-                data-testid="printing-back-btn"
-              >
-                Назад
-              </Button>
-            )}
+            <Group gap="xs" wrap="nowrap">
+              {onNavigateBack && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  leftSection={<ArrowLeft size={16} />}
+                  onClick={handleBack}
+                  data-testid="printing-back-btn"
+                >
+                  Назад
+                </Button>
+              )}
+              <SectionSettingsButton section="print" />
+            </Group>
           </Group>
         </Paper>
       )}

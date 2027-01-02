@@ -11,7 +11,14 @@ export type ModuleSectionKey =
   | 'repairs'
   | 'stock'
   | 'pos'
+  | 'preorders'
+  | 'shifts'
+  | 'clients'
   | 'tradeIn'
+  | 'summary'
+  | 'analytics'
+  | 'print'
+  | 'priceMonitor'
   | 'clientsPreorders';
 
 export type CustomFieldType = 'text' | 'number' | 'boolean' | 'select';
@@ -300,7 +307,12 @@ export const PosSectionConfigSchema = z.object({
 });
 export type PosSectionConfig = z.infer<typeof PosSectionConfigSchema>;
 
+export const DEFAULT_AVITO_FOOTER_TEXT =
+  'Гарантия 1 год • Перенос данных в подарок • ТЦ Союз';
+
 export const TradeInLogicSchema = z.object({
+  blockBuybackWithoutFmiOff: z.boolean().default(true),
+  avitoDefaultFooterText: z.string().default(DEFAULT_AVITO_FOOTER_TEXT),
   autoCreateStockDraft: z.boolean().default(true),
   defaultMarginPercent: z.number().min(0).max(95).default(15),
 });
@@ -308,12 +320,17 @@ export type TradeInLogicConfig = z.infer<typeof TradeInLogicSchema>;
 
 export const TradeInSectionConfigSchema = z.object({
   toggles: z.object({
+    showBatteryHealth: z.boolean().default(true),
+    showFmiWarning: z.boolean().default(true),
+    showAvitoGenerator: z.boolean().default(true),
     showDeductionsChecklist: z.boolean().default(true),
     showInspectionChecklist: z.boolean().default(true),
     showSellerPassport: z.boolean().default(true),
     showCustomFields: z.boolean().default(true),
   }),
   logic: TradeInLogicSchema.default(() => ({
+    blockBuybackWithoutFmiOff: true,
+    avitoDefaultFooterText: DEFAULT_AVITO_FOOTER_TEXT,
     autoCreateStockDraft: true,
     defaultMarginPercent: 15,
   })),
@@ -325,6 +342,148 @@ export const TradeInSectionConfigSchema = z.object({
   customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type TradeInSectionConfig = z.infer<typeof TradeInSectionConfigSchema>;
+
+export const PreordersLogicSchema = z.object({
+  requirePrepaymentOnCreate: z.boolean().default(false),
+  highlightOverdueDays: z.number().int().min(0).max(365).default(1),
+  defaultPreorderReserveDays: z.number().int().min(1).max(180).default(7),
+  requirePreorderPhone: z.boolean().default(true),
+});
+export type PreordersLogicConfig = z.infer<typeof PreordersLogicSchema>;
+
+export const PreordersSectionConfigSchema = z.object({
+  toggles: z.object({
+    showPrepayment: z.boolean().default(true),
+    showExpectedDate: z.boolean().default(true),
+    showSupplierNote: z.boolean().default(true),
+    showLeadSource: z.boolean().default(true),
+    showPreorderCancelChips: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
+  }),
+  logic: PreordersLogicSchema.default(() => ({
+    requirePrepaymentOnCreate: false,
+    highlightOverdueDays: 1,
+    defaultPreorderReserveDays: 7,
+    requirePreorderPhone: true,
+  })),
+  dictionaries: z.object({
+    leadSources: z.array(DictionaryOptionItemSchema),
+    cancelReasons: z.array(DictionaryOptionItemSchema),
+  }),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
+});
+export type PreordersSectionConfig = z.infer<typeof PreordersSectionConfigSchema>;
+
+export const ShiftsLogicSchema = z.object({
+  warnMidnightOpenShift: z.boolean().default(true),
+  blockSalesWithoutOpenShift: z.boolean().default(true),
+});
+export type ShiftsLogicConfig = z.infer<typeof ShiftsLogicSchema>;
+
+export const ShiftsSectionConfigSchema = z.object({
+  toggles: z.object({
+    showEncashmentBlock: z.boolean().default(true),
+    showExpensesBlock: z.boolean().default(true),
+    showReturnsBlock: z.boolean().default(true),
+    showCashReconciliation: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
+  }),
+  logic: ShiftsLogicSchema.default(() => ({
+    warnMidnightOpenShift: true,
+    blockSalesWithoutOpenShift: true,
+  })),
+  dictionaries: z.object({
+    expenseCategories: z.array(DictionaryOptionItemSchema),
+  }),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
+});
+export type ShiftsSectionConfig = z.infer<typeof ShiftsSectionConfigSchema>;
+
+export const ClientsLogicSchema = z.object({
+  autoApplyTagDiscount: z.boolean().default(false),
+  tagDiscounts: z.record(z.string(), z.number().min(0).max(99)).default(() => ({
+    VIP: 5,
+    'Постоянный': 3,
+    'Опт': 7,
+  })),
+});
+export type ClientsLogicConfig = z.infer<typeof ClientsLogicSchema>;
+
+export const ClientsSectionConfigSchema = z.object({
+  toggles: z.object({
+    showPurchaseHistoryCol: z.boolean().default(true),
+    showRepairsHistoryCol: z.boolean().default(true),
+    showTotalSpentCol: z.boolean().default(true),
+    showQuickMessengers: z.boolean().default(true),
+    showClientBirthdayEmail: z.boolean().default(true),
+    showClientTags: z.boolean().default(true),
+    showBlacklistSection: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
+  }),
+  logic: ClientsLogicSchema.default(() => ({
+    autoApplyTagDiscount: false,
+    tagDiscounts: { VIP: 5, 'Постоянный': 3, 'Опт': 7 },
+  })),
+  dictionaries: z.object({
+    clientTags: z.array(DictionaryOptionItemSchema),
+    leadSources: z.array(DictionaryOptionItemSchema),
+  }),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
+});
+export type ClientsSectionConfig = z.infer<typeof ClientsSectionConfigSchema>;
+
+export const SummaryAnalyticsLogicSchema = z.object({
+  defaultPeriod: z.enum(['today', '7d', '30d']).default('today'),
+  dailyRevenueTarget: z.number().min(0).max(100_000_000).default(0),
+  monthlyRevenueTarget: z.number().min(0).max(1_000_000_000).default(0),
+  deductExpensesFromNetProfit: z.boolean().default(true),
+});
+export type SummaryAnalyticsLogicConfig = z.infer<typeof SummaryAnalyticsLogicSchema>;
+
+export const SummaryAnalyticsSectionConfigSchema = z.object({
+  toggles: z.object({
+    showRevenueWidget: z.boolean().default(true),
+    showMarginWidget: z.boolean().default(true),
+    showTopSalesWidget: z.boolean().default(true),
+    showStockValueWidget: z.boolean().default(true),
+    showActiveRepairsWidget: z.boolean().default(true),
+  }),
+  logic: SummaryAnalyticsLogicSchema.default(() => ({
+    defaultPeriod: 'today' as const,
+    dailyRevenueTarget: 0,
+    monthlyRevenueTarget: 0,
+    deductExpensesFromNetProfit: true,
+  })),
+  dictionaries: z.object({}).default(() => ({})),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
+});
+export type SummaryAnalyticsSectionConfig = z.infer<typeof SummaryAnalyticsSectionConfigSchema>;
+
+export const PrintPriceMonitorLogicSchema = z.object({
+  defaultLabelTemplateId: z.string().default(''),
+  defaultPriceTagTemplateId: z.string().default(''),
+  defaultA4TemplateId: z.string().default(''),
+  priceDiffAlertPercent: z.number().min(1).max(99).default(5),
+});
+export type PrintPriceMonitorLogicConfig = z.infer<typeof PrintPriceMonitorLogicSchema>;
+
+export const PrintPriceMonitorSectionConfigSchema = z.object({
+  toggles: z.object({
+    showPrintPreviewBeforePrint: z.boolean().default(true),
+    showCompetitorDiffBadge: z.boolean().default(true),
+  }),
+  logic: PrintPriceMonitorLogicSchema.default(() => ({
+    defaultLabelTemplateId: '',
+    defaultPriceTagTemplateId: '',
+    defaultA4TemplateId: '',
+    priceDiffAlertPercent: 5,
+  })),
+  dictionaries: z.object({
+    markupPresets: z.array(DictionaryOptionItemSchema),
+  }),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
+});
+export type PrintPriceMonitorSectionConfig = z.infer<typeof PrintPriceMonitorSectionConfigSchema>;
 
 export const ClientsPreordersLogicSchema = z.object({
   defaultPreorderReserveDays: z.number().int().min(1).max(180).default(7),
@@ -357,7 +516,14 @@ export const CrmModuleConfigSchema = z.object({
   repairs: RepairsSectionConfigSchema,
   stock: StockSectionConfigSchema,
   pos: PosSectionConfigSchema,
+  preorders: PreordersSectionConfigSchema,
+  shifts: ShiftsSectionConfigSchema,
+  clients: ClientsSectionConfigSchema,
   tradeIn: TradeInSectionConfigSchema,
+  summary: SummaryAnalyticsSectionConfigSchema,
+  analytics: SummaryAnalyticsSectionConfigSchema,
+  print: PrintPriceMonitorSectionConfigSchema,
+  priceMonitor: PrintPriceMonitorSectionConfigSchema,
   clientsPreorders: ClientsPreordersSectionConfigSchema,
   updatedAt: z.string(),
 });
@@ -562,14 +728,118 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
       },
       customFields: [],
     },
+    preorders: {
+      toggles: {
+        showPrepayment: true,
+        showExpectedDate: true,
+        showSupplierNote: true,
+        showLeadSource: true,
+        showPreorderCancelChips: true,
+        showCustomFields: true,
+      },
+      logic: {
+        requirePrepaymentOnCreate: false,
+        highlightOverdueDays: 1,
+        defaultPreorderReserveDays: 7,
+        requirePreorderPhone: true,
+      },
+      dictionaries: {
+        leadSources: toOptList('plsrc', [
+          'Авито',
+          'Сайт',
+          'ТЦ Союз',
+          'Рекомендация',
+          'Магазин',
+          'Telegram',
+          'ВКонтакте',
+          '2ГИС / Карты',
+        ]),
+        cancelReasons: toOptList('pcancel', [
+          'Передумал',
+          'Долго ждать',
+          'Нашёл дешевле',
+          'Нет у поставщика',
+          'Изменилась модель / цвет',
+        ]),
+      },
+      customFields: [],
+    },
+    shifts: {
+      toggles: {
+        showEncashmentBlock: true,
+        showExpensesBlock: true,
+        showReturnsBlock: true,
+        showCashReconciliation: true,
+        showCustomFields: true,
+      },
+      logic: {
+        warnMidnightOpenShift: true,
+        blockSalesWithoutOpenShift: true,
+      },
+      dictionaries: {
+        expenseCategories: toOptList('sexp', [
+          'Аренда',
+          'Курьер',
+          'Упаковка / расходники',
+          'Хозтовары',
+          'Реклама',
+          'Прочее',
+        ]),
+      },
+      customFields: [],
+    },
+    clients: {
+      toggles: {
+        showPurchaseHistoryCol: true,
+        showRepairsHistoryCol: true,
+        showTotalSpentCol: true,
+        showQuickMessengers: true,
+        showClientBirthdayEmail: true,
+        showClientTags: true,
+        showBlacklistSection: true,
+        showCustomFields: true,
+      },
+      logic: {
+        autoApplyTagDiscount: false,
+        tagDiscounts: {
+          VIP: 5,
+          'Постоянный': 3,
+          'Опт': 7,
+        },
+      },
+      dictionaries: {
+        clientTags: toOptList('ctag', [
+          'VIP',
+          'Постоянный',
+          'Опт',
+          'Проблемный',
+        ]),
+        leadSources: toOptList('clsrc', [
+          'Авито',
+          'Сайт',
+          'ТЦ Союз',
+          'Рекомендация',
+          'Магазин',
+          'Telegram',
+          'ВКонтакте',
+          '2ГИС / Карты',
+        ]),
+      },
+      customFields: [],
+    },
     tradeIn: {
       toggles: {
+        showBatteryHealth: true,
+        showFmiWarning: true,
+        showAvitoGenerator: true,
         showDeductionsChecklist: true,
         showInspectionChecklist: true,
         showSellerPassport: true,
         showCustomFields: true,
       },
       logic: {
+        blockBuybackWithoutFmiOff: true,
+        avitoDefaultFooterText: DEFAULT_AVITO_FOOTER_TEXT,
         autoCreateStockDraft: true,
         defaultMarginPercent: 15,
       },
@@ -589,16 +859,93 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         ],
         conditionGrades: toOptList('ugrade', [
           'Идеал',
-          'Отличное',
-          'Микроцарапины',
-          'Следы эксплуатации',
+          'Хорошее',
+          'Есть следы использования',
+          'Требует ремонта',
         ]),
         kitOptions: toOptList('ukit', [
-          'Полный комплект',
-          'Коробка + кабель',
           'Только устройство',
-          'Есть чек',
-          'Защитное стекло',
+          'Коробка',
+          'Кабель',
+          'Полный комплект',
+        ]),
+      },
+      customFields: [],
+    },
+    summary: {
+      toggles: {
+        showRevenueWidget: true,
+        showMarginWidget: true,
+        showTopSalesWidget: true,
+        showStockValueWidget: true,
+        showActiveRepairsWidget: true,
+      },
+      logic: {
+        defaultPeriod: 'today',
+        dailyRevenueTarget: 0,
+        monthlyRevenueTarget: 0,
+        deductExpensesFromNetProfit: true,
+      },
+      dictionaries: {},
+      customFields: [],
+    },
+    analytics: {
+      toggles: {
+        showRevenueWidget: true,
+        showMarginWidget: true,
+        showTopSalesWidget: true,
+        showStockValueWidget: true,
+        showActiveRepairsWidget: true,
+      },
+      logic: {
+        defaultPeriod: 'today',
+        dailyRevenueTarget: 0,
+        monthlyRevenueTarget: 0,
+        deductExpensesFromNetProfit: true,
+      },
+      dictionaries: {},
+      customFields: [],
+    },
+    print: {
+      toggles: {
+        showPrintPreviewBeforePrint: true,
+        showCompetitorDiffBadge: true,
+      },
+      logic: {
+        defaultLabelTemplateId: '',
+        defaultPriceTagTemplateId: '',
+        defaultA4TemplateId: '',
+        priceDiffAlertPercent: 5,
+      },
+      dictionaries: {
+        markupPresets: toOptList('mkp', [
+          '+10%',
+          '+15%',
+          '+20%',
+          '+3000 ₽',
+          '+5000 ₽',
+        ]),
+      },
+      customFields: [],
+    },
+    priceMonitor: {
+      toggles: {
+        showPrintPreviewBeforePrint: true,
+        showCompetitorDiffBadge: true,
+      },
+      logic: {
+        defaultLabelTemplateId: '',
+        defaultPriceTagTemplateId: '',
+        defaultA4TemplateId: '',
+        priceDiffAlertPercent: 5,
+      },
+      dictionaries: {
+        markupPresets: toOptList('mkp', [
+          '+10%',
+          '+15%',
+          '+20%',
+          '+3000 ₽',
+          '+5000 ₽',
         ]),
       },
       customFields: [],
@@ -931,10 +1278,23 @@ function normalizePosLogic(raw: unknown, fallback: PosLogicConfig): PosLogicConf
   };
 }
 
+function sanitizeNoInstallmentText(raw: string): string {
+  return raw.replace(/\u0440\u0430\u0441\u0441\u0440\u043e\u0447\u043a[\u0430-\u044f\u0451]*/giu, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 function normalizeTradeInLogic(raw: unknown, fallback: TradeInLogicConfig): TradeInLogicConfig {
   if (!isPlainObj(raw)) return { ...fallback };
   const rawPct = Number(raw.defaultMarginPercent);
+  const rawFooter =
+    typeof raw.avitoDefaultFooterText === 'string'
+      ? sanitizeNoInstallmentText(raw.avitoDefaultFooterText)
+      : '';
   return {
+    blockBuybackWithoutFmiOff:
+      typeof raw.blockBuybackWithoutFmiOff === 'boolean'
+        ? raw.blockBuybackWithoutFmiOff
+        : fallback.blockBuybackWithoutFmiOff,
+    avitoDefaultFooterText: rawFooter || fallback.avitoDefaultFooterText,
     autoCreateStockDraft:
       typeof raw.autoCreateStockDraft === 'boolean'
         ? raw.autoCreateStockDraft
@@ -943,6 +1303,129 @@ function normalizeTradeInLogic(raw: unknown, fallback: TradeInLogicConfig): Trad
       Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 95
         ? Math.round(rawPct * 10) / 10
         : fallback.defaultMarginPercent,
+  };
+}
+
+function normalizePreordersLogic(
+  raw: unknown,
+  fallback: PreordersLogicConfig,
+): PreordersLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const rawOverdue = Number(raw.highlightOverdueDays);
+  const rawDays = Number(raw.defaultPreorderReserveDays);
+  return {
+    requirePrepaymentOnCreate:
+      typeof raw.requirePrepaymentOnCreate === 'boolean'
+        ? raw.requirePrepaymentOnCreate
+        : fallback.requirePrepaymentOnCreate,
+    highlightOverdueDays:
+      Number.isFinite(rawOverdue) && rawOverdue >= 0 && rawOverdue <= 365
+        ? Math.round(rawOverdue)
+        : fallback.highlightOverdueDays,
+    defaultPreorderReserveDays:
+      Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 180
+        ? Math.round(rawDays)
+        : fallback.defaultPreorderReserveDays,
+    requirePreorderPhone:
+      typeof raw.requirePreorderPhone === 'boolean'
+        ? raw.requirePreorderPhone
+        : fallback.requirePreorderPhone,
+  };
+}
+
+function normalizeShiftsLogic(raw: unknown, fallback: ShiftsLogicConfig): ShiftsLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  return {
+    warnMidnightOpenShift:
+      typeof raw.warnMidnightOpenShift === 'boolean'
+        ? raw.warnMidnightOpenShift
+        : fallback.warnMidnightOpenShift,
+    blockSalesWithoutOpenShift:
+      typeof raw.blockSalesWithoutOpenShift === 'boolean'
+        ? raw.blockSalesWithoutOpenShift
+        : fallback.blockSalesWithoutOpenShift,
+  };
+}
+
+function normalizeClientsLogic(raw: unknown, fallback: ClientsLogicConfig): ClientsLogicConfig {
+  if (!isPlainObj(raw)) {
+    return {
+      ...fallback,
+      tagDiscounts: { ...fallback.tagDiscounts },
+    };
+  }
+  const nextDiscounts: Record<string, number> = {};
+  if (isPlainObj(raw.tagDiscounts)) {
+    for (const [k, v] of Object.entries(raw.tagDiscounts)) {
+      const key = k.trim();
+      const num = Number(v);
+      if (key && Number.isFinite(num) && num >= 0 && num <= 99) {
+        nextDiscounts[key] = Math.round(num * 10) / 10;
+      }
+    }
+  } else {
+    Object.assign(nextDiscounts, fallback.tagDiscounts);
+  }
+  return {
+    autoApplyTagDiscount:
+      typeof raw.autoApplyTagDiscount === 'boolean'
+        ? raw.autoApplyTagDiscount
+        : fallback.autoApplyTagDiscount,
+    tagDiscounts: nextDiscounts,
+  };
+}
+
+function normalizeSummaryAnalyticsLogic(
+  raw: unknown,
+  fallback: SummaryAnalyticsLogicConfig,
+): SummaryAnalyticsLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const period =
+    raw.defaultPeriod === 'today' || raw.defaultPeriod === '7d' || raw.defaultPeriod === '30d'
+      ? raw.defaultPeriod
+      : fallback.defaultPeriod;
+  const daily = Number(raw.dailyRevenueTarget);
+  const monthly = Number(raw.monthlyRevenueTarget);
+  return {
+    defaultPeriod: period,
+    dailyRevenueTarget:
+      Number.isFinite(daily) && daily >= 0 && daily <= 100_000_000
+        ? Math.round(daily)
+        : fallback.dailyRevenueTarget,
+    monthlyRevenueTarget:
+      Number.isFinite(monthly) && monthly >= 0 && monthly <= 1_000_000_000
+        ? Math.round(monthly)
+        : fallback.monthlyRevenueTarget,
+    deductExpensesFromNetProfit:
+      typeof raw.deductExpensesFromNetProfit === 'boolean'
+        ? raw.deductExpensesFromNetProfit
+        : fallback.deductExpensesFromNetProfit,
+  };
+}
+
+function normalizePrintPriceMonitorLogic(
+  raw: unknown,
+  fallback: PrintPriceMonitorLogicConfig,
+): PrintPriceMonitorLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const alertPct = Number(raw.priceDiffAlertPercent);
+  return {
+    defaultLabelTemplateId:
+      typeof raw.defaultLabelTemplateId === 'string'
+        ? raw.defaultLabelTemplateId.trim()
+        : fallback.defaultLabelTemplateId,
+    defaultPriceTagTemplateId:
+      typeof raw.defaultPriceTagTemplateId === 'string'
+        ? raw.defaultPriceTagTemplateId.trim()
+        : fallback.defaultPriceTagTemplateId,
+    defaultA4TemplateId:
+      typeof raw.defaultA4TemplateId === 'string'
+        ? raw.defaultA4TemplateId.trim()
+        : fallback.defaultA4TemplateId,
+    priceDiffAlertPercent:
+      Number.isFinite(alertPct) && alertPct >= 1 && alertPct <= 99
+        ? Math.round(alertPct * 10) / 10
+        : fallback.priceDiffAlertPercent,
   };
 }
 
@@ -982,6 +1465,131 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
 
   const clp = isPlainObj(raw.clientsPreorders) ? raw.clientsPreorders : {};
   const clpDict = isPlainObj(clp.dictionaries) ? clp.dictionaries : {};
+
+  const pre = isPlainObj(raw.preorders) ? raw.preorders : {};
+  const preDict = isPlainObj(pre.dictionaries) ? pre.dictionaries : {};
+
+  const shf = isPlainObj(raw.shifts) ? raw.shifts : {};
+  const shfDict = isPlainObj(shf.dictionaries) ? shf.dictionaries : {};
+
+  const cli = isPlainObj(raw.clients) ? raw.clients : {};
+  const cliDict = isPlainObj(cli.dictionaries) ? cli.dictionaries : {};
+
+  const sumRaw = isPlainObj(raw.summary)
+    ? raw.summary
+    : isPlainObj(raw.analytics)
+      ? raw.analytics
+      : {};
+  const anaRaw = isPlainObj(raw.analytics) ? raw.analytics : sumRaw;
+
+  const prnRaw = isPlainObj(raw.print)
+    ? raw.print
+    : isPlainObj(raw.priceMonitor)
+      ? raw.priceMonitor
+      : {};
+  const prnDict = isPlainObj(prnRaw.dictionaries) ? prnRaw.dictionaries : {};
+  const pmRaw = isPlainObj(raw.priceMonitor) ? raw.priceMonitor : prnRaw;
+  const pmDict = isPlainObj(pmRaw.dictionaries) ? pmRaw.dictionaries : prnDict;
+
+  const normalizedPreorders: PreordersSectionConfig = {
+    toggles: normalizeToggles(
+      isPlainObj(pre.toggles) ? pre.toggles : clp.toggles,
+      def.preorders.toggles,
+    ),
+    logic: normalizePreordersLogic(
+      isPlainObj(pre.logic) ? pre.logic : clp.logic,
+      def.preorders.logic,
+    ),
+    dictionaries: {
+      leadSources: normalizeOptionArray(
+        preDict.leadSources ?? clpDict.leadSources,
+        def.preorders.dictionaries.leadSources,
+        'plsrc',
+      ),
+      cancelReasons: normalizeOptionArray(
+        preDict.cancelReasons ?? clpDict.cancelReasons,
+        def.preorders.dictionaries.cancelReasons,
+        'pcancel',
+      ),
+    },
+    customFields: normalizeCustomFields(pre.customFields),
+  };
+
+  const normalizedShifts: ShiftsSectionConfig = {
+    toggles: normalizeToggles(shf.toggles, def.shifts.toggles),
+    logic: normalizeShiftsLogic(shf.logic, def.shifts.logic),
+    dictionaries: {
+      expenseCategories: normalizeOptionArray(
+        shfDict.expenseCategories ?? posDict.expenseCategories,
+        def.shifts.dictionaries.expenseCategories,
+        'sexp',
+      ),
+    },
+    customFields: normalizeCustomFields(shf.customFields),
+  };
+
+  const normalizedClients: ClientsSectionConfig = {
+    toggles: normalizeToggles(
+      isPlainObj(cli.toggles) ? cli.toggles : clp.toggles,
+      def.clients.toggles,
+    ),
+    logic: normalizeClientsLogic(cli.logic, def.clients.logic),
+    dictionaries: {
+      clientTags: normalizeOptionArray(
+        cliDict.clientTags ?? clpDict.clientTags,
+        def.clients.dictionaries.clientTags,
+        'ctag',
+      ),
+      leadSources: normalizeOptionArray(
+        cliDict.leadSources ?? clpDict.leadSources,
+        def.clients.dictionaries.leadSources,
+        'clsrc',
+      ),
+    },
+    customFields: normalizeCustomFields(
+      Array.isArray(cli.customFields) ? cli.customFields : clp.customFields,
+    ),
+  };
+
+  const normalizedSummary: SummaryAnalyticsSectionConfig = {
+    toggles: normalizeToggles(sumRaw.toggles, def.summary.toggles),
+    logic: normalizeSummaryAnalyticsLogic(sumRaw.logic, def.summary.logic),
+    dictionaries: {},
+    customFields: normalizeCustomFields(sumRaw.customFields),
+  };
+
+  const normalizedAnalytics: SummaryAnalyticsSectionConfig = {
+    toggles: normalizeToggles(anaRaw.toggles, normalizedSummary.toggles),
+    logic: normalizeSummaryAnalyticsLogic(anaRaw.logic, normalizedSummary.logic),
+    dictionaries: {},
+    customFields: normalizeCustomFields(anaRaw.customFields),
+  };
+
+  const normalizedPrint: PrintPriceMonitorSectionConfig = {
+    toggles: normalizeToggles(prnRaw.toggles, def.print.toggles),
+    logic: normalizePrintPriceMonitorLogic(prnRaw.logic, def.print.logic),
+    dictionaries: {
+      markupPresets: normalizeOptionArray(
+        prnDict.markupPresets,
+        def.print.dictionaries.markupPresets,
+        'mkp',
+      ),
+    },
+    customFields: normalizeCustomFields(prnRaw.customFields),
+  };
+
+  const normalizedPriceMonitor: PrintPriceMonitorSectionConfig = {
+    toggles: normalizeToggles(pmRaw.toggles, normalizedPrint.toggles),
+    logic: normalizePrintPriceMonitorLogic(pmRaw.logic, normalizedPrint.logic),
+    dictionaries: {
+      markupPresets: normalizeOptionArray(
+        pmDict.markupPresets,
+        normalizedPrint.dictionaries.markupPresets,
+        'mkp',
+      ),
+    },
+    customFields: normalizeCustomFields(pmRaw.customFields),
+  };
 
   return {
     repairs: {
@@ -1062,6 +1670,9 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
       },
       customFields: normalizeCustomFields(pos.customFields),
     },
+    preorders: normalizedPreorders,
+    shifts: normalizedShifts,
+    clients: normalizedClients,
     tradeIn: {
       toggles: normalizeToggles(trd.toggles, def.tradeIn.toggles),
       logic: normalizeTradeInLogic(trd.logic, def.tradeIn.logic),
@@ -1084,6 +1695,10 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
       },
       customFields: normalizeCustomFields(trd.customFields),
     },
+    summary: normalizedSummary,
+    analytics: normalizedAnalytics,
+    print: normalizedPrint,
+    priceMonitor: normalizedPriceMonitor,
     clientsPreorders: {
       toggles: normalizeToggles(clp.toggles, def.clientsPreorders.toggles),
       logic: normalizeClientsPreordersLogic(clp.logic, def.clientsPreorders.logic),
@@ -1232,6 +1847,42 @@ export function mergeCrmModuleConfigs(
       },
       customFields: mergeByLabel(a.pos.customFields, b.pos.customFields),
     },
+    preorders: {
+      toggles: { ...a.preorders.toggles, ...b.preorders.toggles },
+      logic: { ...a.preorders.logic, ...b.preorders.logic },
+      dictionaries: {
+        leadSources: mergeByLabel(a.preorders.dictionaries.leadSources, b.preorders.dictionaries.leadSources),
+        cancelReasons: mergeByLabel(a.preorders.dictionaries.cancelReasons, b.preorders.dictionaries.cancelReasons),
+      },
+      customFields: mergeByLabel(a.preorders.customFields, b.preorders.customFields),
+    },
+    shifts: {
+      toggles: { ...a.shifts.toggles, ...b.shifts.toggles },
+      logic: { ...a.shifts.logic, ...b.shifts.logic },
+      dictionaries: {
+        expenseCategories: mergeByLabel(
+          a.shifts.dictionaries.expenseCategories,
+          b.shifts.dictionaries.expenseCategories,
+        ),
+      },
+      customFields: mergeByLabel(a.shifts.customFields, b.shifts.customFields),
+    },
+    clients: {
+      toggles: { ...a.clients.toggles, ...b.clients.toggles },
+      logic: {
+        ...a.clients.logic,
+        ...b.clients.logic,
+        tagDiscounts: {
+          ...a.clients.logic.tagDiscounts,
+          ...b.clients.logic.tagDiscounts,
+        },
+      },
+      dictionaries: {
+        clientTags: mergeByLabel(a.clients.dictionaries.clientTags, b.clients.dictionaries.clientTags),
+        leadSources: mergeByLabel(a.clients.dictionaries.leadSources, b.clients.dictionaries.leadSources),
+      },
+      customFields: mergeByLabel(a.clients.customFields, b.clients.customFields),
+    },
     tradeIn: {
       toggles: { ...a.tradeIn.toggles, ...b.tradeIn.toggles },
       logic: { ...a.tradeIn.logic, ...b.tradeIn.logic },
@@ -1247,6 +1898,37 @@ export function mergeCrmModuleConfigs(
         kitOptions: mergeByLabel(a.tradeIn.dictionaries.kitOptions, b.tradeIn.dictionaries.kitOptions),
       },
       customFields: mergeByLabel(a.tradeIn.customFields, b.tradeIn.customFields),
+    },
+    summary: {
+      toggles: { ...a.summary.toggles, ...b.summary.toggles },
+      logic: { ...a.summary.logic, ...b.summary.logic },
+      dictionaries: {},
+      customFields: mergeByLabel(a.summary.customFields, b.summary.customFields),
+    },
+    analytics: {
+      toggles: { ...a.analytics.toggles, ...b.analytics.toggles },
+      logic: { ...a.analytics.logic, ...b.analytics.logic },
+      dictionaries: {},
+      customFields: mergeByLabel(a.analytics.customFields, b.analytics.customFields),
+    },
+    print: {
+      toggles: { ...a.print.toggles, ...b.print.toggles },
+      logic: { ...a.print.logic, ...b.print.logic },
+      dictionaries: {
+        markupPresets: mergeByLabel(a.print.dictionaries.markupPresets, b.print.dictionaries.markupPresets),
+      },
+      customFields: mergeByLabel(a.print.customFields, b.print.customFields),
+    },
+    priceMonitor: {
+      toggles: { ...a.priceMonitor.toggles, ...b.priceMonitor.toggles },
+      logic: { ...a.priceMonitor.logic, ...b.priceMonitor.logic },
+      dictionaries: {
+        markupPresets: mergeByLabel(
+          a.priceMonitor.dictionaries.markupPresets,
+          b.priceMonitor.dictionaries.markupPresets,
+        ),
+      },
+      customFields: mergeByLabel(a.priceMonitor.customFields, b.priceMonitor.customFields),
     },
     clientsPreorders: {
       toggles: { ...a.clientsPreorders.toggles, ...b.clientsPreorders.toggles },
@@ -1328,10 +2010,18 @@ export function setModuleToggle<S extends ModuleSectionKey>(
     ...current[section],
     toggles: nextToggles as CrmModuleConfigV1[S]['toggles'],
   };
-  return saveModuleConfig({
+  const nextConfig: CrmModuleConfigV1 = {
     ...current,
     [section]: nextSection,
-  });
+  };
+  if (section === 'summary' || section === 'analytics') {
+    nextConfig.summary = { ...nextConfig.summary, toggles: nextToggles as SummaryAnalyticsSectionConfig['toggles'] };
+    nextConfig.analytics = { ...nextConfig.analytics, toggles: nextToggles as SummaryAnalyticsSectionConfig['toggles'] };
+  } else if (section === 'print' || section === 'priceMonitor') {
+    nextConfig.print = { ...nextConfig.print, toggles: nextToggles as PrintPriceMonitorSectionConfig['toggles'] };
+    nextConfig.priceMonitor = { ...nextConfig.priceMonitor, toggles: nextToggles as PrintPriceMonitorSectionConfig['toggles'] };
+  }
+  return saveModuleConfig(nextConfig);
 }
 
 export function setModuleLogic<S extends ModuleSectionKey>(
@@ -1352,13 +2042,29 @@ export function setModuleLogic<S extends ModuleSectionKey>(
       ...(patch as Partial<RepairsLogicConfig>).statusMessageTemplates,
     };
   }
-  return saveModuleConfig({
+  if (
+    section === 'clients' &&
+    isPlainObj((patch as Partial<ClientsLogicConfig>).tagDiscounts)
+  ) {
+    mergedLogic.tagDiscounts = {
+      ...(patch as Partial<ClientsLogicConfig>).tagDiscounts,
+    };
+  }
+  const nextConfig: CrmModuleConfigV1 = {
     ...current,
     [section]: {
       ...current[section],
       logic: mergedLogic as CrmModuleConfigV1[S]['logic'],
     },
-  });
+  };
+  if (section === 'summary' || section === 'analytics') {
+    nextConfig.summary = { ...nextConfig.summary, logic: mergedLogic as SummaryAnalyticsLogicConfig };
+    nextConfig.analytics = { ...nextConfig.analytics, logic: mergedLogic as SummaryAnalyticsLogicConfig };
+  } else if (section === 'print' || section === 'priceMonitor') {
+    nextConfig.print = { ...nextConfig.print, logic: mergedLogic as PrintPriceMonitorLogicConfig };
+    nextConfig.priceMonitor = { ...nextConfig.priceMonitor, logic: mergedLogic as PrintPriceMonitorLogicConfig };
+  }
+  return saveModuleConfig(nextConfig);
 }
 
 export function addModuleDictionaryItem<S extends ModuleSectionKey>(
@@ -1429,16 +2135,22 @@ export function addModuleDictionaryItem<S extends ModuleSectionKey>(
     list.push(newItem);
   }
 
-  return saveModuleConfig({
+  const nextDicts = {
+    ...sectionObj.dictionaries,
+    [dictionaryKey]: list,
+  };
+  const nextConfig: CrmModuleConfigV1 = {
     ...current,
     [section]: {
       ...sectionObj,
-      dictionaries: {
-        ...sectionObj.dictionaries,
-        [dictionaryKey]: list,
-      },
+      dictionaries: nextDicts,
     },
-  });
+  };
+  if (section === 'print' || section === 'priceMonitor') {
+    nextConfig.print = { ...nextConfig.print, dictionaries: nextDicts as PrintPriceMonitorSectionConfig['dictionaries'] };
+    nextConfig.priceMonitor = { ...nextConfig.priceMonitor, dictionaries: nextDicts as PrintPriceMonitorSectionConfig['dictionaries'] };
+  }
+  return saveModuleConfig(nextConfig);
 }
 
 export function updateModuleDictionaryItem<S extends ModuleSectionKey>(
@@ -1554,10 +2266,22 @@ export function resetModuleDictionary<S extends ModuleSectionKey>(
 export function resetModuleSection<S extends ModuleSectionKey>(section: S): CrmModuleConfigV1 {
   const current = loadModuleConfig();
   const defaults = createDefaultCrmModuleConfig();
-  return saveModuleConfig({
+  const nextConfig: CrmModuleConfigV1 = {
     ...current,
     [section]: defaults[section],
-  });
+  };
+  if (section === 'summary' || section === 'analytics') {
+    nextConfig.summary = defaults.summary;
+    nextConfig.analytics = defaults.analytics;
+  } else if (section === 'print' || section === 'priceMonitor') {
+    nextConfig.print = defaults.print;
+    nextConfig.priceMonitor = defaults.priceMonitor;
+  }
+  return saveModuleConfig(nextConfig);
+}
+
+export function resetAllModuleSections(): CrmModuleConfigV1 {
+  return saveModuleConfig(createDefaultCrmModuleConfig());
 }
 
 export function addModuleCustomField<S extends ModuleSectionKey>(
@@ -1749,6 +2473,7 @@ export interface UseModuleConfigBaseResult {
   removeOption: typeof removeModuleDictionaryItem;
   resetDictionary: typeof resetModuleDictionary;
   resetSection: typeof resetModuleSection;
+  resetAllSections: typeof resetAllModuleSections;
   addCustomField: typeof addModuleCustomField;
   updateCustomField: typeof updateModuleCustomField;
   removeCustomField: typeof removeModuleCustomField;
@@ -1805,6 +2530,7 @@ export function useModuleConfig<S extends ModuleSectionKey>(
       removeOption: removeModuleDictionaryItem,
       resetDictionary: resetModuleDictionary,
       resetSection: resetModuleSection,
+      resetAllSections: resetAllModuleSections,
       addCustomField: addModuleCustomField,
       updateCustomField: updateModuleCustomField,
       removeCustomField: removeModuleCustomField,
