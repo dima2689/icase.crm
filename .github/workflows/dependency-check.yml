@@ -21,6 +21,8 @@ jobs:
           set -euo pipefail
           node -v
           npm -v
+          for n in form-render rc-color-picker; do npm view "$n" version; done
+          npm pkg set overrides.form-render.react=16.14.0 overrides.form-render.react-dom=16.14.0
           node <<'NODE'
           const fs = require('node:fs')
           const lock = require('./package-lock.json')
@@ -33,13 +35,22 @@ jobs:
           lock.packages = packages
           fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
           NODE
-          for dir in .; do
-            (
-              cd "$dir"
-              echo "CHECK $dir"
-              npm install --package-lock-only --ignore-scripts --no-fund --no-audit
-              report
-              node <<'NODE'
+          npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+          npm ci --no-fund --ignore-scripts --no-audit
+          npm ls --all > /dev/null
+          npm audit
+          npm audit --omit=dev
+          node <<'JS'
+          const {createRequire}=require('node:module')
+          const ui = createRequire(require.resolve('@pdfme/ui'))
+          const form = createRequire(ui.resolve('form-render'))
+          const picker = createRequire(form.resolve('rc-color-picker'))
+          for (const x of ['react','react-dom']) {
+            console.log('CHECK',x,require(x).version,ui(x).version,form(x).version,picker(x).version)
+            if (ui.resolve(x)!==picker.resolve(x) || !picker(x).version.startsWith('16.')) throw Error('Unexpected picker runtime')
+          }
+          JS
+          node <<'NODE'
           const {execFileSync} = require('node:child_process')
           const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
           const next=require('./package-lock.json').packages
@@ -50,23 +61,36 @@ jobs:
             if(JSON.stringify(v)!==JSON.stringify(old[k])) console.log('PKG',scope,JSON.stringify([k,v]))
           }
           NODE
-              echo "DIFF $dir $(git hash-object package-lock.json)"
-              npm ci --no-fund --ignore-scripts
-              if [ "$dir" = . ]; then
-                npm ls --all > /dev/null && echo "CHECK tree clean"
-                npm ls react-dom react form-render --depth=3 | grep -E 'react@16|rc-color-picker|form-render' | head -15 || :
-                echo "CHECK node dependencies loaded"
-                node --input-type=module <<'JS'
-          import {createRequire} from 'node:module'
-          const require=createRequire(import.meta.url)
+          echo "DIFF . $(git hash-object package-lock.json)"
+      - name: Check existing version layout without updating package ranges
+        if: failure()
+        run: |
+          set -euo pipefail
+          git show HEAD:package.json > package.json
+          git show HEAD:package-lock.json > package-lock.json
+          node <<'NODE'
+          const fs = require('node:fs')
+          const lock = require('./package-lock.json')
+          const nested = 'node_modules/@pdfme/ui/'
+          const packages = {}
+          for (const [k,v] of Object.entries(lock.packages)) {
+            const scope = k.replace(/^node_modules\/form-render(\/|$)/, nested+'node_modules/form-render$1')
+            packages[scope] = v
+          }
+          lock.packages = packages
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
+          NODE
+          npm ci --no-fund --ignore-scripts --no-audit
+          npm ls --all > /dev/null
+          npm audit
+          npm audit --omit=dev
+          node <<'JS'
+          const {createRequire}=require('node:module')
           const ui = createRequire(require.resolve('@pdfme/ui'))
           const form = createRequire(ui.resolve('form-render'))
           const picker = createRequire(form.resolve('rc-color-picker'))
-          console.log('CHECK', ['react','react-dom'].map(x=>[require(x).version,ui(x).version,form(x).version,picker(x).version]))
+          for (const x of ['react','react-dom']) {
+            console.log('CHECK',x,require(x).version,ui(x).version,form(x).version,picker(x).version)
+            if (ui.resolve(x)!==picker.resolve(x) || !picker(x).version.startsWith('16.')) throw Error('Unexpected picker runtime')
+          }
           JS
-                npm run build
-              else
-                npm test
-              fi
-            ) || echo "CHECK failed $dir"
-          done
