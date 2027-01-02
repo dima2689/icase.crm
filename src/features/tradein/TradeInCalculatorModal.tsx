@@ -28,7 +28,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import {
   ArrowRightLeft,
@@ -319,7 +319,7 @@ export function TradeInCalculatorModal({
     reset,
     formState: { errors },
   } = useForm<TradeInCalculatorFormValues>({
-    resolver: zodResolver(TradeInCalculatorFormSchema),
+    resolver: initializedResolver(TradeInCalculatorFormSchema),
     defaultValues: {
       warehouseId: '',
       model: '',

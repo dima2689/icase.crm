@@ -24,7 +24,7 @@ import {
 } from '@mantine/core';
 import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import {
   AlertTriangle,
@@ -81,7 +81,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
     reset,
     formState: { errors },
   } = useForm<OpenShiftFormValues>({
-    resolver: zodResolver(OpenShiftSchema),
+    resolver: initializedResolver(OpenShiftSchema),
     defaultValues: { openCash: 0, note: '' },
   });
 
@@ -239,7 +239,7 @@ export function CashOperationModal({
     reset,
     formState: { errors },
   } = useForm<CashOperationFormValues>({
-    resolver: zodResolver(CashOperationSchema),
+    resolver: initializedResolver(CashOperationSchema),
     defaultValues: {
       kind: allowCashOut ? initialKind : 'in',
       amount: 0,
@@ -494,7 +494,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
     reset,
     formState: { errors },
   } = useForm<CloseShiftFormValues>({
-    resolver: zodResolver(schema),
+    resolver: initializedResolver(schema),
     defaultValues: {
       countedCash: expectedCash,
       note: '',

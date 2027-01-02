@@ -15,7 +15,7 @@ export const StaffCreateSchema = z
       .min(1, 'Укажите email для входа')
       .email('Укажите корректный email'),
     role: z.enum(['manager', 'seller', 'master', 'storekeeper'], {
-      required_error: 'Выберите роль сотрудника',
+      error: 'Выберите роль сотрудника',
     }),
     pointId: z.string().trim(),
     phone: z.string().trim().max(40, 'Слишком длинный телефон'),

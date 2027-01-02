@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import {
   ActionIcon,
   Alert,
@@ -445,7 +445,7 @@ export function CreateRepairModal({
     reset,
     formState: { errors },
   } = useForm<CreateRepairFormValues>({
-    resolver: zodResolver(CreateRepairSchema),
+    resolver: initializedResolver(CreateRepairSchema),
     defaultValues: DEFAULT_VALUES,
   });
 

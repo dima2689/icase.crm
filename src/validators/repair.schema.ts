@@ -28,7 +28,7 @@ export const CreateRepairSchema = z
       .max(1500, 'Максимум 1500 символов'),
     appearance: z.string().trim().max(1000, 'Максимум 1000 символов').default(''),
     estimate: z.coerce
-      .number({ invalid_type_error: 'Укажите ориентировочную стоимость' })
+      .number({ error: 'Укажите ориентировочную стоимость' })
       .min(0, 'Стоимость не может быть отрицательной')
       .max(99_999_999, 'Слишком большая сумма')
       .default(0),
@@ -66,12 +66,12 @@ export function createCompleteRepairSchema(params: {
   return z
     .object({
       finalPrice: z.coerce
-        .number({ invalid_type_error: 'Укажите итоговую стоимость' })
+        .number({ error: 'Укажите итоговую стоимость' })
         .min(0, 'Итоговая стоимость не может быть отрицательной')
         .max(99_999_999, 'Слишком большая сумма')
         .default(params.baseTotal),
       discount: z.coerce
-        .number({ invalid_type_error: 'Некорректная скидка' })
+        .number({ error: 'Некорректная скидка' })
         .min(0, 'Скидка не может быть отрицательной')
         .default(0),
       paymentMode: z.enum(REPAIR_PAYMENT_MODES).default('cash'),

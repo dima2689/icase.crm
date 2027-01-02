@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const width = Number(process.env.UI_WIDTH);
 const height = new Map([[1920,1080],[1366,768],[1024,768],[390,844],[360,800]]).get(width);
-if (!height || !process.env.UI_DIST || !['expected','actual'].includes(process.env.UI_PASS ?? '')) {
+if (!height || !process.env.UI_DIST || !['expected','actual','previous'].includes(process.env.UI_PASS ?? '')) {
   throw new Error('Use compare.sh with UI_WIDTH');
 }
 export default defineConfig({

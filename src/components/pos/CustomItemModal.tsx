@@ -14,7 +14,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useResponsive } from '../../hooks/useResponsive';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import { PackagePlus, Wrench } from 'lucide-react';
 import {
@@ -62,7 +62,7 @@ export function CustomItemModal({ opened, onClose, onAdd }: CustomItemModalProps
     reset,
     formState: { errors },
   } = useForm<CustomItemFormValues>({
-    resolver: zodResolver(CustomItemSchema),
+    resolver: initializedResolver(CustomItemSchema),
     defaultValues: DEFAULT_CUSTOM_ITEM,
     mode: 'onSubmit',
   });

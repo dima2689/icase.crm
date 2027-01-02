@@ -1,0 +1,37 @@
+name: Check npm dependencies
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Полное дерево и зависимости для выпуска
+        run: |
+          set -euo pipefail
+          for dir in . services/price-monitor; do
+            (
+              cd "$dir"
+              echo "Checking $dir"
+              npm ci --ignore-scripts --no-fund
+              npm ls --all > /dev/null
+              npm audit --audit-level=low
+              npm audit --omit=dev --audit-level=low
+            )
+          done
+      - name: Проверка Price Monitor после удаления инструментов сборки
+        working-directory: services/price-monitor
+        run: |
+          npm run build
+          npm prune --omit=dev --ignore-scripts
+          npm ls --all --omit=dev
+          node dist/selfTest.js

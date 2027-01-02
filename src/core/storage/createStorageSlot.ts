@@ -1,4 +1,4 @@
-import { z, type ZodType, type ZodTypeDef } from 'zod';
+import { z, type ZodType } from 'zod';
 import { safeStorageSetItem } from '../../utils/storageQuotaGuard';
 import { getCurrentTabInstanceId } from '../../utils/tabSyncChannel';
 
@@ -6,7 +6,7 @@ export type StorageBackendKind = 'local' | 'session';
 
 export interface StorageSlotConfig<T> {
   key: string;
-  schema: ZodType<T, ZodTypeDef, unknown>;
+  schema: ZodType<T>;
   fallback: T | (() => T);
   /**
    * Номер версии схемы хранения.

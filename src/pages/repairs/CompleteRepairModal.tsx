@@ -1,7 +1,7 @@
 import { repairBalance, settlementPayments, splitAmountKopeks } from '../../core/money/settlement';
 import { notifyOperationError } from '../../components/notifyOperationError';
 import { useEffect, useMemo, useState } from 'react';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Alert, Badge, Box, Button, Group, Paper, SegmentedControl, SimpleGrid, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { AlertCircle, CheckCircle2, Printer } from 'lucide-react';
@@ -69,7 +69,7 @@ export function CompleteRepairModal({
     reset,
     formState: { errors },
   } = useForm<CompleteRepairFormValues>({
-    resolver: zodResolver(schema),
+    resolver: initializedResolver(schema),
     defaultValues: {
       finalPrice: baseTotal,
       discount: 0,

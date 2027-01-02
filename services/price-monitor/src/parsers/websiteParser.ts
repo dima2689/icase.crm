@@ -1,5 +1,4 @@
-import * as cheerio from 'cheerio';
-import type { AnyNode } from 'domhandler';
+import { JSDOM } from 'jsdom';
 import {
   MAX_VALID_DEVICE_PRICE_RUB,
   MIN_VALID_DEVICE_PRICE_RUB,
@@ -98,38 +97,37 @@ function extractValidRubNumbers(rawText: string): number[] {
  * Возвращает также `oldPrice`, если в карточке присутствовала старая зачёркнутая цена.
  */
 export function extractDiscountedPriceFromCard(
-  $: cheerio.CheerioAPI,
-  cardNode: AnyNode,
+  cardNode: Element,
   identity?: Pick<NormalizedDeviceIdentity, 'category' | 'model'>,
 ): { price: number | null; oldPrice: number | null } {
-  const $card = $(cardNode).clone();
+  const card = cardNode.cloneNode(true) as Element;
   const filterNums = (nums: number[]) =>
     identity ? nums.filter((n) => isValidPriceForDevice(identity, n)) : nums;
 
-  $card
-    .find(
+  card
+    .querySelectorAll(
       '[class*="credit"], [class*="installment"], [class*="rassroch"], [class*="cashback"], [class*="bonus"]',
     )
-    .remove();
+    .forEach((el) => el.remove());
 
   // 1. Фиксируем старую (зачёркнутую) цену ДО удаления из DOM
   const oldPriceSelector =
     'del, s, strike, .old-price, .price-old, .price__old, .product-price__old, [class*="old-price"], [class*="old_price"], [class*="price-old"], [class*="crossed"], [style*="line-through"]';
   const oldPrices: number[] = [];
-  $card.find(oldPriceSelector).each((_, el) => {
-    oldPrices.push(...filterNums(extractValidRubNumbers($(el).text())));
+  card.querySelectorAll(oldPriceSelector).forEach((el) => {
+    oldPrices.push(...filterNums(extractValidRubNumbers(el.textContent ?? '')));
   });
   const oldPrice = oldPrices.length > 0 ? Math.max(...oldPrices) : null;
 
   // Жёстко удаляем все зачёркнутые / старые цены из клона карточки
-  $card.find(oldPriceSelector).remove();
+  card.querySelectorAll(oldPriceSelector).forEach((el) => el.remove());
 
   // 2. Приоритет №1: явные теги скидочной цены (<ins>, .sale-price, .new-price, .price--sale, .discount-price)
   const salePrioritySelector =
     'ins .woocommerce-Price-amount, ins, .sale-price, .price-new, .new-price, .price__new, .price--sale, .discount-price, .product-price__current, [class*="sale-price"], [class*="new-price"], [class*="current-price"]';
   const explicitSaleNumbers: number[] = [];
-  $card.find(salePrioritySelector).each((_, el) => {
-    explicitSaleNumbers.push(...filterNums(extractValidRubNumbers($(el).text())));
+  card.querySelectorAll(salePrioritySelector).forEach((el) => {
+    explicitSaleNumbers.push(...filterNums(extractValidRubNumbers(el.textContent ?? '')));
   });
   if (explicitSaleNumbers.length > 0) {
     return {
@@ -142,8 +140,8 @@ export function extractDiscountedPriceFromCard(
   const genericPriceSelector =
     '.woocommerce-Price-amount, .price, .product-price, .product-card__price, .catalog-card__price, [class*="price"]';
   const remainingPriceNumbers: number[] = [];
-  $card.find(genericPriceSelector).each((_, el) => {
-    remainingPriceNumbers.push(...filterNums(extractValidRubNumbers($(el).text())));
+  card.querySelectorAll(genericPriceSelector).forEach((el) => {
+    remainingPriceNumbers.push(...filterNums(extractValidRubNumbers(el.textContent ?? '')));
   });
   if (remainingPriceNumbers.length > 0) {
     return {
@@ -153,7 +151,7 @@ export function extractDiscountedPriceFromCard(
   }
 
   // 4. Резерв: если карточка компактная и цена записана прямо в тексте ссылки
-  const fallbackNumbers = filterNums(extractValidRubNumbers($card.text()));
+  const fallbackNumbers = filterNums(extractValidRubNumbers(card.textContent ?? ''));
   if (fallbackNumbers.length > 0) {
     return {
       price: Math.min(...fallbackNumbers),
@@ -196,13 +194,14 @@ export function parseWebsiteCatalogHtml(
   source: PriceSourceConfig,
   role: SourceRole,
 ): Array<RawParsedOffer & NormalizedDeviceIdentity> {
-  const $ = cheerio.load(html);
+  // A detached fragment has no browsing context, script execution or resource loader.
+  const document = JSDOM.fragment(html);
   const byKey = new Map<string, RawParsedOffer & NormalizedDeviceIdentity>();
   const nowIso = new Date().toISOString();
 
   // А) Извлечение из JSON-LD (Product / ItemList / AggregateOffer)
-  $('script[type="application/ld+json"]').each((_, scriptEl) => {
-    const rawJson = $(scriptEl).contents().text().trim();
+  document.querySelectorAll('script[type="application/ld+json"]').forEach((scriptEl) => {
+    const rawJson = (scriptEl.textContent ?? '').trim();
     if (!rawJson) return;
     try {
       const parsed = JSON.parse(rawJson) as unknown;
@@ -276,19 +275,17 @@ export function parseWebsiteCatalogHtml(
     '[itemtype*="schema.org/Product"]',
   ].join(', ');
 
-  $(cardSelector).each((_, cardEl) => {
-    const $card = $(cardEl);
-    const linkHref = $card.find('a[href]').first().attr('href') || '';
+  document.querySelectorAll(cardSelector).forEach((cardEl) => {
+    const linkHref = cardEl.querySelector('a[href]')?.getAttribute('href') || '';
     if (/\/used\/|\/repair\/|\/skupka/i.test(linkHref)) return;
 
     const titleText = (
-      $card
-        .find(
+      cardEl
+        .querySelector(
           '.woocommerce-loop-product__title, .wc-block-grid__product-title, .product-card__title, .product-title, .catalog-item__title, [itemprop="name"], h2, h3, h4',
         )
-        .first()
-        .text() ||
-      $card.find('a[title]').first().attr('title') ||
+        ?.textContent ||
+      cardEl.querySelector('a[title]')?.getAttribute('title') ||
       ''
     )
       .replace(/\s+/g, ' ')
@@ -298,7 +295,7 @@ export function parseWebsiteCatalogHtml(
     const identity = normalizeModelLine(titleText);
     if (!identity) return;
 
-    const { price, oldPrice } = extractDiscountedPriceFromCard($, cardEl, identity);
+    const { price, oldPrice } = extractDiscountedPriceFromCard(cardEl, identity);
     if (!price) return;
 
     let resolvedUrl = pageUrl;
@@ -324,15 +321,14 @@ export function parseWebsiteCatalogHtml(
   });
 
   // В) Текстовые строки матриц объёмов памяти на страницах моделей iphomania.com
-  $('li, p, tr, .variant-row, .model-price-row, a').each((_, rowEl) => {
-    const $el = $(rowEl);
-    if ($el.children().length > 5) return;
-    const href = $el.attr('href') || $el.find('a[href]').first().attr('href') || '';
+  document.querySelectorAll('li, p, tr, .variant-row, .model-price-row, a').forEach((rowEl) => {
+    if (rowEl.children.length > 5) return;
+    const href = rowEl.getAttribute('href') || rowEl.querySelector('a[href]')?.getAttribute('href') || '';
     if (/\/used\/|\/repair\/|\/skupka/i.test(href)) return;
 
-    const $clone = $el.clone();
-    $clone.find('del, s, strike, .old-price, .price-old, [style*="line-through"]').remove();
-    const text = $clone.text().replace(/\s+/g, ' ').trim();
+    const clone = rowEl.cloneNode(true) as Element;
+    clone.querySelectorAll('del, s, strike, .old-price, .price-old, [style*="line-through"]').forEach((el) => el.remove());
+    const text = (clone.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (text.length < 10 || text.length > 160 || !/(?:₽|руб)/i.test(text)) return;
     if (isExcludedNoiseLine(text)) return;
 

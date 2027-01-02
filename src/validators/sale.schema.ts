@@ -24,10 +24,10 @@ export const CustomItemSchema = z.object({
     .min(1, 'Укажите название услуги или товара')
     .max(160, 'Название слишком длинное (макс. 160 символов)'),
   price: z.coerce
-    .number({ invalid_type_error: 'Укажите цену' })
+    .number({ error: 'Укажите цену' })
     .min(0, 'Цена не может быть отрицательной'),
   qty: z.coerce
-    .number({ invalid_type_error: 'Укажите количество' })
+    .number({ error: 'Укажите количество' })
     .int('Количество должно быть целым числом')
     .min(1, 'Количество должно быть не меньше 1')
     .max(999, 'Максимальное количество за раз — 999'),
@@ -54,15 +54,15 @@ export const SaleLineItemSchema = z
     trackSerial: z.boolean().default(false),
     maxQty: z.number().int().min(1).default(9999),
     qty: z.coerce
-      .number({ invalid_type_error: 'Укажите количество' })
+      .number({ error: 'Укажите количество' })
       .int('Количество должно быть целым числом')
       .min(1, 'Количество должно быть не меньше 1'),
     basePrice: z.coerce.number().min(0).optional(),
     price: z.coerce
-      .number({ invalid_type_error: 'Укажите цену' })
+      .number({ error: 'Укажите цену' })
       .min(0, 'Цена позиции не может быть отрицательной'),
     discount: z.coerce
-      .number({ invalid_type_error: 'Некорректная скидка' })
+      .number({ error: 'Некорректная скидка' })
       .min(0, 'Скидка не может быть отрицательной')
       .default(0),
     discountMode: z.enum(DISCOUNT_MODES).optional().default('rub'),
@@ -136,14 +136,14 @@ export const EditCartItemSchema = z
       .min(1, 'Укажите название позиции')
       .max(160, 'Название слишком длинное (макс. 160 символов)'),
     price: z.coerce
-      .number({ invalid_type_error: 'Укажите цену' })
+      .number({ error: 'Укажите цену' })
       .min(0, 'Цена не может быть отрицательной'),
     discountMode: z.enum(DISCOUNT_MODES),
     discountValue: z.coerce
-      .number({ invalid_type_error: 'Укажите скидку' })
+      .number({ error: 'Укажите скидку' })
       .min(0, 'Скидка не может быть отрицательной'),
     qty: z.coerce
-      .number({ invalid_type_error: 'Укажите количество' })
+      .number({ error: 'Укажите количество' })
       .int('Количество должно быть целым числом')
       .min(1, 'Количество должно быть не меньше 1'),
     unitId: z.string().nullable(),

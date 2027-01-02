@@ -52,7 +52,7 @@ export const CashOutFormSchema = z
     type: z.enum(['encashment', 'expense']),
     category: z.string().trim().min(1, 'Выберите категорию расхода'),
     amount: z
-      .number({ invalid_type_error: 'Укажите сумму' })
+      .number({ error: 'Укажите сумму' })
       .positive('Сумма должна быть строго больше 0 ₽'),
     comment: z.string(),
   })

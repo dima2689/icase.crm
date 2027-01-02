@@ -28,12 +28,17 @@ jobs:
           ref: fb328539ba249086917316c01c93b76e774aec6a
           path: reference
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eb2b5ca3452f5e0c5235882704ab1838204b0915
+          path: previous
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Build isolated reference and candidate
         run: |
-          for dir in reference candidate; do
+          for dir in reference candidate previous; do
             (cd "$dir" && npm ci --ignore-scripts && ./node_modules/.bin/vite build)
           done
           cd candidate
@@ -41,6 +46,14 @@ jobs:
       - name: Compare screens
         working-directory: candidate
         run: bash tests/visual/compare.sh ../reference
+      - name: Сравнить с этапом 6 в том же Chromium
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git -C ../previous rev-parse HEAD)" = "eb2b5ca3452f5e0c5235882704ab1838204b0915"
+          mkdir ui-results/previous
+          UI_DIST="$(cd ../previous/dist && pwd)" UI_PASS=previous ./node_modules/.bin/playwright test --config tests/visual/playwright.config.ts
+          node tests/visual/previous.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

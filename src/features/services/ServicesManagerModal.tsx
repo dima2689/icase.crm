@@ -34,7 +34,7 @@ export const ServiceFormSchema = z.object({
   name: z.string().trim().min(2, 'Введите название услуги (минимум 2 символа)'),
   category: z.enum(SERVICE_CATEGORIES),
   price: z
-    .number({ invalid_type_error: 'Укажите цену услуги' })
+    .number({ error: 'Укажите цену услуги' })
     .min(0, 'Цена не может быть отрицательной (0 ₽ — подарок)'),
   costPrice: z.number().min(0, 'Себестоимость не может быть отрицательной').nullable().optional(),
   isPinned: z.boolean(),

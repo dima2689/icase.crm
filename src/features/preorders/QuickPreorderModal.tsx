@@ -20,7 +20,7 @@ import {
   useCombobox,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import {
   AlertCircle,
@@ -162,7 +162,7 @@ export function QuickPreorderModal({
     reset,
     formState: { errors },
   } = useForm<QuickPreorderFormValues>({
-    resolver: zodResolver(QuickPreorderFormSchema),
+    resolver: initializedResolver(QuickPreorderFormSchema),
     defaultValues: {
       productId: null,
       modelName: '',

@@ -23,6 +23,18 @@ if [ $CI_MODE = 0 ]; then
   "$HERE/backup.sh" "${backup_args[@]}"
 fi
 
+# Never import another release's dependencies. A source-only archive must
+# resolve its own lock before this install touches the database or live files.
+PM_DIR="$ROOT/services/price-monitor"
+if [ "$CI_MODE" = 0 ] && [ -f "$PM_DIR/dist/server.js" ]; then
+  if [ ! -f "$PM_DIR/node_modules/jsdom/package.json" ]; then
+    docker run --rm -v "$PM_DIR:/app" -w /app node:24-alpine \
+      npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  fi
+  docker run --rm --network none -v "$PM_DIR:/app:ro" -w /app node:24-alpine \
+    node -e "require('jsdom').JSDOM.fragment('<div></div>')" || die "не загружаются зависимости сервиса цен"
+fi
+
 log "конфигурация Supabase"
 "$HERE/supabase-setup.sh" "${CIF[@]}"
 
@@ -116,17 +128,6 @@ fi
 if [ $CI_MODE = 0 ]; then
   if [ -f "$ROOT/services/price-monitor/dist/server.js" ]; then
     log "сервис мониторинга цен (:4090)"
-    if [ ! -d "$ROOT/services/price-monitor/node_modules/cheerio" ]; then
-      for prev_nm in /opt/icase/releases/*/services/price-monitor/node_modules; do
-        if [ -d "$prev_nm/cheerio" ]; then
-          cp -a "$prev_nm" "$ROOT/services/price-monitor/node_modules"
-          break
-        fi
-      done
-    fi
-    if [ ! -d "$ROOT/services/price-monitor/node_modules/cheerio" ]; then
-      docker run --rm -v "$ROOT/services/price-monitor:/app" -w /app node:20-alpine npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true
-    fi
     PM_DATA="/var/lib/icase/price-monitor"
     OUT_PARENT="$(dirname "$OUT")"
     OUT_BASE="$(basename "$OUT")"
@@ -155,7 +156,7 @@ if [ $CI_MODE = 0 ]; then
       -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \
       -e PRICE_MONITOR_AUTO_REFRESH=1 \
       -e PRICE_MONITOR_REFRESH_ON_BOOT=1 \
-      node:20-alpine node --dns-result-order=ipv4first /app/dist/server.js >/dev/null 2>&1; then
+      node:24-alpine node --dns-result-order=ipv4first /app/dist/server.js >/dev/null 2>&1; then
       for net in $(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' icase-caddy 2>/dev/null || true); do
         [ "$net" = "bridge" ] || docker network connect "$net" icase-price-monitor >/dev/null 2>&1 || true
       done

@@ -20,7 +20,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { AlertCircle, BatteryCharging, Globe, Pencil, Save } from 'lucide-react';
@@ -74,7 +74,7 @@ export const EditStockItemSchema = z
     batteryHealth: z.number().min(1, 'От 1%').max(100, 'До 100%').nullable().optional(),
     comment: z.string().optional(),
     price: z
-      .number({ invalid_type_error: 'Укажите розничную цену' })
+      .number({ error: 'Укажите розничную цену' })
       .min(0, 'Цена не может быть отрицательной'),
     oldPrice: z.number().min(0, 'Старая цена не может быть отрицательной').nullable().optional(),
     cost: z.number().min(0, 'Закуп не может быть отрицательным').nullable().optional(),
@@ -220,7 +220,7 @@ export function EditStockItemModal({
     reset,
     formState: { errors },
   } = useForm<EditStockItemFormValues>({
-    resolver: zodResolver(EditStockItemSchema),
+    resolver: initializedResolver(EditStockItemSchema),
     defaultValues: {
       model: '',
       categoryId: null,

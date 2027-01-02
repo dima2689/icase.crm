@@ -101,7 +101,7 @@ const LearnedRepairTacEntrySchema: z.ZodType<LearnedRepairTacEntry> = z.object({
   updatedAt: z.string(),
 });
 
-const LearnedRepairTacMapSchema: z.ZodType<LearnedRepairTacMap, z.ZodTypeDef, unknown> = z.preprocess(
+const LearnedRepairTacMapSchema: z.ZodType<LearnedRepairTacMap> = z.preprocess(
   (raw) => coerceLearnedTacMap(raw),
   z.record(z.string(), LearnedRepairTacEntrySchema),
 );

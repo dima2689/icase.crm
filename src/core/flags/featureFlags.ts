@@ -114,7 +114,7 @@ export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
   enableExperimentalCompactPosCards: false,
 };
 
-const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknown> = z.object({
+const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState> = z.object({
   enableOperationsCenter: z.boolean().default(false),
   enableTransactionalDocuments: z.boolean().default(false),
   enableOutboxAutoReplay: z.boolean().default(true),

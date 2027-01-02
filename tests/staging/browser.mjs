@@ -61,7 +61,7 @@ export async function inspect(stage, version) {
   let step = 'startup';
   try {
     mkdirSync('stage6-results', { recursive: true });
-    const width = { before: 1366, restored: 360, rollback: 390 }[stage];
+    const width = { before: 1366, upgrade: 1366, restored: 360, rollback: 390 }[stage];
     const context = await browser.newContext({
       viewport: { width, height: 900 }, serviceWorkers: 'block', locale: 'ru-RU', timezoneId: 'Europe/Moscow',
     });
