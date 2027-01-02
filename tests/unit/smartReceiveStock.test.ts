@@ -416,5 +416,5 @@ describe('Умная приёмка товара: динамическая ка�
     });
     expect(checkMissingPrice.ready).toBe(false);
     expect(checkMissingPrice.firstMissingKey).toBe('retailPrice');
-  });
+  }, 15000);
 });

@@ -598,7 +598,7 @@ Deno.serve(async (req) => {
           status: "OK",
           details: `Успешно (${testUrl}${res.wcVersion ? `, WC ${res.wcVersion}` : ""})`,
         });
-        return json({ ok: true, ...res });
+        return json(res);
       } catch (err) {
         const errMsg = String((err as Error)?.message ?? err);
         await appendLog({

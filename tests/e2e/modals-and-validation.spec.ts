@@ -677,7 +677,9 @@ test.describe('Модальные окна, правые шторки и вал�
     await expect(serialModal).toBeHidden();
 
     await page.getByLabel('Открыть калькулятор Trade-In').click();
-    const tradeInDialog = page.getByRole('dialog').last();
+    const tradeInDialog = page.getByRole('dialog').filter({
+      has: page.getByTestId('tradein-imei-input'),
+    });
     await expect(tradeInDialog).toBeVisible();
 
     // Вводим валидный по Луну 15-значный IMEI, модель, память, дефект в чек-листе и сумму выкупа 42 000 ₽
@@ -725,6 +727,13 @@ test.describe('Модальные окна, правые шторки и вал�
 
     // Проверяем уведомление с кнопкой «Печать Акта выкупа (PDF)»
     await expect(page.getByTestId('toast-print-buyout-act-btn')).toBeVisible();
+
+    // При включённом предпросмотре расчёт доступен после закрытия акта выкупа.
+    const preview = page.getByRole('dialog', { name: /Акт выкупа.*Trade-In/i });
+    await expect(preview).toBeVisible({ timeout: 15000 });
+    await expect(preview.getByRole('button', { name: 'Скачать PDF' })).toBeVisible();
+    await preview.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await expect(preview).toBeHidden();
 
     // В корзине POS сумма выкупа (42 000 ₽) превышает цену адаптера (2 490 ₽) -> итог к оплате 0 ₽ (не уходит в минус!)
     const posSummaryRow = page.getByTestId('pos-tradein-summary-row');

@@ -1,0 +1,50 @@
+name: iCase UI style
+on:
+  workflow_call:
+  push:
+    branches: ['codex/phase-0-ui-freeze-fb32853']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: UI / ${{ matrix.width }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [1920, 1366, 1024, 390, 360]
+    env:
+      TZ: Europe/Moscow
+      VITE_APP_VERSION: ui-reference
+      UI_WIDTH: ${{ matrix.width }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fb328539ba249086917316c01c93b76e774aec6a
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build isolated reference and candidate
+        run: |
+          for dir in reference candidate; do
+            (cd "$dir" && npm ci --ignore-scripts && ./node_modules/.bin/vite build)
+          done
+          cd candidate
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Compare screens
+        working-directory: candidate
+        run: bash tests/visual/compare.sh ../reference
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.width }}
+          path: candidate/ui-results/
+          if-no-files-found: error
+          retention-days: 30

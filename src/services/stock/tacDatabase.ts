@@ -760,14 +760,23 @@ export function extractColorFromText(rawText: string | null | undefined): string
   return '';
 }
 
+// Компилируем один раз на модуль. Проверка без g не хранит позицию между карточками.
+const HAS_KNOWN_COLOR = new RegExp(
+  KNOWN_COLOR_PATTERNS.map(({ pattern }) => pattern.source).join('|'),
+  'iu',
+);
+const COLOR_REMOVAL_PATTERNS = KNOWN_COLOR_PATTERNS.map(({ pattern }) =>
+  new RegExp(pattern.source, pattern.global ? pattern.flags : pattern.flags + 'g'),
+);
+
 export function stripRecognizedColorsFromText(rawText: string | null | undefined): string {
   let text = String(rawText ?? '').trim();
   if (!text) return '';
-  for (const entry of KNOWN_COLOR_PATTERNS) {
-    const flags = entry.pattern.flags.includes('g')
-      ? entry.pattern.flags
-      : `${entry.pattern.flags}g`;
-    text = text.replace(new RegExp(entry.pattern.source, flags), ' ');
+  if (HAS_KNOWN_COLOR.test(text)) {
+    // Сохраняем приоритет составных цветов и последовательность замен.
+    for (const pattern of COLOR_REMOVAL_PATTERNS) {
+      text = text.replace(pattern, ' ');
+    }
   }
   return text.replace(/\s+/g, ' ').trim();
 }

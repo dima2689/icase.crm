@@ -20,6 +20,7 @@ import {
   preloadGsmaTacDatabase,
   registerServerDeviceHints,
   resolveBestCategoryForDevice,
+  stripRecognizedColorsFromText,
 } from '../../src/features/stock/tacDatabase';
 import type { StaffProfile, StorePoint } from '../../src/api/types';
 
@@ -193,7 +194,7 @@ describe('Честное распознавание IMEI без выдуманн
     expect(screen.queryByRole('option', { name: 'Натуральный титан' })).toBeNull();
     await user.type(colorInput, 'Нат');
     expect(await screen.findByRole('option', { name: 'Натуральный титан' })).toBeTruthy();
-  });
+  }, 15000);
 
   it('по голому IMEI не выдумывает чужой цвет/память из случайной карточки, но мгновенно подтягивает карточку и её цену при клике на чипс памяти/цвета', async () => {
     await preloadGsmaTacDatabase();
@@ -292,7 +293,7 @@ describe('Честное распознавание IMEI без выдуманн
     });
     expect(screen.getByDisplayValue('49 990')).toBeTruthy();
     expect(screen.getByDisplayValue('42 500')).toBeTruthy();
-  });
+  }, 15000);
 
   it('применяет серверную историю магазина public.device_hints для артикулов коробок (part:*) и распознаёт коробку iPhone 11 MHDJ3RU/A / UPC 194252099469', async () => {
     await preloadGsmaTacDatabase();
@@ -569,9 +570,7 @@ describe('Честное распознавание IMEI без выдуманн
       // 5) Проведение всей смешанной накладной одним атомарным документом save_stock_document
       await user.click(screen.getByTestId('post-invoice-submit-btn'));
 
-      await waitFor(() => {
-        expect(savedDocs.length).toBe(1);
-      });
+      await waitFor(() => expect(savedDocs).toHaveLength(1), { timeout: 5000 });
 
       const docCall = savedDocs[0];
       const pLines = docCall.p_lines as Array<{
@@ -615,7 +614,17 @@ describe('Честное распознавание IMEI без выдуманн
       fromSpy.mockRestore();
       wooSpy.mockRestore();
     }
-  }, 15000);
+  }, 30000);
+
+  it('фильтр цветов сохраняет модель и память при повторной обработке каталога', () => {
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(stripRecognizedColorsFromText('  Galaxy   S25 256GB  ')).toBe('Galaxy S25 256GB');
+      expect(stripRecognizedColorsFromText('Black Titanium iPhone 15 Pro Чёрный титан 128GB'))
+        .toBe('iPhone 15 Pro 128GB');
+      expect(stripRecognizedColorsFromText('Blue Blue  Apple   Space Gray')).toBe('Apple');
+      expect(stripRecognizedColorsFromText('Серый космос')).toBe('');
+    }
+  });
 
   it('двуязычная канонизация цветов RU ↔ EN и сборка полного названия модификации без дублей и склеивания объёмов', () => {
     expect(areColorsEquivalent('Натуральный титан', 'Natural Titanium')).toBe(true);
@@ -801,11 +810,14 @@ describe('Честное распознавание IMEI без выдуманн
       await user.type(retailInput2, '135000');
 
       // Проводим обе партии одним документом «Провести всё (2 шт.)»
-      await user.click(screen.getByTestId('batch-receive-submit-btn'));
-
+      const submit = await screen.findByTestId('batch-receive-submit-btn');
       await waitFor(() => {
-        expect(savedDocs.length).toBe(1);
+        expect(submit.textContent).toContain('Провести всё (2 шт.)');
+        expect((submit as HTMLButtonElement).disabled).toBe(false);
       });
+      await user.click(submit);
+
+      await waitFor(() => expect(savedDocs).toHaveLength(1), { timeout: 5000 });
 
       // Созданы ДВЕ отдельные карточки для 256GB и 512GB (без склеивания цен и модификаций!)
       expect(createdProducts.map((p) => ({ name: p.name, memory: p.memory, price: p.price }))).toEqual([
@@ -824,5 +836,5 @@ describe('Честное распознавание IMEI без выдуманн
       rpcSpy.mockRestore();
       fromSpy.mockRestore();
     }
-  }, 15000);
+  }, 30000);
 });

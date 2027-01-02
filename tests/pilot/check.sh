@@ -57,6 +57,10 @@ test "$(sql restored -c "select count(*) from customers where name='QA before mi
 sql postgres -c "create database drift0043 template restored"
 sql postgres -c "alter database drift0043 set search_path=public,extensions"
 sql restored -f - < db/tests/fingerprint.sql > "$scratch/expected-sale"
+# Reapplying the forward repair must preserve all policies and the schema.
+sql restored -1 -f - < db/migrations/0079_restore_repair_services_staff_read.sql
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-policy-replay"
+cmp "$scratch/expected-sale" "$scratch/after-policy-replay"
 sql drift0043 -f - <<'SQL'
 drop function public.create_sale(uuid,uuid,jsonb,jsonb,numeric,text,numeric,text,sale_channel);
 create function public.create_sale(p_wh uuid,p_customer uuid,p_items jsonb,p_payments jsonb,
@@ -82,7 +86,8 @@ for db in tenant_a tenant_b raceqa exchangeqa; do
 done
 
 sed 's/^rollback;$/commit;/' db/tests/single_shop.sql | sql exchangeqa -f - > "$scratch/checkout"
-node tests/pilot/shop-exchange.mjs "$cid"
+# Node 24 strip-only mode cannot load the TypeScript parameter properties of WooSyncService.
+node --experimental-transform-types tests/pilot/shop-exchange.mjs "$cid"
 
 # Competing first logins. Await a real in-flight transaction instead of relying on sleep order.
 sql raceqa -c "insert into auth.users(id) values ('bad50000-0000-4000-8000-000000000001'),('bad50000-0000-4000-8000-000000000002')"

@@ -840,34 +840,11 @@ const BUCKET_FUSE_OPTIONS = {
 
 const crmCatalogIndexCache = new WeakMap<StockListResponse, IndexedCrmMarketCatalog>();
 
+// Один проход по названию. Границы слов отделяют, например, Pro от ProMax.
+const CRITICAL_MODEL_TOKEN = /\b(?:1[12345678]e?|s2[23456]|a[235][456]|fold[34567]?|flip[34567]?|buds[234]?|fe|se|pro|max|plus|ultra|air|mini|anc|m[123456]|hs0[589]|hd[01][56789]|ht01)\b/g;
+
 function extractCriticalModelTokens(cleanLabel: string): string[] {
-  const critical: string[] = [];
-  const patterns = [
-    /\b1[12345678]e?\b/g,
-    /\bs2[23456]\b/g,
-    /\ba[235][456]\b/g,
-    /\bfold[34567]?\b/g,
-    /\bflip[34567]?\b/g,
-    /\bbuds[234]?\b/g,
-    /\bfe\b/g,
-    /\bse\b/g,
-    /\bpro\b/g,
-    /\bmax\b/g,
-    /\bplus\b/g,
-    /\bultra\b/g,
-    /\bair\b/g,
-    /\bmini\b/g,
-    /\banc\b/g,
-    /\bm[123456]\b/g,
-    /\bhs0[589]\b/g,
-    /\bhd[01][56789]\b/g,
-    /\bht01\b/g,
-  ];
-  for (const rx of patterns) {
-    const found = cleanLabel.match(rx);
-    if (found) critical.push(...found);
-  }
-  return Array.from(new Set(critical)).sort();
+  return Array.from(new Set(cleanLabel.match(CRITICAL_MODEL_TOKEN) ?? [])).sort();
 }
 
 function getOrBuildCrmMarketIndex(stockData: StockListResponse): IndexedCrmMarketCatalog {

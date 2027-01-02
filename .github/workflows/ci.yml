@@ -10,6 +10,9 @@ concurrency:
 permissions: { contents: read }
 
 jobs:
+  visual:
+    uses: ./.github/workflows/ui-freeze.yml
+
   lint:
     name: Сборка, типы, Unit-тесты и безопасность
     runs-on: ubuntu-24.04
@@ -27,9 +30,8 @@ jobs:
       - name: CRM Frontend (TypeScript, Vite сборка и Vitest Unit-тесты)
         run: |
           npm ci
-          npm run typecheck
+          npm run verify
           npm run test:unit
-          npm run build
       - name: Price Monitor (сборка и self-test парсеров)
         run: |
           npm --prefix services/price-monitor ci
@@ -40,17 +42,18 @@ jobs:
       - name: Shell-скрипты (shellcheck)
         run: shellcheck -S warning -x deploy/*.sh deploy/icase-release db/tests/compare.sh tests/smoke.sh tests/ci-run.sh tests/pilot/check.sh tests/pilot/auth.sh
       - uses: denoland/setup-deno@v2
-        with: { deno-version: v2.x }
+        with: { deno-version: v2.9.10 }
       - name: Edge-функции (типы и тесты без сети)
         run: |
-          deno check supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts supabase/functions/market-refresh/index.ts
-          deno run supabase/functions/tests/staff_admin_test.ts
-          deno run supabase/functions/tests/moysklad_test.ts
-          deno run supabase/functions/tests/site_link_test.ts
-          deno run supabase/functions/tests/bot_api_test.ts
-          deno run supabase/functions/tests/market_refresh_test.ts
-          deno run supabase/functions/tests/site_provider_test.ts
-          deno run supabase/functions/tests/site_exchange_test.ts
+          # Resolve npm: imports in Deno's global cache, independently of the React node_modules.
+          deno check --node-modules-dir=none supabase/functions/site-api/index.ts supabase/functions/site-sync/index.ts supabase/functions/staff-admin/index.ts supabase/functions/evotor/index.ts supabase/functions/moysklad/index.ts supabase/functions/bot-api/index.ts supabase/functions/market-refresh/index.ts
+          deno run --node-modules-dir=none supabase/functions/tests/staff_admin_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/moysklad_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/site_link_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/bot_api_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/market_refresh_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/site_provider_test.ts
+          deno run --node-modules-dir=none supabase/functions/tests/site_exchange_test.ts
       - name: Caddyfile (свой HTTPS и режим за Caddy сервера)
         run: |
           for s in https http; do
@@ -209,9 +212,14 @@ jobs:
           PY
           sudo install -d -m 700 /etc/icase && sudo install -m 600 /tmp/icase.env /etc/icase/icase.env
       - name: install.sh (как на новом VPS)
-        run: tests/ci-run.sh install sudo bash deploy/install.sh "$(cat ~/.ssh/id_deploy.pub)"
+        # Use the same Docker mirror as the other CI jobs on the temporary runner.
+        run: tests/ci-run.sh install sudo env DOCKER_MIRRORS='["https://mirror.gcr.io"]' bash deploy/install.sh "$(cat ~/.ssh/id_deploy.pub)"
       - name: S3 для бэкапов (rclone serve s3)
         run: |
+          for delay in 2 5 10; do
+            docker pull rclone/rclone:1.71 && break
+            sleep "$delay"
+          done
           tests/ci-run.sh s3 docker run -d --restart unless-stopped --name ci-s3 -p 127.0.0.1:9100:8080 rclone/rclone:1.71 serve s3 --addr :8080 --auth-key "$S3_KEY,$S3_SECRET" /data
           for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:9100/ && break; sleep 1; done
           RCLONE_CONFIG_M_TYPE=s3 RCLONE_CONFIG_M_PROVIDER=Other RCLONE_CONFIG_M_ENDPOINT=http://127.0.0.1:9100 RCLONE_CONFIG_M_ACCESS_KEY_ID=$S3_KEY RCLONE_CONFIG_M_SECRET_ACCESS_KEY=$S3_SECRET rclone mkdir m:icase-backups

@@ -504,7 +504,7 @@ export function PreordersPage({
             </Text>
           </Box>
 
-          <Group gap="xs" wrap="nowrap">
+          <Group gap="xs" wrap="wrap">
             <SectionSettingsButton section="preorders" staff={staff} />
             <Tooltip label="Обновить очередь предзаказов">
               <ActionIcon

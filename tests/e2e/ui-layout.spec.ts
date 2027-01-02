@@ -81,6 +81,38 @@ async function assertButtonsInsideViewport(
   }
 }
 
+for (const width of [360, 375, 390]) {
+  test(`Касса и склад на ${width}px — доступны поиск, быстрые действия и настройки`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await setupMockCrm(page, { role: 'owner' });
+    for (const section of ['pos', 'stock'] as const) {
+      await gotoCrmRoute(page, `/${section}`);
+      const settings = page.getByTestId(`section-settings-btn-${section}`);
+      await expect(settings).toBeInViewport({ ratio: 1 });
+      if (section === 'pos') {
+        const tools = page.getByTestId('pos-catalog-top-toolbar');
+        const search = tools.getByRole('textbox');
+        await expect(search).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => search.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
+        const actions = tools.getByRole('button');
+        await expect(actions).toHaveCount(5);
+        for (const action of await actions.all()) {
+          await expect(action).toBeInViewport({ ratio: 1 });
+        }
+        await expect(tools.getByTestId('pos-open-quick-receive-btn')).toBeEnabled();
+      }
+
+      await settings.click();
+      const title = section === 'pos' ? 'Касса' : 'Склад и Приёмка';
+      const drawerTitle = page.getByText(`Настройки раздела «${title}»`, { exact: true });
+      await expect(drawerTitle).toBeVisible();
+      await page.getByTestId('section-settings-done-btn').click();
+      await expect(drawerTitle).toBeHidden();
+      await assertNoHorizontalOverflow(page, `${section} ${width}px`);
+    }
+  });
+}
+
 test.describe('UI/UX, геометрия вёрстки, дизайн-система и консоль (1440×900, 1280×800 и 375×812)', () => {
   test('Десктоп 1280×800 и 1440×900: ноль ошибок консоли и 404, ноль горизонтального скролла, ровные тулбары (<= 4px), единый стиль карточек и видимые футеры модалок', async ({
     page,
