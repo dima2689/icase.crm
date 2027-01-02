@@ -29,6 +29,7 @@ import {
   Collapse,
   Group,
   Kbd,
+  Menu,
   NumberInput,
   Paper,
   SegmentedControl,
@@ -2692,13 +2693,18 @@ export function PosScreen({
               </Tooltip>
             )}
             {posCfg.toggles.showArbitraryItemBtn && (
-            <Tooltip label="Добавить услугу или товар без склада">
+            <Tooltip
+              multiline
+              w={240}
+              withArrow
+              label="Произвольная позиция: добавить разовую услугу или товар сразу в чек без карточки склада"
+            >
               <ActionIcon
                 type="button"
                 variant="light"
                 color="grape"
                 size="sm"
-                aria-label="Добавить произвольную позицию"
+                aria-label="Произвольная позиция — добавить разовую услугу или свой товар в чек"
                 onClick={() => setCustomItemModalOpen(true)}
               >
                 <Plus size={14} />
@@ -3705,11 +3711,16 @@ export function PosScreen({
                 </Alert>
               )}
 
-              <Group gap={8} align="center" wrap="wrap" data-testid="pos-catalog-top-toolbar">
+              <Group
+                gap={6}
+                align="center"
+                wrap="nowrap"
+                data-testid="pos-catalog-top-toolbar"
+              >
                 <TextInput
                   ref={searchInputRef}
                   className="crm-stock-search-input"
-                  style={{ flex: '1 1 220px', minWidth: 180 }}
+                  style={{ flex: 1, minWidth: 0 }}
                   size="sm"
                   placeholder="Модель, штрихкод или IMEI…"
                   leftSection={<Search size={16} color="#2563EB" />}
@@ -3734,7 +3745,17 @@ export function PosScreen({
                         </ActionIcon>
                       )}
                       <Box visibleFrom="md">
-                        <Kbd size="xs">F2</Kbd>
+                        <Tooltip
+                          multiline
+                          w={260}
+                          withArrow
+                          openDelay={250}
+                          label="Нажмите F2 или сканируйте штрихкод / IMEI. Если модели нет на точке, поиск предложит принять её сразу в чек."
+                        >
+                          <Box component="span" style={{ cursor: 'help' }}>
+                            <Kbd size="xs">F2</Kbd>
+                          </Box>
+                        </Tooltip>
                       </Box>
                     </Group>
                   }
@@ -3754,15 +3775,21 @@ export function PosScreen({
                   }}
                 />
 
-                {canReceiveStock && (
-                  <Tooltip label="Быстро принять телефон или товар на склад кассы и сразу продать">
+                {canReceiveStock ? (
+                  <Tooltip
+                    multiline
+                    w={275}
+                    withArrow
+                    openDelay={250}
+                    label="Оприходовать новый или Б/У товар на склад точки по IMEI и сразу добавить в текущий чек"
+                  >
                     <Button
                       type="button"
                       variant="light"
                       color="teal"
                       size="sm"
                       h={36}
-                      px={{ base: 10, sm: 12 }}
+                      px={{ base: 9, sm: 12 }}
                       style={{ flexShrink: 0 }}
                       data-testid="pos-open-quick-receive-btn"
                       leftSection={<PackagePlus size={15} />}
@@ -3780,96 +3807,208 @@ export function PosScreen({
                       </Box>
                     </Button>
                   </Tooltip>
+                ) : (
+                  posCfg.toggles.showArbitraryItemBtn && (
+                    <Tooltip
+                      multiline
+                      w={250}
+                      withArrow
+                      openDelay={250}
+                      label="Пробить разовую услугу или аксессуар сразу в чек без карточки склада"
+                    >
+                      <Button
+                        type="button"
+                        variant="light"
+                        color="grape"
+                        size="sm"
+                        h={36}
+                        px={{ base: 9, sm: 12 }}
+                        style={{ flexShrink: 0 }}
+                        data-testid="pos-primary-arbitrary-btn"
+                        leftSection={<Plus size={15} />}
+                        onClick={() => setCustomItemModalOpen(true)}
+                      >
+                        <Box component="span" visibleFrom="sm">
+                          + Своя позиция
+                        </Box>
+                        <Box component="span" hiddenFrom="sm">
+                          + В чек
+                        </Box>
+                      </Button>
+                    </Tooltip>
+                  )
                 )}
 
-                {posCfg.toggles.showPreorderBtn && (
-                <Tooltip
-                  label={
-                    readyPreordersCount > 0
-                      ? `Оформить предзаказ (готовых к выдаче на точке: ${readyPreordersCount})`
-                      : 'Быстрое оформление предзаказа в 2 клика'
-                  }
+                <Menu
+                  shadow="lg"
+                  width={332}
+                  radius="md"
+                  position="bottom-end"
+                  withinPortal
                 >
-                  <Button
-                    type="button"
-                    variant="light"
-                    color="blue"
-                    size="sm"
-                    h={36}
-                    px={{ base: 10, sm: 12 }}
-                    style={{ flexShrink: 0 }}
-                    leftSection={<CalendarCheck size={15} />}
-                    rightSection={
-                      readyPreordersCount > 0 ? (
-                        <Badge
-                          size="xs"
-                          color="teal"
-                          variant="filled"
-                          circle
-                          className="tabular-nums"
-                          onClick={(e) => {
-                            if (onNavigateToPreorders) {
-                              e.stopPropagation();
-                              onNavigateToPreorders();
+                  <Menu.Target>
+                    <Tooltip
+                      label="Быстрые операции кассы с подсказками: разовая позиция, предзаказ, обновление витрины"
+                      openDelay={300}
+                      withArrow
+                    >
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        h={36}
+                        px={{ base: 8, sm: 11 }}
+                        style={{ flexShrink: 0 }}
+                        data-testid="pos-quick-actions-menu-btn"
+                        rightSection={
+                          <Group gap={4} wrap="nowrap">
+                            {readyPreordersCount > 0 && (
+                              <Badge
+                                size="xs"
+                                color="teal"
+                                variant="filled"
+                                circle
+                                className="tabular-nums"
+                              >
+                                {readyPreordersCount}
+                              </Badge>
+                            )}
+                            <ChevronDown size={14} color="#64748B" />
+                          </Group>
+                        }
+                      >
+                        <Box component="span" visibleFrom="sm">
+                          Операции
+                        </Box>
+                        <Box component="span" hiddenFrom="sm">
+                          Ещё
+                        </Box>
+                      </Button>
+                    </Tooltip>
+                  </Menu.Target>
+
+                  <Menu.Dropdown data-testid="pos-quick-actions-dropdown">
+                    {(posCfg.toggles.showArbitraryItemBtn || posCfg.toggles.showPreorderBtn) && (
+                      <>
+                        <Menu.Label>Оформление без остатка на витрине</Menu.Label>
+
+                        {posCfg.toggles.showArbitraryItemBtn && (
+                          <Menu.Item
+                            leftSection={<Plus size={16} color="#9333EA" />}
+                            data-testid="pos-menu-arbitrary-item"
+                            onClick={() => setCustomItemModalOpen(true)}
+                          >
+                            <Text size="xs" fw={600} c="dark">
+                              Разовая услуга или свой товар
+                            </Text>
+                            <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                              Поклейка, чистка, доставка или мелочь сразу в чек без склада
+                            </Text>
+                          </Menu.Item>
+                        )}
+
+                        {posCfg.toggles.showPreorderBtn && (
+                          <Menu.Item
+                            leftSection={<CalendarCheck size={16} color="#2563EB" />}
+                            rightSection={
+                              readyPreordersCount > 0 ? (
+                                <Badge
+                                  size="xs"
+                                  color="teal"
+                                  variant="light"
+                                  className="tabular-nums"
+                                >
+                                  Готово: {readyPreordersCount}
+                                </Badge>
+                              ) : undefined
                             }
-                          }}
-                        >
-                          {readyPreordersCount}
-                        </Badge>
-                      ) : undefined
-                    }
-                    onClick={() =>
-                      openQuickPreorderModal({
-                        query: searchQuery.trim() || undefined,
-                      })
-                    }
-                  >
-                    <Box component="span" visibleFrom="sm">
-                      + Предзаказ
-                    </Box>
-                    <Box component="span" hiddenFrom="sm">
-                      + ПЗ
-                    </Box>
-                  </Button>
-                </Tooltip>
-                )}
+                            data-testid="pos-menu-preorder"
+                            onClick={() =>
+                              openQuickPreorderModal({
+                                query: searchQuery.trim() || undefined,
+                              })
+                            }
+                          >
+                            <Text size="xs" fw={600} c="dark">
+                              Оформить предзаказ клиенту
+                            </Text>
+                            <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                              Забронировать модель под заказ и принять предоплату
+                            </Text>
+                          </Menu.Item>
+                        )}
 
-                {posCfg.toggles.showArbitraryItemBtn && (
-                <Button
-                  type="button"
-                  variant="light"
-                  color="grape"
-                  size="sm"
-                  h={36}
-                  px={{ base: 10, sm: 12 }}
-                  style={{ flexShrink: 0 }}
-                  leftSection={<Plus size={15} />}
-                  onClick={() => setCustomItemModalOpen(true)}
-                >
-                  <Box component="span" visibleFrom="sm">
-                    Произвольная позиция
-                  </Box>
-                  <Box component="span" hiddenFrom="sm">
-                    Услуга
-                  </Box>
-                </Button>
-                )}
+                        {readyPreordersCount > 0 && onNavigateToPreorders && (
+                          <Menu.Item
+                            leftSection={<PackageOpen size={16} color="#0D9488" />}
+                            data-testid="pos-menu-ready-preorders"
+                            onClick={() => onNavigateToPreorders()}
+                          >
+                            <Text size="xs" fw={600} c="teal.8" className="tabular-nums">
+                              Выдать готовые предзаказы ({readyPreordersCount})
+                            </Text>
+                            <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                              Открыть список приехавших заказов, ожидающих клиента
+                            </Text>
+                          </Menu.Item>
+                        )}
 
-                <Tooltip label="Обновить остатки точки">
-                  <ActionIcon
-                    variant="default"
-                    size={36}
-                    w={36}
-                    h={36}
-                    radius="md"
-                    style={{ flexShrink: 0 }}
-                    aria-label="Обновить каталог"
-                    loading={stockQuery.isFetching}
-                    onClick={() => void stockQuery.refetch()}
-                  >
-                    <RefreshCw size={16} />
-                  </ActionIcon>
-                </Tooltip>
+                        <Menu.Divider />
+                      </>
+                    )}
+
+                    <Menu.Label>Витрина и рабочее место</Menu.Label>
+
+                    <Menu.Item
+                      leftSection={<RefreshCw size={16} color="#475569" />}
+                      data-testid="pos-menu-refresh-catalog"
+                      onClick={() => void stockQuery.refetch()}
+                    >
+                      <Text size="xs" fw={600} c="dark">
+                        Обновить остатки и цены точки
+                      </Text>
+                      <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                        Подтянуть свежие поступления и переоценку со склада
+                      </Text>
+                    </Menu.Item>
+
+                    {canManageServices && (
+                      <Menu.Item
+                        leftSection={<Wrench size={16} color="#2563EB" />}
+                        data-testid="pos-menu-manage-services"
+                        onClick={() => setServiceManagerOpen(true)}
+                      >
+                        <Text size="xs" fw={600} c="dark">
+                          Настроить быстрые услуги над чеком
+                        </Text>
+                        <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                          Цены и кнопки услуг кассы (стекло, плёнка, перенос данных)
+                        </Text>
+                      </Menu.Item>
+                    )}
+
+                    {!isBelowDesktop && (
+                      <Menu.Item
+                        leftSection={<Monitor size={16} color="#475569" />}
+                        data-testid="pos-menu-customer-display"
+                        onClick={() => {
+                          window.open(
+                            '/customer-display',
+                            'icase-customer-display',
+                            'noopener,noreferrer',
+                          );
+                        }}
+                      >
+                        <Text size="xs" fw={600} c="dark">
+                          Открыть экран покупателя
+                        </Text>
+                        <Text size="11px" c="dimmed" lh={1.3} mt={1}>
+                          Вывести состав чека и сумму оплаты на второй монитор
+                        </Text>
+                      </Menu.Item>
+                    )}
+                  </Menu.Dropdown>
+                </Menu>
 
                 <SectionSettingsButton section="pos" staff={staff} />
               </Group>

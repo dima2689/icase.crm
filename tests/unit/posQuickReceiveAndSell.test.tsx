@@ -755,4 +755,55 @@ describe('POS Quick Receive & Instant Sell (Приёмка и продажа о�
     expect(unitJson.expected_status).toBe('sold');
     expect(unitJson.expected_sale).toBe('4812');
   });
+
+  it('6. Верхняя панель Кассы для новичка: поиск + главное действие на виду, а второстепенные операции собраны в меню «Операции» с подсказками', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MantineProvider theme={crmTheme}>
+          <Notifications />
+          <PermissionsProvider staff={OWNER_STAFF}>
+            <PosScreen
+              staff={OWNER_STAFF}
+              currentStore={TEST_STORE}
+              currentShift={OPEN_SHIFT}
+              requireShift
+              onRequestOpenShift={() => {}}
+            />
+          </PermissionsProvider>
+        </MantineProvider>
+      </QueryClientProvider>,
+    );
+
+    const topToolbar = await screen.findByTestId('pos-catalog-top-toolbar');
+    expect(topToolbar).toBeTruthy();
+
+    // На виду в верхней панели только поиск, главное действие «+ Приёмка» и аккуратное меню «Операции»
+    expect(screen.getByPlaceholderText('Модель, штрихкод или IMEI…')).toBeTruthy();
+    expect(screen.getByTestId('pos-open-quick-receive-btn')).toBeTruthy();
+    const quickMenuBtn = screen.getByTestId('pos-quick-actions-menu-btn');
+    expect(quickMenuBtn).toBeTruthy();
+
+    // Второстепенные кнопки не перегружают верхнюю строку, а раскрываются по клику на «Операции» с понятными описаниями
+    fireEvent.click(quickMenuBtn);
+
+    const arbitraryMenuItem = await screen.findByTestId('pos-menu-arbitrary-item');
+    expect(arbitraryMenuItem.textContent).toContain('Разовая услуга или свой товар');
+    expect(arbitraryMenuItem.textContent).toContain('без склада');
+
+    const preorderMenuItem = screen.getByTestId('pos-menu-preorder');
+    expect(preorderMenuItem.textContent).toContain('Оформить предзаказ клиенту');
+    expect(preorderMenuItem.textContent).toContain('предоплату');
+
+    expect(screen.getByTestId('pos-menu-refresh-catalog').textContent).toContain(
+      'Обновить остатки и цены точки',
+    );
+
+    // Клик по пункту «Разовая услуга или свой товар» открывает модалку «Произвольная позиция»
+    fireEvent.click(arbitraryMenuItem);
+    expect(await screen.findByText('Произвольная позиция')).toBeTruthy();
+  });
 });
