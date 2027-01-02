@@ -690,6 +690,12 @@ body,
 }
 
 /* Компактный плейсхолдер поиска Склада без обрезки на 375px при сохранении 16px шрифта ввода (без авто-зума iOS) */
+.crm-stock-search-input,
+.crm-stock-search-input .mantine-Input-wrapper,
+.crm-stock-search-input input {
+  min-width: 0;
+}
+
 @media (max-width: 48em) {
   .crm-stock-search-input input::placeholder {
     font-size: 12.5px;

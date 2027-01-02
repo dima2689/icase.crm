@@ -2,7 +2,7 @@ import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
-import { CreatableSelect, EditableChipGroup, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
+import { CreatableSelect, EditableChipGroup, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
 import { useTableColumnsConfig } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags/featureFlags';
 import { usePermissions } from '../../auth/permissions';
@@ -119,6 +119,7 @@ export function PreordersPage({
   );
   const perms = usePermissions(staff);
   const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
+  const savedViewsEnabled = useFeatureFlag('enableSavedViews');
   const { columns: preorderCols } = useTableColumnsConfig('preorders');
   const activePreorderCols = useMemo(
     () => (columnDesignerEnabled ? preorderCols.filter((c) => c.visible) : preorderCols),
@@ -665,6 +666,22 @@ export function PreordersPage({
               }
             }}
           />
+
+          {savedViewsEnabled && (
+            <SavedViewsBar
+              scope="preorders"
+              actorName={staff.fullName || staff.email}
+              actorRole={perms.roleLabel}
+              currentFilters={{
+                searchQuery,
+                activeTab,
+              }}
+              onApplyView={(f) => {
+                if (f.searchQuery !== undefined) setSearchQuery(f.searchQuery);
+                if (f.activeTab !== undefined) setActiveTab(f.activeTab as PreorderTabValue);
+              }}
+            />
+          )}
         </Stack>
       </Paper>
 

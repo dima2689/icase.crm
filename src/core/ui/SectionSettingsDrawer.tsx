@@ -874,13 +874,13 @@ export function SectionSettingsDrawer({
         onClose();
       }}
       position="right"
-      size="md"
+      size="lg"
       boundaryTitle={meta.title}
       data-testid={`section-settings-drawer-${section}`}
       title={
-        <Group gap="xs" wrap="nowrap">
-          <IconSettings size={18} color="#2563EB" />
-          <Box style={{ minWidth: 0 }}>
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+          <IconSettings size={18} color="#2563EB" style={{ flexShrink: 0 }} />
+          <Box style={{ flex: 1, minWidth: 0 }}>
             <Text fw={700} size="sm" lineClamp={1}>
               {meta.title}
             </Text>
@@ -991,6 +991,7 @@ export function SectionSettingsDrawer({
                     </Box>
                     <Switch
                       size="sm"
+                      style={{ flexShrink: 0 }}
                       checked={checked}
                       aria-label={tg.label}
                       data-testid={`section-toggle-${section}-${tg.key}`}

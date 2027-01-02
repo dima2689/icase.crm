@@ -27,6 +27,12 @@ export interface SavedViewsBarProps<S extends SavedViewScope> {
   actorRole?: string;
 }
 
+const SCOPE_LABELS: Record<SavedViewScope, string> = {
+  stock: 'Склад',
+  repairs: 'Ремонты',
+  preorders: 'Предзаказы',
+};
+
 export function SavedViewsBar<S extends SavedViewScope>({
   scope,
   currentFilters,
@@ -47,7 +53,7 @@ export function SavedViewsBar<S extends SavedViewScope>({
         actorName,
         actorRole,
         category: 'saved_view',
-        summary: `Сохранён фильтр-вид «${created.name}» (${scope === 'stock' ? 'Склад' : 'Ремонты'})`,
+        summary: `Сохранён фильтр-вид «${created.name}» (${SCOPE_LABELS[scope]})`,
       });
     }
     setDraftName('');
@@ -100,7 +106,7 @@ export function SavedViewsBar<S extends SavedViewScope>({
                         actorName,
                         actorRole,
                         category: 'saved_view',
-                        summary: `Удалён пользовательский вид «${view.name}»`,
+                        summary: `Удалён пользовательский вид «${view.name}» (${SCOPE_LABELS[scope]})`,
                       });
                     }}
                   >
@@ -141,7 +147,7 @@ export function SavedViewsBar<S extends SavedViewScope>({
             </Text>
             <TextInput
               size="xs"
-              placeholder="Напр.: iPhone Б/У на витрине"
+              placeholder="Напр.: iPhone 16 Pro в пути"
               value={draftName}
               data-testid={`saved-views-name-input-${scope}`}
               onChange={(e) => setDraftName(e.currentTarget.value)}

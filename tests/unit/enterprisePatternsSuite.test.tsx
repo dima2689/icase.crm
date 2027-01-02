@@ -95,6 +95,18 @@ describe('4 архитектурных паттерна: Twenty Saved Views, Dir
 
     deleteCustomSavedView('stock', found!.id);
     expect(listSavedViews('stock').some((v) => v.name === 'iPhone 16 Pro Б/У')).toBe(false);
+
+    // Предзаказы: встроенные и пользовательские сохранённые виды
+    const preorderViews = listSavedViews('preorders');
+    expect(preorderViews.some((v) => v.isBuiltin && v.name === 'Готовы к выдаче')).toBe(true);
+    const createdPreorderView = addCustomSavedView('preorders', 'iPhone 17 в пути', {
+      searchQuery: 'iPhone 17',
+      activeTab: 'waiting',
+    });
+    expect(createdPreorderView).not.toBeNull();
+    expect(listSavedViews('preorders').some((v) => v.name === 'iPhone 17 в пути')).toBe(true);
+    deleteCustomSavedView('preorders', createdPreorderView!.id);
+    expect(listSavedViews('preorders').some((v) => v.name === 'iPhone 17 в пути')).toBe(false);
   });
 
   it('2. Directus — RBAC Policy Matrix: динамически переключает права ролей без кода и защищает Владельца от самоблокировки', () => {

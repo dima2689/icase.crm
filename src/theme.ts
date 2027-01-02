@@ -54,11 +54,20 @@ export const crmTheme = createTheme({
         content: {
           backgroundColor: '#FFFFFF',
           maxWidth: '100%',
+          boxSizing: 'border-box',
         },
         header: {
           backgroundColor: '#FFFFFF',
           borderBottom: '1px solid #F1F5F9',
           paddingRight: 18,
+        },
+        title: {
+          minWidth: 0,
+          flex: 1,
+          marginRight: 8,
+        },
+        close: {
+          flexShrink: 0,
         },
         body: {
           backgroundColor: '#FFFFFF',
@@ -72,13 +81,13 @@ export const crmTheme = createTheme({
       },
       styles: {
         inner: {
-          left: 0,
-          right: 0,
-          maxWidth: '100vw',
+          maxWidth: '100%',
+          boxSizing: 'border-box',
         },
         content: {
           backgroundColor: '#FFFFFF',
-          maxWidth: '100vw',
+          maxWidth: '100%',
+          boxSizing: 'border-box',
           overflowX: 'hidden',
         },
         header: {
@@ -87,9 +96,20 @@ export const crmTheme = createTheme({
           paddingLeft: 16,
           paddingRight: 20,
         },
+        title: {
+          minWidth: 0,
+          flex: 1,
+          marginRight: 8,
+        },
+        close: {
+          flexShrink: 0,
+        },
         body: {
           backgroundColor: '#FFFFFF',
           paddingTop: 14,
+          paddingLeft: 16,
+          paddingRight: 20,
+          boxSizing: 'border-box',
           overflowX: 'hidden',
         },
       },

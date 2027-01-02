@@ -3705,11 +3705,11 @@ export function PosScreen({
                 </Alert>
               )}
 
-              <Group gap="xs" align="center" wrap="nowrap" data-testid="pos-catalog-top-toolbar">
+              <Group gap={8} align="center" wrap="wrap" data-testid="pos-catalog-top-toolbar">
                 <TextInput
                   ref={searchInputRef}
                   className="crm-stock-search-input"
-                  style={{ flex: 1, minWidth: 0 }}
+                  style={{ flex: '1 1 220px', minWidth: 180 }}
                   size="sm"
                   placeholder="Модель, штрихкод или IMEI…"
                   leftSection={<Search size={16} color="#2563EB" />}
