@@ -239,11 +239,6 @@ export const StockLogicSchema = z.object({
   staleDaysWarning: z.number().int().min(1).max(3650).default(30),
   staleDaysCritical: z.number().int().min(2).max(3650).default(60),
   maxPriceDropPercent: z.number().min(1).max(99).default(40),
-  externalImeiEnabled: z.boolean().default(false),
-  externalImeiMode: z.enum(['manual', 'auto_on_scan']).default('manual'),
-  externalImeiProvider: z.enum(['ifreeicloud', 'sickw', 'custom']).default('ifreeicloud'),
-  externalImeiEndpoint: z.string().default('/ext/imei-check'),
-  externalImeiDailyLimit: z.number().int().min(0).max(5000).default(50),
 });
 export type StockLogicConfig = z.infer<typeof StockLogicSchema>;
 
@@ -265,11 +260,6 @@ export const StockSectionConfigSchema = z.object({
     staleDaysWarning: 30,
     staleDaysCritical: 60,
     maxPriceDropPercent: 40,
-    externalImeiEnabled: false,
-    externalImeiMode: 'manual' as const,
-    externalImeiProvider: 'ifreeicloud' as const,
-    externalImeiEndpoint: '/ext/imei-check',
-    externalImeiDailyLimit: 50,
   })),
   dictionaries: z.object({
     brands: z
@@ -659,11 +649,6 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         staleDaysWarning: 30,
         staleDaysCritical: 60,
         maxPriceDropPercent: 40,
-        externalImeiEnabled: false,
-        externalImeiMode: 'manual',
-        externalImeiProvider: 'ifreeicloud',
-        externalImeiEndpoint: '/ext/imei-check',
-        externalImeiDailyLimit: 50,
       },
       dictionaries: {
         brands: toOptList('sbrand', DEFAULT_STOCK_BRAND_LABELS),
@@ -1272,31 +1257,6 @@ function normalizeStockLogic(raw: unknown, fallback: StockLogicConfig): StockLog
     staleDaysWarning: warn,
     staleDaysCritical: crit,
     maxPriceDropPercent: maxDrop,
-    externalImeiEnabled:
-      typeof raw.externalImeiEnabled === 'boolean'
-        ? raw.externalImeiEnabled
-        : fallback.externalImeiEnabled,
-    externalImeiMode:
-      raw.externalImeiMode === 'manual' || raw.externalImeiMode === 'auto_on_scan'
-        ? raw.externalImeiMode
-        : fallback.externalImeiMode,
-    externalImeiProvider:
-      raw.externalImeiProvider === 'ifreeicloud' ||
-      raw.externalImeiProvider === 'sickw' ||
-      raw.externalImeiProvider === 'custom'
-        ? raw.externalImeiProvider
-        : fallback.externalImeiProvider,
-    externalImeiEndpoint:
-      typeof raw.externalImeiEndpoint === 'string' && raw.externalImeiEndpoint.trim()
-        ? raw.externalImeiEndpoint.trim()
-        : fallback.externalImeiEndpoint,
-    externalImeiDailyLimit:
-      typeof raw.externalImeiDailyLimit === 'number' &&
-      Number.isFinite(raw.externalImeiDailyLimit) &&
-      raw.externalImeiDailyLimit >= 0 &&
-      raw.externalImeiDailyLimit <= 5000
-        ? Math.round(raw.externalImeiDailyLimit)
-        : fallback.externalImeiDailyLimit,
   };
 }
 

@@ -9,12 +9,6 @@ import {
   useModuleConfig,
   type CustomFieldValuesMap,
 } from '../../core/config';
-import {
-  isExternalImeiDailyLimitReached,
-  isValidImeiOrAppleSerial,
-  lookupExternalImei,
-  type ExternalImeiResult,
-} from '../../core/imei';
 import { DynamicCustomFields, SafeModal, SafeSelect, SectionSettingsButton } from '../../core/ui';
 import {
   Alert,
@@ -37,7 +31,6 @@ import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import {
-  AlertTriangle,
   ArrowRightLeft,
   Calculator,
   ChevronDown,
@@ -222,8 +215,6 @@ export function TradeInCalculatorModal({
   const [retailTouched, setRetailTouched] = useState(false);
   const [autoPrintAct, setAutoPrintAct] = useState(true);
   const [recognizedHint, setRecognizedHint] = useState<string | null>(null);
-  const [externalImeiLoading, setExternalImeiLoading] = useState(false);
-  const [externalImeiResult, setExternalImeiResult] = useState<ExternalImeiResult | null>(null);
 
   const [inspectionState, setInspectionState] = useState<UsedInspectionState>(() =>
     createInitialInspectionState(),
@@ -490,99 +481,8 @@ export function TradeInCalculatorModal({
     }
   }, [opened, retailTouched, calculation.finalRub, getValues, setValue]);
 
-  const runExternalImeiLookup = useCallback(
-    async (rawCode: string, options?: { manual?: boolean }) => {
-      const stockLogic = moduleConfig.stock.logic;
-      if (!stockLogic.externalImeiEnabled) return null;
-      const cleanCode =
-        cleanImeiDigits(rawCode).length === 15
-          ? cleanImeiDigits(rawCode)
-          : rawCode.trim().toUpperCase().replace(/[\s-]+/g, '');
-      if (!isValidImeiOrAppleSerial(cleanCode)) {
-        if (options?.manual) {
-          notifications.show({
-            color: 'orange',
-            title: 'Неверный код для IMEI-API',
-            message: 'Введите 15-значный IMEI или серийный номер Apple (10–12 символов).',
-          });
-        }
-        return null;
-      }
-
-      setExternalImeiLoading(true);
-      try {
-        const res = await lookupExternalImei(cleanCode, {
-          endpoint: stockLogic.externalImeiEndpoint,
-          provider: stockLogic.externalImeiProvider,
-          dailyLimit: stockLogic.externalImeiDailyLimit,
-        });
-        const currentInput = getValues('imeiOrSerial') ?? '';
-        const currentNorm =
-          cleanImeiDigits(currentInput).length === 15
-            ? cleanImeiDigits(currentInput)
-            : currentInput.trim().toUpperCase().replace(/[\s-]+/g, '');
-        if (currentNorm && currentNorm !== cleanCode) return res;
-
-        setExternalImeiResult(res);
-        if (res?.fmiStatus === 'ON') {
-          setInspectionState((prev) => ({ ...prev, fmiOff: false }));
-          setShowInspectionWarning(true);
-        } else if (res?.fmiStatus === 'OFF') {
-          setInspectionState((prev) => ({ ...prev, fmiOff: true }));
-        }
-        if (!res) {
-          if (options?.manual) {
-            const limitHit = isExternalImeiDailyLimitReached(stockLogic.externalImeiDailyLimit);
-            notifications.show({
-              color: limitHit ? 'orange' : 'yellow',
-              title: limitHit ? 'Достигнут дневной лимит IMEI-API' : 'IMEI-API недоступен',
-              message: limitHit
-                ? `Исчерпан дневной лимит (${stockLogic.externalImeiDailyLimit} запросов/день). Повторные IMEI продолжают работать из кэша.`
-                : 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
-            });
-          }
-          return null;
-        }
-
-        const fullModel = formatSuggestedTacProductName({
-          brand: res.brand,
-          model: res.modelName,
-        });
-        if (fullModel) {
-          setValue('model', fullModel, { shouldValidate: true, shouldDirty: true });
-        }
-        if (res.storage) {
-          setValue('storage', res.storage, { shouldValidate: true, shouldDirty: true });
-        }
-        if (res.color) {
-          setValue('color', res.color, { shouldValidate: true, shouldDirty: true });
-        }
-        if (res.simType) {
-          const prevComment = String(getValues('usedComment') ?? '').trim();
-          if (!prevComment.toLowerCase().includes(res.simType.toLowerCase())) {
-            setValue(
-              'usedComment',
-              prevComment ? `${prevComment} | ${res.simType}` : res.simType,
-              { shouldDirty: true },
-            );
-          }
-        }
-        if (fullModel) {
-          setRecognizedHint(
-            `${fullModel}${res.simType ? ` · ${res.simType}` : ''} (${res.source === 'cache' ? 'IMEI-кэш' : 'IMEI-API'})`,
-          );
-        }
-        return res;
-      } finally {
-        setExternalImeiLoading(false);
-      }
-    },
-    [getValues, moduleConfig.stock.logic, setValue],
-  );
-
   const tryRecognizeDeviceCode = useCallback(
     (rawInput: string) => {
-      setExternalImeiResult(null);
       const trimmed = rawInput.trim();
       if (!trimmed) {
         setRecognizedHint(null);
@@ -664,10 +564,10 @@ export function TradeInCalculatorModal({
           setRecognizedHint(`По базе IMEI определён: ${cleanTitle}`);
         }
 
-        // 3) Серверное дообогащение через PostgreSQL public.device_lookup + fallback на внешний IMEI-API
+        // 3) Серверное дообогащение через PostgreSQL public.device_lookup (если аппарат когда-то продавался в iCase)
         void queryServerDeviceLookup(digits).then((srv) => {
-          if (cleanImeiDigits(getValues('imeiOrSerial')) !== digits) return;
-          if (srv?.existingUnit?.name && !isAccessoryOrSparePartName(srv.existingUnit.name)) {
+          if (!srv || cleanImeiDigits(getValues('imeiOrSerial')) !== digits) return;
+          if (srv.existingUnit?.name && !isAccessoryOrSparePartName(srv.existingUnit.name)) {
             setValue('model', srv.existingUnit.name, { shouldValidate: true, shouldDirty: true });
             if (srv.storage && !getValues('storage').trim()) {
               setValue('storage', srv.storage, { shouldValidate: true, shouldDirty: true });
@@ -676,17 +576,9 @@ export function TradeInCalculatorModal({
               setValue('color', srv.color, { shouldValidate: true, shouldDirty: true });
             }
             setRecognizedHint(`Найден в истории CRM: ${srv.existingUnit.name}`);
-            return;
-          }
-          if (srv?.modelName && !isAccessoryOrSparePartName(srv.modelName) && !getValues('model').trim()) {
+          } else if (srv.modelName && !isAccessoryOrSparePartName(srv.modelName) && !getValues('model').trim()) {
             setValue('model', srv.modelName, { shouldValidate: true, shouldDirty: true });
             setRecognizedHint(`По базе IMEI определён: ${srv.modelName}`);
-          }
-          if (
-            moduleConfig.stock.logic.externalImeiEnabled &&
-            moduleConfig.stock.logic.externalImeiMode === 'auto_on_scan'
-          ) {
-            void runExternalImeiLookup(digits);
           }
         });
       } else if (classified.type === 'imei' && !classified.luhnValid) {
@@ -700,9 +592,6 @@ export function TradeInCalculatorModal({
       activeCodeSet,
       clearErrors,
       getValues,
-      moduleConfig.stock.logic.externalImeiEnabled,
-      moduleConfig.stock.logic.externalImeiMode,
-      runExternalImeiLookup,
       setError,
       setValue,
       stockQuery.data?.categories,
@@ -966,22 +855,6 @@ export function TradeInCalculatorModal({
       return;
     }
 
-    // Блокировка выкупа при подтверждённом FMI ON по данным внешнего IMEI-API
-    if (
-      externalImeiResult?.fmiStatus === 'ON' &&
-      tradeInCfg.logic.blockBuybackWithoutFmiOff
-    ) {
-      setShowInspectionWarning(true);
-      playScanError();
-      notifications.show({
-        color: 'red',
-        title: 'Выкуп заблокирован: включён Найти iPhone (FMI ON)',
-        message:
-          'Внешний IMEI-API подтвердил активный Find My iPhone. Отключите FMI на устройстве клиента перед выкупом.',
-      });
-      return;
-    }
-
     // Обязательная защита чек-листа Б/У (FMI Off / выход из iCloud и критичные пункты)
     const inspectionCheck = getInspectionValidation(inspectionState);
     if (
@@ -1217,84 +1090,17 @@ export function TradeInCalculatorModal({
               <Text size="xs" fw={700} c="dimmed" tt="uppercase">
                 1. Устройство клиента (приёмка на склад Б/У)
               </Text>
-              <Group gap={6} wrap="wrap">
-                {recognizedHint && (
-                  <Badge
-                    size="xs"
-                    color="teal"
-                    variant="light"
-                    leftSection={<Sparkles size={11} />}
-                  >
-                    {recognizedHint}
-                  </Badge>
-                )}
-                {externalImeiResult?.fmiStatus === 'OFF' && (
-                  <Badge
-                    size="xs"
-                    color="teal"
-                    variant="filled"
-                    data-testid="tradein-api-fmi-off"
-                  >
-                    FMI Выключен (API)
-                  </Badge>
-                )}
-                {externalImeiResult?.simType && (
-                  <Badge size="xs" color="blue" variant="light">
-                    {externalImeiResult.simType}
-                  </Badge>
-                )}
-                {moduleConfig.stock.logic.externalImeiEnabled && (
-                  <Button
-                    type="button"
-                    size="compact-xs"
-                    variant="light"
-                    color="violet"
-                    loading={externalImeiLoading}
-                    disabled={
-                      externalImeiLoading ||
-                      !isValidImeiOrAppleSerial(String(watch('imeiOrSerial') ?? ''))
-                    }
-                    data-testid="tradein-external-imei-btn"
-                    onClick={() => {
-                      void runExternalImeiLookup(String(getValues('imeiOrSerial') ?? ''), {
-                        manual: true,
-                      });
-                    }}
-                  >
-                    {externalImeiLoading ? 'Проверка IMEI...' : 'Проверить IMEI'}
-                  </Button>
-                )}
-              </Group>
+              {recognizedHint && (
+                <Badge
+                  size="xs"
+                  color="teal"
+                  variant="light"
+                  leftSection={<Sparkles size={11} />}
+                >
+                  {recognizedHint}
+                </Badge>
+              )}
             </Group>
-
-            {externalImeiResult?.fmiStatus === 'ON' && (
-              <Alert
-                color="red"
-                variant="filled"
-                py={6}
-                px="xs"
-                icon={<AlertTriangle size={15} />}
-                data-testid="tradein-api-fmi-on"
-              >
-                <Text size="xs" fw={700} c="white">
-                  Внимание: включён Найти iPhone! Не принимайте устройство без отключения FMI.
-                </Text>
-              </Alert>
-            )}
-            {externalImeiResult?.simLock === 'LOCKED' && (
-              <Alert
-                color="red"
-                variant="light"
-                py={6}
-                px="xs"
-                icon={<AlertTriangle size={15} />}
-                data-testid="tradein-api-simlock"
-              >
-                <Text size="xs" fw={600}>
-                  Внимание: обнаружена операторская блокировка (SIM-Lock).
-                </Text>
-              </Alert>
-            )}
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <TextInput

@@ -78,12 +78,6 @@ import {
   useModuleConfig,
   type CustomFieldValuesMap,
 } from '../../core/config';
-import {
-  isExternalImeiDailyLimitReached,
-  isValidImeiOrAppleSerial,
-  lookupExternalImei,
-  type ExternalImeiResult,
-} from '../../core/imei';
 import { useFeatureFlag } from '../../core/flags';
 import {
   CreatableSelect,
@@ -381,8 +375,6 @@ export function CreateRepairModal({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
   const [serverModelHint, setServerModelHint] = useState<string | null>(null);
-  const [externalImeiLoading, setExternalImeiLoading] = useState(false);
-  const [externalImeiResult, setExternalImeiResult] = useState<ExternalImeiResult | null>(null);
 
   const autoRecognizedDeviceRef = useRef<string>('');
   const appliedDossierCodeRef = useRef<string>('');
@@ -902,81 +894,28 @@ export function CreateRepairModal({
 
     let cancelled = false;
     void (async () => {
-      setExternalImeiResult(null);
       const serverHit = await queryServerDeviceLookup(scanInfo.imeiDigits);
-      if (cancelled) return;
-
-      const rawServerName = serverHit?.existingUnit?.name || serverHit?.modelName || '';
-      const serverModel = [serverHit?.brand ?? '', rawServerName]
+      if (cancelled || !serverHit) return;
+      const rawServerName = serverHit.existingUnit?.name || serverHit.modelName;
+      const serverModel = [serverHit.brand, rawServerName]
         .filter(Boolean)
         .join(' ')
         .replace(/^(Apple)\s+Apple\s+/i, '$1 ')
         .replace(/^(Samsung)\s+Samsung\s+/i, '$1 ')
         .trim();
-
-      if (serverModel && !isAccessoryOrSparePartName(serverModel)) {
-        const latestDevice = getValues('device').trim();
-        if (
-          (!latestDevice || latestDevice === autoRecognizedDeviceRef.current) &&
-          latestDevice !== serverModel
-        ) {
-          autoRecognizedDeviceRef.current = serverModel;
-          setValue('device', serverModel, { shouldDirty: true, shouldValidate: true });
-          const detBrand = detectKnownBrandFromText(serverModel, repairBrandOptions);
-          if (detBrand) setSelectedBrand((prev) => prev || detBrand);
-          const detCat = inferRepairCategoryFromDevice(serverModel);
-          if (detCat) setSelectedCategory((prev) => prev || detCat);
-          setServerModelHint(`Модель определена по базе IMEI: ${serverModel}`);
-        }
-        return;
-      }
-
-      // Внешний IMEI-API fallback (строго в режиме auto_on_scan), если устройство не найдено в CRM / локальной базе
-      const stockLogic = moduleConfig.stock.logic;
-      if (!stockLogic.externalImeiEnabled || stockLogic.externalImeiMode !== 'auto_on_scan') return;
-
-      setExternalImeiLoading(true);
-      try {
-        const extRes = await lookupExternalImei(scanInfo.imeiDigits, {
-          endpoint: stockLogic.externalImeiEndpoint,
-          provider: stockLogic.externalImeiProvider,
-          dailyLimit: stockLogic.externalImeiDailyLimit,
-        });
-        if (cancelled || !extRes) return;
-        setExternalImeiResult(extRes);
-
-        if (extRes.fmiStatus === 'OFF') {
-          setFmiDisabled(true);
-        }
-
-        const extModel = [extRes.brand, extRes.modelName, extRes.storage]
-          .filter(Boolean)
-          .join(' ')
-          .replace(/^(Apple)\s+Apple\s+/i, '$1 ')
-          .replace(/^(Samsung)\s+Samsung\s+/i, '$1 ')
-          .trim();
-
-        if (extModel && !isAccessoryOrSparePartName(extModel)) {
-          const latestDevice = getValues('device').trim();
-          if (
-            (!latestDevice || latestDevice === autoRecognizedDeviceRef.current) &&
-            latestDevice !== extModel
-          ) {
-            autoRecognizedDeviceRef.current = extModel;
-            setValue('device', extModel, { shouldDirty: true, shouldValidate: true });
-            const detBrand = detectKnownBrandFromText(extModel, repairBrandOptions);
-            if (detBrand) setSelectedBrand((prev) => prev || detBrand);
-            const detCat = inferRepairCategoryFromDevice(extModel);
-            if (detCat) setSelectedCategory((prev) => prev || detCat);
-            setServerModelHint(
-              `Определено через ${extRes.source === 'cache' ? 'IMEI-кэш' : 'IMEI-API'}: ${extModel}`,
-            );
-          }
-        }
-      } finally {
-        if (!cancelled) {
-          setExternalImeiLoading(false);
-        }
+      if (!serverModel || isAccessoryOrSparePartName(serverModel)) return;
+      const latestDevice = getValues('device').trim();
+      if (
+        (!latestDevice || latestDevice === autoRecognizedDeviceRef.current) &&
+        latestDevice !== serverModel
+      ) {
+        autoRecognizedDeviceRef.current = serverModel;
+        setValue('device', serverModel, { shouldDirty: true, shouldValidate: true });
+        const detBrand = detectKnownBrandFromText(serverModel, repairBrandOptions);
+        if (detBrand) setSelectedBrand((prev) => prev || detBrand);
+        const detCat = inferRepairCategoryFromDevice(serverModel);
+        if (detCat) setSelectedCategory((prev) => prev || detCat);
+        setServerModelHint(`Модель определена по базе IMEI: ${serverModel}`);
       }
     })();
 
@@ -990,72 +929,9 @@ export function CreateRepairModal({
     scanInfo.is15DigitImei,
     scanInfo.imeiDigits,
     recognition.autoFillModel,
-    moduleConfig.stock.logic.externalImeiEnabled,
-    moduleConfig.stock.logic.externalImeiMode,
-    moduleConfig.stock.logic.externalImeiEndpoint,
-    moduleConfig.stock.logic.externalImeiProvider,
     getValues,
     setValue,
   ]);
-
-  const handleManualExternalImeiCheck = async () => {
-    const stockLogic = moduleConfig.stock.logic;
-    if (!stockLogic.externalImeiEnabled) return;
-    const rawCode = String(getValues('imei') ?? '').trim();
-    if (!isValidImeiOrAppleSerial(rawCode)) {
-      notifications.show({
-        color: 'orange',
-        title: 'Неверный код для IMEI-API',
-        message: 'Введите 15-значный IMEI или серийный номер Apple (10–12 символов).',
-      });
-      return;
-    }
-
-    setExternalImeiLoading(true);
-    try {
-      const extRes = await lookupExternalImei(rawCode, {
-        endpoint: stockLogic.externalImeiEndpoint,
-        provider: stockLogic.externalImeiProvider,
-        dailyLimit: stockLogic.externalImeiDailyLimit,
-      });
-      setExternalImeiResult(extRes);
-      if (!extRes) {
-        const limitHit = isExternalImeiDailyLimitReached(stockLogic.externalImeiDailyLimit);
-        notifications.show({
-          color: limitHit ? 'orange' : 'yellow',
-          title: limitHit ? 'Достигнут дневной лимит IMEI-API' : 'IMEI-API недоступен',
-          message: limitHit
-            ? `Исчерпан дневной лимит (${stockLogic.externalImeiDailyLimit} запросов/день). Повторные IMEI продолжают работать из кэша.`
-            : 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
-        });
-        return;
-      }
-      if (extRes.fmiStatus === 'OFF') {
-        setFmiDisabled(true);
-      } else if (extRes.fmiStatus === 'ON') {
-        setFmiDisabled(false);
-      }
-      const extModel = [extRes.brand, extRes.modelName, extRes.storage]
-        .filter(Boolean)
-        .join(' ')
-        .replace(/^(Apple)\s+Apple\s+/i, '$1 ')
-        .replace(/^(Samsung)\s+Samsung\s+/i, '$1 ')
-        .trim();
-      if (extModel && !isAccessoryOrSparePartName(extModel)) {
-        autoRecognizedDeviceRef.current = extModel;
-        setValue('device', extModel, { shouldDirty: true, shouldValidate: true });
-        const detBrand = detectKnownBrandFromText(extModel, repairBrandOptions);
-        if (detBrand) setSelectedBrand((prev) => prev || detBrand);
-        const detCat = inferRepairCategoryFromDevice(extModel);
-        if (detCat) setSelectedCategory((prev) => prev || detCat);
-        setServerModelHint(
-          `Определено через ${extRes.source === 'cache' ? 'IMEI-кэш' : 'IMEI-API'}: ${extModel}`,
-        );
-      }
-    } finally {
-      setExternalImeiLoading(false);
-    }
-  };
 
   const handleApplyRepeatRepairAutofill = () => {
     const rep = recognition.repeatRepairMatch;
@@ -1763,42 +1639,23 @@ export function CreateRepairModal({
                       )}
                     </Group>
 
-                    <Group gap={4} wrap="nowrap">
-                      {moduleConfig.stock.logic.externalImeiEnabled && (
-                        <Button
-                          type="button"
-                          size="compact-xs"
-                          variant="light"
-                          color="violet"
-                          loading={externalImeiLoading}
-                          disabled={
-                            externalImeiLoading ||
-                            !isValidImeiOrAppleSerial(String(watch('imei') ?? ''))
-                          }
-                          data-testid="repair-external-imei-btn"
-                          onClick={() => void handleManualExternalImeiCheck()}
-                        >
-                          {externalImeiLoading ? 'Проверка...' : 'Проверить IMEI'}
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="compact-xs"
-                        variant={scanInfo.isNoSerialPlaceholder ? 'filled' : 'subtle'}
-                        color={scanInfo.isNoSerialPlaceholder ? 'gray' : 'blue'}
-                        onClick={() => {
-                          const nextVal = scanInfo.isNoSerialPlaceholder
-                            ? ''
-                            : NO_SERIAL_PLACEHOLDER;
-                          setValue('imei', nextVal, {
-                            shouldDirty: true,
-                            shouldValidate: true,
-                          });
-                        }}
-                      >
-                        Без S/N
-                      </Button>
-                    </Group>
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      variant={scanInfo.isNoSerialPlaceholder ? 'filled' : 'subtle'}
+                      color={scanInfo.isNoSerialPlaceholder ? 'gray' : 'blue'}
+                      onClick={() => {
+                        const nextVal = scanInfo.isNoSerialPlaceholder
+                          ? ''
+                          : NO_SERIAL_PLACEHOLDER;
+                        setValue('imei', nextVal, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        });
+                      }}
+                    >
+                      Без S/N
+                    </Button>
                   </Group>
 
                   <Controller
@@ -1850,51 +1707,19 @@ export function CreateRepairModal({
                     )}
                   />
 
-                  {/* Индикатор распознавания модели / покупки у нас / гарантии / внешнего IMEI-API */}
-                  {(recognizedBadgeLabel || externalImeiLoading || externalImeiResult) && (
+                  {/* Индикатор распознавания модели / покупки у нас / гарантии */}
+                  {recognizedBadgeLabel && (
                     <Group gap={6} wrap="wrap" align="center">
-                      {recognizedBadgeLabel && (
-                        <Badge
-                          size="sm"
-                          variant="light"
-                          color={recognition.saleMatch?.isPossibleWarranty ? 'teal' : 'blue'}
-                          leftSection={<Sparkles size={11} />}
-                          data-testid="repair-imei-recognized-badge"
-                        >
-                          {recognizedBadgeLabel}
-                        </Badge>
-                      )}
-                      {externalImeiLoading && (
-                        <Badge size="sm" variant="light" color="violet">
-                          Проверка IMEI...
-                        </Badge>
-                      )}
-                      {externalImeiResult?.fmiStatus === 'OFF' && (
-                        <Badge
-                          size="sm"
-                          variant="light"
-                          color="teal"
-                          data-testid="repair-api-fmi-off"
-                        >
-                          FMI Выключен (API)
-                        </Badge>
-                      )}
+                      <Badge
+                        size="sm"
+                        variant="light"
+                        color={recognition.saleMatch?.isPossibleWarranty ? 'teal' : 'blue'}
+                        leftSection={<Sparkles size={11} />}
+                        data-testid="repair-imei-recognized-badge"
+                      >
+                        {recognizedBadgeLabel}
+                      </Badge>
                     </Group>
-                  )}
-
-                  {externalImeiResult?.fmiStatus === 'ON' && (
-                    <Alert
-                      variant="filled"
-                      color="red"
-                      py={6}
-                      px="xs"
-                      icon={<AlertTriangle size={15} />}
-                      data-testid="repair-api-fmi-on"
-                    >
-                      <Text size="xs" fw={700} c="white">
-                        Внимание: по данным IMEI-API включён Найти iPhone (FMI ON)!
-                      </Text>
-                    </Alert>
                   )}
 
                   {recognition.saleMatch && (

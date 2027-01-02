@@ -32,13 +32,6 @@ import {
 } from '@tabler/icons-react';
 import type { StaffProfile } from '../../api/types';
 import { formatMoney } from '../../utils/format';
-import {
-  clearExternalImeiCache,
-  getExternalImeiCacheStats,
-  getExternalImeiUsageStats,
-  resetExternalImeiUsageStats,
-  testExternalImeiConnection,
-} from '../imei';
 import { setScannerSoundEnabled } from '../../utils/scannerAudio';
 import {
   useModuleConfig,
@@ -755,14 +748,6 @@ export function SectionSettingsDrawer({
 
   // Подтверждение сброса раздела
   const [confirmReset, setConfirmReset] = useState(false);
-  const [imeiTesting, setImeiTesting] = useState(false);
-  const [imeiCacheCount, setImeiCacheCount] = useState(() => getExternalImeiCacheStats().count);
-  const [imeiUsageVersion, setImeiUsageVersion] = useState(0);
-  const imeiUsage = useMemo(
-    () => getExternalImeiUsageStats(config.stock.logic.externalImeiDailyLimit),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config.stock.logic.externalImeiDailyLimit, imeiUsageVersion, opened],
-  );
 
   const activeDictMeta = useMemo(
     () =>
@@ -1419,172 +1404,6 @@ export function SectionSettingsDrawer({
                     })
                   }
                 />
-
-                <Divider my={4} label="Внешний IMEI-API (Nginx-прокси)" labelPosition="left" />
-
-                <Paper p="xs" radius="md" withBorder style={{ borderColor: '#E2E8F0' }}>
-                  <Group justify="space-between" wrap="nowrap" gap="sm">
-                    <Box style={{ flex: 1 }}>
-                      <Text size="xs" fw={600}>
-                        Включить внешний IMEI-API
-                      </Text>
-                      <Text size="11px" c="dimmed">
-                        Определяет точную модель, память, цвет, SIM/eSIM, FMI и SIM-Lock через серверный прокси.
-                      </Text>
-                    </Box>
-                    <Switch
-                      size="sm"
-                      checked={config.stock.logic.externalImeiEnabled}
-                      data-testid="section-logic-stock-externalImeiEnabled"
-                      onChange={(e) =>
-                        setLogic('stock', { externalImeiEnabled: e.currentTarget.checked })
-                      }
-                    />
-                  </Group>
-                </Paper>
-
-                <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
-                  <SafeSelect
-                    size="xs"
-                    label="Режим проверки IMEI"
-                    value={config.stock.logic.externalImeiMode}
-                    onChange={(val) =>
-                      setLogic('stock', {
-                        externalImeiMode: val === 'auto_on_scan' ? 'auto_on_scan' : 'manual',
-                      })
-                    }
-                    data={[
-                      { value: 'manual', label: 'По кнопке «Проверить IMEI»' },
-                      { value: 'auto_on_scan', label: 'Автоматически при скане' },
-                    ]}
-                  />
-                  <SafeSelect
-                    size="xs"
-                    label="Провайдер IMEI-API"
-                    value={config.stock.logic.externalImeiProvider}
-                    onChange={(val) =>
-                      setLogic('stock', {
-                        externalImeiProvider:
-                          val === 'sickw' || val === 'custom' ? val : 'ifreeicloud',
-                      })
-                    }
-                    data={[
-                      { value: 'ifreeicloud', label: 'iFreeiCloud' },
-                      { value: 'sickw', label: 'Sickw' },
-                      { value: 'custom', label: 'Кастомный JSON-прокси' },
-                    ]}
-                  />
-                </SimpleGrid>
-
-                <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
-                  <TextInput
-                    size="xs"
-                    label="Endpoint прокси"
-                    placeholder="/ext/imei-check"
-                    value={config.stock.logic.externalImeiEndpoint}
-                    onChange={(e) =>
-                      setLogic('stock', { externalImeiEndpoint: e.currentTarget.value })
-                    }
-                  />
-                  <SafeNumberInput
-                    size="xs"
-                    label="Дневной лимит (0 = без лимита)"
-                    min={0}
-                    max={5000}
-                    value={config.stock.logic.externalImeiDailyLimit}
-                    data-testid="section-logic-stock-externalImeiDailyLimit"
-                    onChange={(val) =>
-                      setLogic('stock', {
-                        externalImeiDailyLimit: Math.max(0, Math.min(5000, Math.round(val))),
-                      })
-                    }
-                  />
-                </SimpleGrid>
-
-                <Group gap={6} wrap="wrap">
-                  <Badge
-                    size="xs"
-                    variant="light"
-                    color={imeiUsage.limitReached ? 'red' : 'blue'}
-                    className="tabular-nums"
-                    data-testid="section-imei-usage-today"
-                  >
-                    Сегодня: {imeiUsage.todayApiCalls}
-                    {imeiUsage.dailyLimit > 0 ? ` / ${imeiUsage.dailyLimit}` : ' (без лимита)'}
-                  </Badge>
-                  <Badge
-                    size="xs"
-                    variant="light"
-                    color="teal"
-                    className="tabular-nums"
-                    data-testid="section-imei-cache-saved"
-                  >
-                    Сэкономлено кэшем: {imeiUsage.todayCacheHits} (всего {imeiUsage.totalCacheHits})
-                  </Badge>
-                  <Button
-                    type="button"
-                    size="compact-xs"
-                    variant="subtle"
-                    color="gray"
-                    onClick={() => {
-                      resetExternalImeiUsageStats();
-                      setImeiUsageVersion((v) => v + 1);
-                    }}
-                  >
-                    Сбросить счётчик
-                  </Button>
-                </Group>
-
-                <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="light"
-                    color="blue"
-                    loading={imeiTesting}
-                    data-testid="section-stock-test-imei-api-btn"
-                    onClick={async () => {
-                      setImeiTesting(true);
-                      try {
-                        const res = await testExternalImeiConnection(
-                          config.stock.logic.externalImeiEndpoint,
-                          config.stock.logic.externalImeiProvider,
-                        );
-                        notifications.show({
-                          color: res.ok ? 'teal' : 'orange',
-                          title: res.ok ? 'IMEI-API доступен' : 'IMEI-API недоступен',
-                          message: res.message,
-                        });
-                      } finally {
-                        setImeiTesting(false);
-                      }
-                    }}
-                  >
-                    Тест подключения IMEI-API
-                  </Button>
-                  <Group gap="xs" wrap="nowrap">
-                    <Badge size="xs" variant="light" color="gray" className="tabular-nums">
-                      В кэше: {imeiCacheCount} IMEI
-                    </Badge>
-                    <Button
-                      type="button"
-                      size="compact-xs"
-                      variant="subtle"
-                      color="red"
-                      onClick={() => {
-                        clearExternalImeiCache();
-                        setImeiCacheCount(0);
-                        notifications.show({
-                          color: 'blue',
-                          title: 'Кэш IMEI очищен',
-                          message: 'Локальный кэш проверок внешнего IMEI-API очищен',
-                        });
-                      }}
-                    >
-                      Очистить кэш
-                    </Button>
-                  </Group>
-                </Group>
               </Stack>
             )}
 

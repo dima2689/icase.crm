@@ -809,8 +809,7 @@ export type AutoAddMissingFieldKey =
   | 'category'
   | 'model'
   | 'retailPrice'
-  | 'fmiChecklist'
-  | 'externalImeiLock';
+  | 'fmiChecklist';
 
 export interface AutoAddReadinessCheck {
   ready: boolean;
@@ -834,9 +833,6 @@ export function evaluateAutoAddReadiness(params: {
   retailPrice: number | string | null | undefined;
   condition: 'new' | 'used';
   hasUnconfirmedFmiWarning?: boolean;
-  externalImeiFmiStatus?: 'ON' | 'OFF' | 'UNKNOWN' | null;
-  externalImeiSimLock?: 'UNLOCKED' | 'LOCKED' | 'UNKNOWN' | null;
-  externalImeiPending?: boolean;
 }): AutoAddReadinessCheck {
   const missingKeys: AutoAddMissingFieldKey[] = [];
   const missingLabels: string[] = [];
@@ -884,21 +880,6 @@ export function evaluateAutoAddReadiness(params: {
   ) {
     missingKeys.push('fmiChecklist');
     missingLabels.push('Чек-лист Б/У (FMI Off)');
-  }
-
-  if (params.externalImeiPending) {
-    missingKeys.push('externalImeiLock');
-    missingLabels.push('Ожидание проверки IMEI-API (FMI / SIM-Lock)');
-  } else if (params.externalImeiFmiStatus === 'ON' || params.externalImeiSimLock === 'LOCKED') {
-    missingKeys.push('externalImeiLock');
-    const lockReasons: string[] = [];
-    if (params.externalImeiFmiStatus === 'ON') {
-      lockReasons.push('включён Найти iPhone (FMI ON)');
-    }
-    if (params.externalImeiSimLock === 'LOCKED') {
-      lockReasons.push('SIM-Lock оператора');
-    }
-    missingLabels.push(`Блокировка IMEI-API: ${lockReasons.join(', ')}`);
   }
 
   return {
