@@ -80,6 +80,16 @@ for suite in point_with_warehouse pos_warehouse retail_availability single_shop 
   sql restored -f - < "db/tests/$suite.sql" > "$scratch/$suite"
   echo "PASS $suite"
 done
+# Only the disposable PostgreSQL instance sees the draft functions. Roll back even the DDL.
+{
+  echo 'begin;'
+  cat proposals/phase3/transactions.sql
+  echo
+  cat tests/pilot/phase3.sql
+} | sql restored -f - > "$scratch/phase3"
+sql restored -f - < db/tests/fingerprint.sql > "$scratch/after-phase3"
+cmp "$scratch/expected-sale" "$scratch/after-phase3"
+echo "PASS phase 3 transactions and original schema fingerprint"
 for db in tenant_a tenant_b raceqa exchangeqa; do
   sql postgres -c "create database $db template restored"
   sql postgres -c "alter database $db set search_path=public,extensions"
