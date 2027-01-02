@@ -126,7 +126,12 @@ const MATRIX_KEYS: PermissionKey[] = [
   'canManageStaff',
 ];
 
-const MATRIX_SECTIONS: Array<{ key: AppSectionKey; label: string; defaultRoles: readonly StaffRole[] }> = [
+const MATRIX_SECTIONS: Array<{
+  key: AppSectionKey;
+  label: string;
+  defaultRoles: readonly StaffRole[];
+  ownerOnly?: boolean;
+}> = [
   { key: 'pos', label: 'Касса (POS)', defaultRoles: ['owner', 'manager', 'seller'] },
   { key: 'summary', label: 'Сводка дня', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
   { key: 'stock', label: 'Склад и товары', defaultRoles: ['owner', 'manager', 'storekeeper', 'seller'] },
@@ -136,8 +141,11 @@ const MATRIX_SECTIONS: Array<{ key: AppSectionKey; label: string; defaultRoles: 
   { key: 'clients', label: 'Клиенты', defaultRoles: ['owner', 'manager', 'seller', 'master'] },
   { key: 'printing', label: 'Печать ценников и актов', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
   { key: 'help', label: 'Инструкции и регламенты', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
+  { key: 'price-monitor', label: 'Мониторинг цен', defaultRoles: ['owner', 'manager'] },
   { key: 'analytics', label: 'Аналитика руководителя', defaultRoles: ['owner', 'manager'] },
   { key: 'settings', label: 'Настройки CRM', defaultRoles: ['owner', 'manager'] },
+  { key: 'telegram-bot', label: 'Telegram-бот (только Владелец)', defaultRoles: ['owner'], ownerOnly: true },
+  { key: 'tradein-bot', label: 'Trade-in · бот (только Владелец)', defaultRoles: ['owner'], ownerOnly: true },
 ];
 
 const GRANULAR_DENY_OPTIONS: Array<{ value: string; label: string }> = [
@@ -1098,7 +1106,7 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
                     onChange={(v) => setMatrixMode(v as 'permissions' | 'sections')}
                     data={[
                       { value: 'permissions', label: 'Действия и поля (16)' },
-                      { value: 'sections', label: 'Разделы меню (11)' },
+                      { value: 'sections', label: 'Разделы меню (14)' },
                     ]}
                   />
                   {perms.isOwner && hasPolicyOverrides && (
@@ -1220,7 +1228,7 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
                           );
                           return (
                             <Table.Td key={r} style={{ textAlign: 'center' }}>
-                              {isOwnerCol || !perms.isOwner ? (
+                              {isOwnerCol || sec.ownerOnly || !perms.isOwner ? (
                                 <Badge
                                   size="xs"
                                   variant="light"

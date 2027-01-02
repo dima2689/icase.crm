@@ -351,6 +351,7 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
               <Table.Tr>
                 <Table.Th>Услуга</Table.Th>
                 <Table.Th>Категория</Table.Th>
+                <Table.Th>Область</Table.Th>
                 <Table.Th>Цена (₽)</Table.Th>
                 {showCost && <Table.Th>Себестоимость</Table.Th>}
                 <Table.Th>Быстрый доступ POS</Table.Th>
@@ -374,6 +375,11 @@ export function StockServicesPanel({ staff }: StockServicesPanelProps) {
                   <Table.Td>
                     <Badge size="sm" variant="light" color={CATEGORY_COLORS[svc.category] || 'gray'}>
                       {svc.category}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge size="xs" variant="outline" color={SCOPE_COLORS[svc.scope] || 'gray'}>
+                      {SERVICE_SCOPE_LABELS[svc.scope]}
                     </Badge>
                   </Table.Td>
                   <Table.Td className="tabular-nums">

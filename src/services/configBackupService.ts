@@ -9,6 +9,35 @@ import {
   type CrmModuleConfigV1,
 } from '../core/config/moduleConfig';
 import {
+  loadCustomSavedViews,
+  normalizeSavedViewsState,
+  saveCustomSavedViews,
+  type SavedViewsStateV1,
+} from '../core/config/savedViews';
+import {
+  loadSectionGuideNotes,
+  normalizeSectionGuideNotes,
+  saveSectionGuideNotes,
+} from '../core/config/sectionGuides';
+import {
+  loadTableColumnsState,
+  normalizeTableColumnsState,
+  saveTableColumnsState,
+  type TableColumnsStateV1,
+} from '../core/config/tableColumnsConfig';
+import {
+  loadRolePolicyOverrides,
+  normalizeRolePolicyOverrides,
+  saveRolePolicyOverrides,
+  type RolePolicyOverridesV1,
+} from '../core/rbac/rolePolicyMatrix';
+import {
+  clearStaffAuditEntries,
+  getStaffAuditEntries,
+  mergeStaffAuditEntries,
+  type StaffAuditEntry,
+} from '../core/telemetry/auditLog';
+import {
   listPrintTemplatesSync,
   replaceAllPrintTemplatesInStorage,
 } from '../api/printTemplates';
@@ -216,6 +245,11 @@ export interface CrmConfigBackupSections {
   activeDrafts?: ActiveDraftsBackupSection | null;
   uiPreferences?: Record<string, string> | null;
   moduleConfig?: CrmModuleConfigV1 | null;
+  savedViews?: SavedViewsStateV1 | null;
+  rolePolicies?: RolePolicyOverridesV1 | null;
+  tableColumns?: TableColumnsStateV1 | null;
+  guideNotes?: Record<string, string> | null;
+  staffAuditLog?: StaffAuditEntry[] | null;
 }
 
 export interface CrmConfigBackupV1 {
@@ -565,6 +599,11 @@ export function buildCrmBackupPayload(options?: { includeSecrets?: boolean }): C
       posParkedCarts: posParkedCarts && posParkedCarts.length > 0 ? posParkedCarts : null,
       priceMonitorSources,
       moduleConfig: loadModuleConfig(),
+      savedViews: loadCustomSavedViews(),
+      rolePolicies: loadRolePolicyOverrides(),
+      tableColumns: loadTableColumnsState(),
+      guideNotes: loadSectionGuideNotes(),
+      staffAuditLog: getStaffAuditEntries(),
       workstation:
         defaultPointId || scannerSoundEnabled !== null || receiveAutoPrint !== null
           ? {
@@ -1020,6 +1059,64 @@ export function parseAndValidateBackup(fileText: string): ParsedBackupValidation
       key: 'moduleConfig',
       label: 'Конструктор разделов, справочники и произвольные поля',
       detail: `9 разделов CRM · доп. полей: ${customFieldsCount}`,
+    });
+  }
+
+  if (sections.savedViews && isPlainRecord(sections.savedViews)) {
+    const cleanViews = normalizeSavedViewsState(sections.savedViews);
+    sections.savedViews = cleanViews;
+    const viewsTotal = cleanViews.stock.length + cleanViews.repairs.length + cleanViews.preorders.length;
+    if (viewsTotal > 0) {
+      sectionItems.push({
+        key: 'savedViews',
+        label: 'Пользовательские сохранённые виды таблиц',
+        detail: `Видов: ${viewsTotal}`,
+      });
+    }
+  }
+
+  if (sections.rolePolicies && isPlainRecord(sections.rolePolicies)) {
+    const cleanPolicies = normalizeRolePolicyOverrides(sections.rolePolicies);
+    sections.rolePolicies = cleanPolicies;
+    const overridesCount =
+      Object.keys(cleanPolicies.permissions).length + Object.keys(cleanPolicies.sections).length;
+    if (overridesCount > 0) {
+      sectionItems.push({
+        key: 'rolePolicies',
+        label: 'Матрица прав ролей и доступа к разделам',
+        detail: `Переопределений ролей: ${overridesCount}`,
+      });
+    }
+  }
+
+  if (sections.tableColumns && isPlainRecord(sections.tableColumns)) {
+    const cleanCols = normalizeTableColumnsState(sections.tableColumns);
+    sections.tableColumns = cleanCols;
+    sectionItems.push({
+      key: 'tableColumns',
+      label: 'Настройка видимости и порядка колонок таблиц',
+      detail: 'Склад, Ремонты, Предзаказы',
+    });
+  }
+
+  if (sections.guideNotes && isPlainRecord(sections.guideNotes)) {
+    const cleanNotes = normalizeSectionGuideNotes(sections.guideNotes);
+    sections.guideNotes = cleanNotes;
+    const notesCount = Object.keys(cleanNotes).length;
+    if (notesCount > 0) {
+      sectionItems.push({
+        key: 'guideNotes',
+        label: 'Внутренние регламенты магазина по разделам',
+        detail: `Разделов с регламентом: ${notesCount}`,
+      });
+    }
+  }
+
+  if (Array.isArray(sections.staffAuditLog) && sections.staffAuditLog.length > 0) {
+    sectionItems.push({
+      key: 'staffAuditLog',
+      label: 'Журнал действий сотрудников',
+      detail: `Записей: ${sections.staffAuditLog.length}`,
     });
   }
 
@@ -1659,6 +1756,60 @@ export function applyCrmBackup(
     } else {
       saveModuleConfig(mergeCrmModuleConfigs(loadModuleConfig(), incomingModuleCfg));
     }
+    appliedSectionsCount += 1;
+  }
+
+  if (sections.savedViews && isPlainRecord(sections.savedViews)) {
+    const incomingViews = normalizeSavedViewsState(sections.savedViews);
+    if (mode === 'replace') {
+      saveCustomSavedViews(incomingViews);
+    } else {
+      const cur = loadCustomSavedViews();
+      saveCustomSavedViews({
+        stock: [...cur.stock, ...incomingViews.stock],
+        repairs: [...cur.repairs, ...incomingViews.repairs],
+        preorders: [...cur.preorders, ...incomingViews.preorders],
+      });
+    }
+    appliedSectionsCount += 1;
+  }
+
+  if (sections.rolePolicies && isPlainRecord(sections.rolePolicies)) {
+    const incomingPolicies = normalizeRolePolicyOverrides(sections.rolePolicies);
+    if (mode === 'replace') {
+      saveRolePolicyOverrides(incomingPolicies);
+    } else {
+      const cur = loadRolePolicyOverrides();
+      saveRolePolicyOverrides(
+        normalizeRolePolicyOverrides({
+          permissions: { ...cur.permissions, ...incomingPolicies.permissions },
+          sections: { ...cur.sections, ...incomingPolicies.sections },
+        }),
+      );
+    }
+    appliedSectionsCount += 1;
+  }
+
+  if (sections.tableColumns && isPlainRecord(sections.tableColumns)) {
+    saveTableColumnsState(normalizeTableColumnsState(sections.tableColumns));
+    appliedSectionsCount += 1;
+  }
+
+  if (sections.guideNotes && isPlainRecord(sections.guideNotes)) {
+    const incomingNotes = normalizeSectionGuideNotes(sections.guideNotes);
+    if (mode === 'replace') {
+      saveSectionGuideNotes(incomingNotes);
+    } else {
+      saveSectionGuideNotes({ ...loadSectionGuideNotes(), ...incomingNotes });
+    }
+    appliedSectionsCount += 1;
+  }
+
+  if (Array.isArray(sections.staffAuditLog) && sections.staffAuditLog.length > 0) {
+    if (mode === 'replace') {
+      clearStaffAuditEntries();
+    }
+    mergeStaffAuditEntries(sections.staffAuditLog);
     appliedSectionsCount += 1;
   }
 

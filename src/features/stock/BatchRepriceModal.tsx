@@ -43,13 +43,16 @@ export function applySmartRounding(rawPrice: number, mode: RoundingMode): number
   const clamped = Math.max(0, Math.round(rawPrice));
   if (mode === 'none' || clamped === 0) return clamped;
   if (mode === '100') {
-    return Math.max(0, Math.round(clamped / 100) * 100);
+    if (clamped < 150) return clamped;
+    return Math.max(100, Math.round(clamped / 100) * 100);
   }
   if (mode === '90') {
+    if (clamped < 200) return clamped;
     const base = Math.round(clamped / 100) * 100;
-    return Math.max(90, base - 10);
+    return Math.max(190, base - 10);
   }
   // mode === '990'
+  if (clamped < 1500) return clamped;
   const base = Math.max(1000, Math.round(clamped / 1000) * 1000);
   return Math.max(990, base - 10);
 }
@@ -107,6 +110,8 @@ export function BatchRepriceModal({
   const [rounding, setRounding] = useState<RoundingMode>('90');
   const [marketFilter, setMarketFilter] = useState<MarketRowFilter>('all');
   const [allowBelowCost, setAllowBelowCost] = useState<boolean>(false);
+  const [updateCatalogBasePrice, setUpdateCatalogBasePrice] = useState<boolean>(false);
+  const hasSerializedRows = useMemo(() => rows.some((r) => r.isSerialized), [rows]);
 
   useEffect(() => {
     if (!opened) return;
@@ -115,6 +120,7 @@ export function BatchRepriceModal({
     setRounding('90');
     setMarketFilter('all');
     setAllowBelowCost(false);
+    setUpdateCatalogBasePrice(false);
   }, [opened]);
 
   const allPreviewRows = useMemo(() => {
@@ -207,7 +213,10 @@ export function BatchRepriceModal({
           row: item.row,
           newPrice: item.newPrice,
         }));
-      const res = await repriceMutation.mutateAsync(entries);
+      const res = await repriceMutation.mutateAsync({
+        entries,
+        options: { updateCatalogBasePrice },
+      });
       recordStaffAudit({
         actorName: staff.fullName || staff.email,
         actorRole: perms.roleLabel,
@@ -398,6 +407,16 @@ export function BatchRepriceModal({
             </Stack>
           </Paper>
 
+          {hasSerializedRows && (
+            <Checkbox
+              size="xs"
+              checked={updateCatalogBasePrice}
+              onChange={(e) => setUpdateCatalogBasePrice(e.currentTarget.checked)}
+              data-testid="batch-reprice-update-catalog-checkbox"
+              label="Обновить также базовую цену карточки модели (для сайта и будущих приходов; при переоценке отдельных Б/У устройств оставьте выключенным)"
+            />
+          )}
+
           {/* Предупреждение о цене ниже закупочной */}
           {belowCostCount > 0 && (
             <Alert
@@ -437,7 +456,10 @@ export function BatchRepriceModal({
                       radius="xl"
                       variant={marketFilter === 'all' ? 'filled' : 'default'}
                       color="blue"
-                      onClick={() => setMarketFilter('all')}
+                      onClick={() => {
+                        setMarketFilter('all');
+                        setAllowBelowCost(false);
+                      }}
                     >
                       Все ({allPreviewRows.length})
                     </Button>
@@ -447,7 +469,10 @@ export function BatchRepriceModal({
                       radius="xl"
                       variant={marketFilter === 'above_market' ? 'filled' : 'default'}
                       color="orange"
-                      onClick={() => setMarketFilter('above_market')}
+                      onClick={() => {
+                        setMarketFilter('above_market');
+                        setAllowBelowCost(false);
+                      }}
                     >
                       Выше рынка ({marketStats.above})
                     </Button>
@@ -457,7 +482,10 @@ export function BatchRepriceModal({
                       radius="xl"
                       variant={marketFilter === 'below_market' ? 'filled' : 'default'}
                       color="teal"
-                      onClick={() => setMarketFilter('below_market')}
+                      onClick={() => {
+                        setMarketFilter('below_market');
+                        setAllowBelowCost(false);
+                      }}
                     >
                       Ниже рынка ({marketStats.below})
                     </Button>

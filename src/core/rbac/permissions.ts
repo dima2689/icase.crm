@@ -509,16 +509,22 @@ export function checkSectionAccessForStaff(
   if (section === 'price-monitor') {
     const denied = extractDeniedTokens(staff);
     if (denied.has('view:price-monitor')) return false;
-    return (
+    const baseAllowed =
       checkPermissionForStaff(staff, 'canViewCostPrice') ||
-      checkPermissionForStaff(staff, 'canViewAnalytics')
-    );
+      checkPermissionForStaff(staff, 'canViewAnalytics');
+    return resolveRoleSectionWithPolicy(role, section, baseAllowed);
   }
   if (section === 'analytics') {
-    return checkPermissionForStaff(staff, 'canViewAnalytics');
+    const denied = extractDeniedTokens(staff);
+    if (SECTION_DENIED_TOKENS.analytics.some((token) => denied.has(token))) return false;
+    const baseAllowed = checkPermissionForStaff(staff, 'canViewAnalytics');
+    return resolveRoleSectionWithPolicy(role, section, baseAllowed);
   }
   if (section === 'settings') {
-    return checkPermissionForStaff(staff, 'canManageSettings');
+    const denied = extractDeniedTokens(staff);
+    if (SECTION_DENIED_TOKENS.settings.some((token) => denied.has(token))) return false;
+    const baseAllowed = checkPermissionForStaff(staff, 'canManageSettings');
+    return resolveRoleSectionWithPolicy(role, section, baseAllowed);
   }
 
   const sectionAllowed = resolveRoleSectionWithPolicy(

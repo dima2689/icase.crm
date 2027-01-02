@@ -190,7 +190,7 @@ export function buildRuntimeShapeSchema<T>(sample: T): ZodType<T> {
  * Единая версионированная фабрика безопасного хранения данных в `localStorage` / `sessionStorage`.
  * - Чтение: `try/catch` + проверка `version` + `schema.safeParse()`; при устаревшей версии вызывает `migrate(oldData, oldVersion)`
  *   либо безопасно возвращает `fallback` и перезаписывает чистый стейт (самоисцеление без падения UI).
- * - Запись: сравнение сериализованной строки (`lastSerialized`) для нуля лишних записей + защита от `QuotaExceededError`.
+ * - Запись: сравнение сериализованной строки (`lastSerialized`) с фактическим значением в `Storage` для нуля лишних записей + защита от `QuotaExceededError`.
  * - Межвкладочная синхронизация: уникальный `TAB_ID` + флаг `isExternalUpdate` без обратной записи (ноль пинг-понг циклов).
  */
 export function createStorageSlot<T>(config: StorageSlotConfig<T>): StorageSlot<T> {
@@ -208,7 +208,14 @@ export function createStorageSlot<T>(config: StorageSlotConfig<T>): StorageSlot<
   const healStorage = (store: Storage | null, cleanValue: T): void => {
     if (!store || !key || isExternalUpdateActive) return;
     const serialized = safeJsonStringify(buildPayloadToSerialize(cleanValue));
-    if (serialized === null || serialized === lastSerialized) return;
+    if (serialized === null) return;
+    let currentStored: string | null = null;
+    try {
+      currentStored = store.getItem(key);
+    } catch {
+      currentStored = null;
+    }
+    if (serialized === lastSerialized && currentStored === serialized) return;
     lastSerialized = serialized;
     safeStorageSetItem(store, key, serialized);
   };
@@ -323,13 +330,21 @@ export function createStorageSlot<T>(config: StorageSlotConfig<T>): StorageSlot<
     const validValue = checked.success ? checked.data : resolveFallbackValue(fallback);
     const serialized = safeJsonStringify(buildPayloadToSerialize(validValue));
     if (serialized === null) return false;
-    if (serialized === lastSerialized) {
+
+    const store = resolveStorage(storageKind);
+    if (!store || !key) return false;
+
+    let currentStored: string | null = null;
+    try {
+      currentStored = store.getItem(key);
+    } catch {
+      currentStored = null;
+    }
+    if (serialized === lastSerialized && currentStored === serialized) {
       return false;
     }
 
     lastSerialized = serialized;
-    const store = resolveStorage(storageKind);
-    if (!store || !key) return false;
 
     const ok = safeStorageSetItem(store, key, serialized);
 

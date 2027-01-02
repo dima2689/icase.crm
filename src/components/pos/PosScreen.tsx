@@ -17,6 +17,8 @@ import {
 } from '../../utils/barcodeClassifier';
 import { useDuplicatePosTabGuard } from '../../utils/tabSyncChannel';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { recordStaffAudit } from '../../core/telemetry';
+import { OfflineQueuedOperationError } from '../../services/offlineOutbox';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -690,6 +692,18 @@ export function PosScreen({
 
     const formattedPhone = po.customerPhone ? formatPhoneDisplay(po.customerPhone) : '';
 
+    const currentDraftValues = getValues();
+    if (currentDraftValues.items.length > 0 && !activePreorderCheckout) {
+      const autoSaved = parkCart(currentDraftValues, null);
+      if (autoSaved) {
+        notifications.show({
+          color: 'blue',
+          title: 'Текущий чек сохранён в отложенные',
+          message: `Предыдущая корзина сохранена как «${autoSaved.label}» перед выдачей предзаказа`,
+        });
+      }
+    }
+
     reset({
       ...INITIAL_FORM_VALUES,
       items: [poLine],
@@ -718,12 +732,42 @@ export function PosScreen({
     onConsumePendingPreorderCheckout?.();
   }, [pendingPreorderCheckout, reset, isBelowDesktop, onConsumePendingPreorderCheckout]);
 
+  const [seededClientDiscount, setSeededClientDiscount] = useState<{
+    phone10: string;
+    discount: number;
+  } | null>(null);
+
+  // Автоматическая отвязка предзаказа и его предоплаты, если кассир удалил товар предзаказа из чека
+  useEffect(() => {
+    if (!activePreorderCheckout) return;
+    const poTag = `Предзаказ №${activePreorderCheckout.preorderNum}`;
+    const stillInCart = watchedItems.some(
+      (it) =>
+        Boolean(it.comment && it.comment.includes(poTag)) ||
+        (Boolean(activePreorderCheckout.unitId) && it.unitId === activePreorderCheckout.unitId) ||
+        (Boolean(activePreorderCheckout.productId) && it.productId === activePreorderCheckout.productId),
+    );
+    if (!stillInCart) {
+      setActivePreorderCheckout(null);
+      setValue('prepaidDeposit', 0, { shouldDirty: true, shouldValidate: true });
+      notifications.show({
+        color: 'gray',
+        title: 'Предзаказ отвязан от чека',
+        message: `Позиция предзаказа №${activePreorderCheckout.preorderNum} удалена из корзины, аванс сброшен`,
+      });
+    }
+  }, [activePreorderCheckout, watchedItems, setValue]);
+
   // Предзаполнение клиента при переходе «Новая продажа» из карточки клиента
   useEffect(() => {
     if (!pendingCustomer) return;
     const formattedPhone = pendingCustomer.phone
       ? formatPhoneDisplay(pendingCustomer.phone)
       : '';
+    const disc = Math.max(0, Number(pendingCustomer.discount) || 0);
+    setSeededClientDiscount(
+      disc > 0 ? { phone10: extractPhone10(formattedPhone), discount: disc } : null,
+    );
     setValue('customerPhone', formattedPhone, { shouldDirty: true, shouldValidate: true });
     setValue(
       'customerName',
@@ -737,7 +781,7 @@ export function PosScreen({
     notifications.show({
       color: 'blue',
       title: 'Клиент привязан к чеку',
-      message: `${pendingCustomer.name}${formattedPhone ? ` · ${formattedPhone}` : ''}`,
+      message: `${pendingCustomer.name}${formattedPhone ? ` · ${formattedPhone}` : ''}${disc > 0 ? ` · скидка ${disc}%` : ''}`,
     });
     onConsumePendingCustomer?.();
   }, [pendingCustomer, setValue, onConsumePendingCustomer, isBelowDesktop]);
@@ -749,6 +793,45 @@ export function PosScreen({
       setValue('customerName', found.name, { shouldDirty: true });
     }
   }, [customerLookupQuery.data, getValues, setValue]);
+
+  const activeClientDiscountPct = useMemo(() => {
+    const phone10 = extractPhone10(watchedPhone);
+    const fromDb = Number(customerLookupQuery.data?.discount) || 0;
+    if (fromDb > 0) return Math.min(100, fromDb);
+    if (seededClientDiscount && seededClientDiscount.phone10 === phone10) {
+      return Math.min(100, seededClientDiscount.discount);
+    }
+    return 0;
+  }, [watchedPhone, customerLookupQuery.data?.discount, seededClientDiscount]);
+
+  const handleApplyClientDiscountToCart = () => {
+    if (activeClientDiscountPct <= 0 || watchedItems.length === 0) return;
+    const sellerLimit =
+      !canViewCostPrice && !canManageSettings && posCfg.logic.maxSellerDiscountPct > 0
+        ? posCfg.logic.maxSellerDiscountPct
+        : 100;
+    const pctToApply = Math.min(activeClientDiscountPct, sellerLimit);
+    let appliedLines = 0;
+    watchedItems.forEach((line, idx) => {
+      if (line.comment?.includes('Предзаказ №')) return;
+      const qty = Math.max(1, Number(line.qty) || 1);
+      const discRub = computeDiscountRubles(line.price, qty, 'percent', pctToApply);
+      setValue(`items.${idx}.discountMode`, 'percent', { shouldDirty: true });
+      setValue(`items.${idx}.discountInput`, pctToApply, { shouldDirty: true });
+      setValue(`items.${idx}.discount`, discRub, { shouldDirty: true, shouldValidate: true });
+      appliedLines += 1;
+    });
+    if (appliedLines > 0) {
+      notifications.show({
+        color: 'teal',
+        title: `Применена скидка клиента −${pctToApply}%`,
+        message:
+          pctToApply < activeClientDiscountPct
+            ? `Ограничена лимитом продавца (${sellerLimit}%) для ${appliedLines} поз.`
+            : `Обновлено позиций в чеке: ${appliedLines}`,
+      });
+    }
+  };
 
   const totals = useMemo(
     () =>
@@ -1135,6 +1218,12 @@ export function PosScreen({
         .filter((i) => i.hidden)
         .map((i) => (i.name || i.label).trim().toLowerCase()),
     );
+    for (const p of pinnedServices) {
+      const key = p.name.trim().toLowerCase();
+      if (!key || seen.has(key) || hiddenNames.has(key)) continue;
+      seen.add(key);
+      out.push({ id: p.id, name: p.name, price: p.price });
+    }
     for (const cfgItem of getVisibleDictionaryItems(posCfg.dictionaries.quickServices)) {
       const label = (cfgItem.name || cfgItem.label).trim();
       const key = label.toLowerCase();
@@ -1145,12 +1234,6 @@ export function PosScreen({
         name: label,
         price: cfgItem.defaultPrice ?? cfgItem.price,
       });
-    }
-    for (const p of pinnedServices) {
-      const key = p.name.trim().toLowerCase();
-      if (!key || seen.has(key) || hiddenNames.has(key)) continue;
-      seen.add(key);
-      out.push({ id: p.id, name: p.name, price: p.price });
     }
     return out;
   }, [pinnedServices, posCfg.dictionaries.quickServices]);
@@ -2178,6 +2261,35 @@ export function PosScreen({
         });
       }
 
+      const belowCostLines = values.items.filter((it) => {
+        if (it.cost == null || it.cost <= 0) return false;
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const netUnit = (toKopeks(it.price) * qty - toKopeks(it.discount)) / qty;
+        return netUnit < toKopeks(it.cost);
+      });
+      if (
+        computed.totalMarkdownKopeks > 0 ||
+        belowCostLines.length > 0 ||
+        (values.tradeIn.enabled && computed.effectiveTradeInKopeks > 0)
+      ) {
+        const parts: string[] = [];
+        if (computed.totalMarkdownKopeks > 0) {
+          parts.push(`скидка ${formatMoney(fromKopeks(computed.totalMarkdownKopeks))}`);
+        }
+        if (values.tradeIn.enabled && computed.effectiveTradeInKopeks > 0) {
+          parts.push(`Trade-In ${formatMoney(fromKopeks(computed.effectiveTradeInKopeks))}`);
+        }
+        if (belowCostLines.length > 0) {
+          parts.push(`ниже закупки: ${belowCostLines.length} поз.`);
+        }
+        recordStaffAudit({
+          actorName: staff.fullName || staff.email,
+          actorRole: staff.role,
+          category: 'module_config',
+          summary: `Чек №${receipt.saleNum} (${formatMoney(receipt.total)}): ${parts.join(', ')}`,
+        });
+      }
+
       clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
       setPosCustomFieldValues({});
       setMobileCartOpen(false);
@@ -2186,6 +2298,17 @@ export function PosScreen({
         void printSalesReceipt80mm([receiptToThermalPrintData(receipt)]).catch(() => undefined);
       }
     } catch (err) {
+      if (err instanceof OfflineQueuedOperationError) {
+        handleClearReceipt();
+        setPosCustomFieldValues({});
+        setMobileCartOpen(false);
+        notifications.show({
+          color: 'orange',
+          title: 'Продажа сохранена в офлайн-очередь',
+          message: err.message,
+        });
+        return;
+      }
       if (isDuplicateOperationError(err)) {
         requestIdRef.current = createOperationId();
         notifications.show({
@@ -2407,7 +2530,7 @@ export function PosScreen({
     const currentValues = getValues();
     if (currentValues.items.length === 0) return;
 
-    const parked = parkCart(currentValues);
+    const parked = parkCart(currentValues, activePreorderCheckout);
     if (!parked) return;
 
     handleClearReceipt();
@@ -2429,19 +2552,25 @@ export function PosScreen({
     const { restored, autoParked } = restoreParkedCart(
       cartId,
       currentValues.items.length > 0 ? currentValues : null,
+      activePreorderCheckout,
     );
     if (!restored) return;
 
     const restoredForm = sanitizeHydratedPosFormValues(parkedCartToFormValues(restored), canViewCostPrice);
     reset(restoredForm);
-    setActivePreorderCheckout(null);
+    setActivePreorderCheckout(restored.preorderCheckout ?? null);
     setEditingItemIndex(null);
     setClientOpen(
       Boolean(
         restoredForm.customerName.trim() || extractPhone10(restoredForm.customerPhone).length > 0,
       ),
     );
-    setTradeInOpen(Boolean(restoredForm.tradeIn.enabled && restoredForm.tradeIn.amount > 0));
+    setTradeInOpen(
+      Boolean(
+        restoredForm.tradeIn.enabled &&
+          (restoredForm.tradeIn.amount > 0 || restoredForm.tradeIn.device.trim()),
+      ),
+    );
     requestIdRef.current = generateUuid();
 
     if (openMobileDrawer && isBelowDesktop) {
@@ -3232,16 +3361,43 @@ export function PosScreen({
               <Collapse in={clientOpen}>
                 <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                   <Stack gap={6}>
-                    {customerLookupQuery.data && (
-                      <Group justify="space-between">
-                        <Badge
-                          size="xs"
-                          color="teal"
-                          variant="light"
-                          leftSection={<UserCheck size={11} />}
-                        >
-                          Клиент найден в базе
-                        </Badge>
+                    {(customerLookupQuery.data || activeClientDiscountPct > 0) && (
+                      <Group justify="space-between" wrap="wrap" gap={4}>
+                        <Group gap={4} wrap="wrap">
+                          {customerLookupQuery.data && (
+                            <Badge
+                              size="xs"
+                              color="teal"
+                              variant="light"
+                              leftSection={<UserCheck size={11} />}
+                            >
+                              Клиент найден в базе
+                            </Badge>
+                          )}
+                          {activeClientDiscountPct > 0 && (
+                            <Badge
+                              size="xs"
+                              color="grape"
+                              variant="light"
+                              className="tabular-nums"
+                              data-testid="pos-client-discount-badge"
+                            >
+                              Скидка клиента: −{activeClientDiscountPct}%
+                            </Badge>
+                          )}
+                        </Group>
+                        {activeClientDiscountPct > 0 && fields.length > 0 && (
+                          <Button
+                            type="button"
+                            size="compact-xs"
+                            variant="light"
+                            color="grape"
+                            data-testid="pos-apply-client-discount-btn"
+                            onClick={handleApplyClientDiscountToCart}
+                          >
+                            Применить −{activeClientDiscountPct}% к чеку
+                          </Button>
+                        )}
                       </Group>
                     )}
                     <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
@@ -3478,6 +3634,44 @@ export function PosScreen({
                         />
                       </SimpleGrid>
 
+                      {!totals.isSplitBalanced && totals.splitDiffKopeks !== 0 && (
+                        <Group gap={4} wrap="wrap">
+                          <Text size="11px" c="dimmed">
+                            Записать остаток на:
+                          </Text>
+                          {(
+                            [
+                              { key: 'splitCash', label: 'Наличные', cur: watchedSplitCash },
+                              { key: 'splitCard', label: 'Карту', cur: watchedSplitCard },
+                              { key: 'splitSbp', label: 'СБП', cur: watchedSplitSbp },
+                            ] as const
+                          ).map((btn) => (
+                            <Button
+                              key={btn.key}
+                              type="button"
+                              size="compact-xs"
+                              variant="light"
+                              color="blue"
+                              h={20}
+                              px={6}
+                              data-testid={`pos-split-balance-${btn.key}`}
+                              onClick={() => {
+                                const nextKopeks = Math.max(
+                                  0,
+                                  toKopeks(Number(btn.cur) || 0) + totals.splitDiffKopeks,
+                                );
+                                setValue(btn.key, fromKopeks(nextKopeks), {
+                                  shouldDirty: true,
+                                  shouldValidate: true,
+                                });
+                              }}
+                            >
+                              {btn.label}
+                            </Button>
+                          ))}
+                        </Group>
+                      )}
+
                       <Group justify="space-between">
                         <Text size="11px" c="dimmed">
                           Распределено: {formatMoney(fromKopeks(totals.splitSumKopeks))}
@@ -3583,10 +3777,18 @@ export function PosScreen({
                   className="tabular-nums"
                   style={{ flexShrink: 0 }}
                 >
-                  −{formatMoney(fromKopeks(totals.tradeInKopeks))}
+                  −{formatMoney(fromKopeks(totals.effectiveTradeInKopeks))}
                 </Text>
               </Group>
             )}
+
+            {totals.subtotalKopeks > 0 &&
+              totals.tradeInKopeks + totals.prepaidDepositKopeks > totals.subtotalKopeks && (
+                <Text size="11px" fw={600} c="orange.8" className="tabular-nums">
+                  Зачёт превышает сумму товаров — вычет ограничен суммой чека (
+                  {formatMoney(fromKopeks(totals.subtotalKopeks))})
+                </Text>
+              )}
 
             <Group justify="space-between" align="baseline">
               <Text size="sm" fw={700}>

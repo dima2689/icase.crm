@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { PendingPreorderCheckoutContext } from '../api/types';
 import { fromKopeks, generateUuid } from '../utils/format';
 import {
   calculateReceiptTotals,
@@ -31,9 +32,13 @@ export interface ParkedCartRecord {
   items: SaleLineItemForm[];
   client: ParkedCartClient;
   tradeIn: SaleFormValues['tradeIn'];
+  /** Зачтённая предоплата по предзаказу (₽) */
+  prepaidDeposit?: number;
+  /** Привязанный контекст выдачи предзаказа */
+  preorderCheckout?: PendingPreorderCheckoutContext | null;
   /** Общая сумма скидок и уценки по чеку (₽) */
   discount: number;
-  /** Итого к оплате с учётом скидок и Trade-In (₽) */
+  /** Итого к оплате с учётом скидок, предоплаты и Trade-In (₽) */
   totalSum: number;
   payment?: ParkedCartPaymentSnapshot;
 }
@@ -74,12 +79,19 @@ function writeAllParkedCarts(records: ParkedCartRecord[]): void {
   }
 }
 
-function buildParkedRecord(locationId: string, values: SaleFormValues, seq: number): ParkedCartRecord {
+function buildParkedRecord(
+  locationId: string,
+  values: SaleFormValues,
+  seq: number,
+  preorderCheckout?: PendingPreorderCheckoutContext | null,
+): ParkedCartRecord {
   const computed = calculateReceiptTotals(values);
   const cleanName = values.customerName.trim();
   const cleanPhone = values.customerPhone.trim();
-  const label =
+  const poLabel = preorderCheckout ? `ПЗ №${preorderCheckout.preorderNum}` : '';
+  const baseLabel =
     cleanName || (cleanPhone.replace(/\D+/g, '').length >= 10 ? cleanPhone : `Чек #${seq}`);
+  const label = poLabel && !baseLabel.includes(poLabel) ? `${baseLabel} (${poLabel})` : baseLabel;
 
   return {
     id: generateUuid(),
@@ -93,6 +105,8 @@ function buildParkedRecord(locationId: string, values: SaleFormValues, seq: numb
       phone: values.customerPhone,
     },
     tradeIn: { ...values.tradeIn },
+    prepaidDeposit: Math.max(0, Number(values.prepaidDeposit) || 0),
+    preorderCheckout: preorderCheckout ? { ...preorderCheckout } : null,
     discount: fromKopeks(computed.totalMarkdownKopeks),
     totalSum: fromKopeks(computed.totalKopeks),
     payment: {
@@ -118,7 +132,7 @@ export function parkedCartToFormValues(cart: ParkedCartRecord): SaleFormValues {
           imei: '',
           amount: 0,
         },
-    prepaidDeposit: 0,
+    prepaidDeposit: Math.max(0, Number(cart.prepaidDeposit) || 0),
     paymentMode: cart.payment?.paymentMode ?? 'cash',
     cashReceived: cart.payment?.cashReceived ?? '',
     splitCash: cart.payment?.splitCash ?? 0,
@@ -146,13 +160,16 @@ export function useParkedCarts(locationId: string | null) {
   }, [allCarts, locationId]);
 
   const parkCart = useCallback(
-    (values: SaleFormValues): ParkedCartRecord | null => {
+    (
+      values: SaleFormValues,
+      preorderCheckout?: PendingPreorderCheckoutContext | null,
+    ): ParkedCartRecord | null => {
       if (!locationId || values.items.length === 0) return null;
 
       const snapshot = readAllParkedCarts();
       const locationCarts = snapshot.filter((c) => c.locationId === locationId);
       const maxSeq = locationCarts.reduce((max, c) => Math.max(max, Number(c.seq) || 0), 0);
-      const record = buildParkedRecord(locationId, values, maxSeq + 1);
+      const record = buildParkedRecord(locationId, values, maxSeq + 1, preorderCheckout);
       const next = [...snapshot, record];
 
       writeAllParkedCarts(next);
@@ -165,12 +182,13 @@ export function useParkedCarts(locationId: string | null) {
   /**
    * Восстанавливает выбранный отложенный чек.
    * Если в текущей корзине уже есть позиции (currentValues.items.length > 0),
-   * атомарно паркует текущий чек в localStorage, чтобы кассир ничего не потерял.
+   * атомарно паркует текущий чек (вместе с привязанным предзаказом и предоплатой) в localStorage.
    */
   const restoreParkedCart = useCallback(
     (
       cartId: string,
       currentValues?: SaleFormValues | null,
+      currentPreorderCheckout?: PendingPreorderCheckoutContext | null,
     ): { restored: ParkedCartRecord | null; autoParked: ParkedCartRecord | null } => {
       if (!locationId) return { restored: null, autoParked: null };
 
@@ -184,7 +202,12 @@ export function useParkedCarts(locationId: string | null) {
       if (currentValues && currentValues.items.length > 0) {
         const locationCarts = snapshot.filter((c) => c.locationId === locationId);
         const maxSeq = locationCarts.reduce((max, c) => Math.max(max, Number(c.seq) || 0), 0);
-        autoParked = buildParkedRecord(locationId, currentValues, maxSeq + 1);
+        autoParked = buildParkedRecord(
+          locationId,
+          currentValues,
+          maxSeq + 1,
+          currentPreorderCheckout,
+        );
         withoutTarget.push(autoParked);
       }
 

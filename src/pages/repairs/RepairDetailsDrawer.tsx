@@ -298,7 +298,7 @@ export function RepairDetailsDrawer({
   const isManagerOrOwner = isOwnerOrAdminUser(staff);
   const perms = usePermissions(staff);
   const canInstallParts = perms.canInstallRepairParts;
-  const canViewCost = perms.canViewCostPrice || perms.canInstallRepairParts;
+  const canViewCost = perms.canViewCostPrice;
   const canEditOrder = !isClosed || isManagerOrOwner;
 
   const extraConditionChips = useMemo(
@@ -913,7 +913,7 @@ export function RepairDetailsDrawer({
       });
       return;
     }
-    const requireShift = shopSettingsQuery.data?.requireShift ?? true;
+    const requireShift = (shopSettingsQuery.data?.requireShift ?? true) && moduleConfig.shifts.logic.blockSalesWithoutOpenShift;
     if ((requireShift || prepayMethodDraft === 'cash') && !currentShift) {
       notifications.show({
         color: 'red',
@@ -2944,10 +2944,14 @@ function CompleteRepairModal({
 }: CompleteRepairModalProps) {
   const { isMobile } = useResponsive();
   const settingsQuery = useShopSettings();
-  const requireShift = settingsQuery.data?.requireShift ?? true;
+  const { config: modalModuleCfg } = useModuleConfig();
+  const completePerms = usePermissions(staff);
+  const requireShift =
+    (settingsQuery.data?.requireShift ?? true) &&
+    modalModuleCfg.shifts.logic.blockSalesWithoutOpenShift;
   const completeMutation = useCompleteRepair();
 
-  const allowDiscount = isOwnerOrAdminUser(staff);
+  const allowDiscount = completePerms.canViewCostPrice || completePerms.canManageSettings;
   const [issuedDone, setIssuedDone] = useState(false);
   const [issuedFinalPrice, setIssuedFinalPrice] = useState(baseTotal);
   const [printingWarranty, setPrintingWarranty] = useState(false);

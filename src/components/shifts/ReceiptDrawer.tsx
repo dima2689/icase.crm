@@ -1,3 +1,5 @@
+import { recordStaffAudit } from '../../core/telemetry';
+import { useShiftCashOutSummary } from '../../services/cashOutService';
 import { useCrmNetworkStatus } from '../../utils/offlineCatalogSync';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -579,11 +581,8 @@ export function RefundReceiptModal({
     [receipt, watchedQuantities],
   );
 
-  const expectedDrawerCash =
-    currentShift?.metrics?.expectedCashInDrawer ??
-    currentShift?.expectedCash ??
-    currentShift?.openCash ??
-    0;
+  const { summary: liveDrawerSummary } = useShiftCashOutSummary(currentShift, receipt.pointId);
+  const expectedDrawerCash = currentShift ? liveDrawerSummary.currentCashInDrawer : 0;
 
   const cashShortageWarning =
     watchedMethod === 'cash' && (!currentShift || computedAmount > expectedDrawerCash);
@@ -651,6 +650,12 @@ export function RefundReceiptModal({
         items: returnedItems,
       });
 
+      recordStaffAudit({
+        actorName: staff?.fullName || staff?.email || receipt.cashierName || 'Сотрудник',
+        actorRole: staff?.role,
+        category: 'module_config',
+        summary: `Возврат по чеку №${receipt.num}: ${formatMoney(exactAmount)} (${methodLabels[values.method] || values.method}${values.isDefect ? ', брак' : ''})`,
+      });
       onRefundSuccess();
     } catch (err) {
       notifications.show({
@@ -792,11 +797,20 @@ export function RefundReceiptModal({
               control={control}
               name="method"
               render={({ field }) => (
-                <SegmentedControl
-                  fullWidth
-                  size="xs"
-                  color="blue"
-                  value={field.value}
+                <>
+                  {receipt.payments.length > 1 && (
+                    <Text size="11px" c="dimmed" mb={4} className="tabular-nums">
+                      Исходная оплата чека:{' '}
+                      {receipt.payments
+                        .map((p) => `${({ cash: 'Наличные', card: 'Карта', sbp: 'СБП', transfer: 'Перевод' }[p.method] || p.method)}: ${formatMoney(p.amount)}`)
+                        .join(' · ')}
+                    </Text>
+                  )}
+                  <SegmentedControl
+                    fullWidth
+                    size="xs"
+                    color="blue"
+                    value={field.value}
                   onChange={(v) => field.onChange(v as RefundPayMethod)}
                   data={[
                     { label: 'Наличные', value: 'cash' },
@@ -805,6 +819,7 @@ export function RefundReceiptModal({
                     { label: 'Перевод', value: 'transfer' },
                   ]}
                 />
+                </>
               )}
             />
           </Box>
@@ -885,6 +900,7 @@ export function RefundReceiptModal({
                     loading={refundMutation.isPending}
                     disabled={
                       !online ||
+                      (watchedMethod === 'cash' && !currentShift) ||
                       (computedAmount <= 0 && refundableItems.every((i) => i.price > 0))
                     }
                   >

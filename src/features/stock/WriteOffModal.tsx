@@ -4,6 +4,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   Group,
   NumberInput,
   Paper,
@@ -32,6 +33,12 @@ import {
 } from '../../core/ui';
 import { useResponsive } from '../../hooks/useResponsive';
 import { notifyTelegramWriteOff } from '../../services/telegramBotService';
+import { recordStaffAudit } from '../../core/telemetry';
+import {
+  findReservationForStockRow,
+  loadStockReservationsMap,
+  removeStockReservation,
+} from '../../services/stock/stockReservations';
 import { formatMoney, generateUuid } from '../../utils/format';
 
 export const WRITE_OFF_REASONS = [
@@ -90,11 +97,21 @@ export function WriteOffModal({
   const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesMap>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
+  const [confirmReservedOverride, setConfirmReservedOverride] = useState(false);
   const [requestId, setRequestId] = useState<string>(() => generateUuid());
+
+  const reservedMatches = useMemo(() => {
+    if (!opened) return [];
+    const map = loadStockReservationsMap();
+    return eligibleRows
+      .map((row) => ({ row, reservation: findReservationForStockRow(row, map) }))
+      .filter((x): x is { row: typeof eligibleRows[number]; reservation: NonNullable<typeof x.reservation> } => Boolean(x.reservation));
+  }, [opened, eligibleRows]);
 
   useEffect(() => {
     if (!opened) return;
     setReason('');
+    setConfirmReservedOverride(false);
     setComment('');
     setCustomFieldValues({});
     setSubmitAttempted(false);
@@ -141,6 +158,7 @@ export function WriteOffModal({
     setSubmitAttempted(true);
     if (!canWriteOff || eligibleRows.length === 0 || writeOffMutation.isPending) return;
     if (!validation.success) return;
+    if (reservedMatches.length > 0 && !confirmReservedOverride) return;
 
     const payloadItems = eligibleRows.map((r) => ({
       row: r,
@@ -175,6 +193,20 @@ export function WriteOffModal({
         docNum: result.docNums.join(', ') || undefined,
       }).catch(() => {
         // Ошибка Telegram не блокирует списание
+      });
+
+      for (const { row } of reservedMatches) {
+        removeStockReservation({
+          rowId: row.rowId,
+          unitId: row.unitId,
+          productId: row.productId,
+        });
+      }
+      recordStaffAudit({
+        actorName: staff.fullName || staff.email,
+        actorRole: perms.roleLabel,
+        category: 'module_config',
+        summary: `Списание со склада: ${result.writtenOffCount} шт., причина «${reason.trim()}»${result.docNums.length > 0 ? ` (${result.docNums.join(', ')})` : ''}`,
       });
 
       notifications.show({
@@ -226,6 +258,36 @@ export function WriteOffModal({
             </Alert>
           ) : (
             <>
+              {reservedMatches.length > 0 && (
+                <Alert
+                  color="orange"
+                  variant="light"
+                  icon={<AlertTriangle size={16} />}
+                  title={`Внимание: в списке есть товар в резерве (${reservedMatches.length} шт.)`}
+                  data-testid="writeoff-reserved-warning"
+                >
+                  <Stack gap={6}>
+                    <Text size="xs">
+                      Зарезервировано под клиента:{' '}
+                      {reservedMatches
+                        .map(
+                          ({ row, reservation }) =>
+                            `${row.model} (${reservation.customerName || reservation.customerPhone || 'клиент'})`,
+                        )
+                        .join(', ')}
+                      .
+                    </Text>
+                    <Checkbox
+                      size="xs"
+                      color="orange"
+                      checked={confirmReservedOverride}
+                      onChange={(e) => setConfirmReservedOverride(e.currentTarget.checked)}
+                      label="Подтверждаю снятие резерва и списание этой позиции"
+                    />
+                  </Stack>
+                </Alert>
+              )}
+
               {/* Список списываемых позиций */}
               <Box>
                 <Text size="xs" fw={600} c="dimmed" mb={6}>

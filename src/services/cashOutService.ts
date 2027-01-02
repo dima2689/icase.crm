@@ -15,7 +15,9 @@ import {
   kopeksToMoneyExact,
   moneyToKopeksExact,
 } from '../core/money/cashMath';
+import { recordStaffAudit } from '../core/telemetry/auditLog';
 import { generateUuid } from '../utils/format';
+import { classifyOutboxServerError } from './offlineOutbox';
 
 export const CASH_OUT_OPS_STORAGE_KEY = 'crm_cash_out_ops_v1';
 export const CASH_OUT_OPS_UPDATED_EVENT = 'icase-cash-out-ops-updated';
@@ -364,8 +366,12 @@ export async function recordCashOutOperation(
             requestId: id,
           });
           syncedToServer = true;
-        } catch {
-          // Безопасный локальный fallback (например, при офлайне или тестовом стенде)
+        } catch (err) {
+          const classified = classifyOutboxServerError(err);
+          if (classified.category === 'auth' || classified.category === 'conflict') {
+            throw err;
+          }
+          // Безопасный локальный fallback только при сетевом офлайне или недоступном RPC стенда
           syncedToServer = false;
         }
       }
@@ -388,6 +394,12 @@ export async function recordCashOutOperation(
 
       const current = loadCashOutOperations();
       persistCashOutOperations([created, ...current]);
+      recordStaffAudit({
+        actorName: input.staff.fullName || input.staff.email,
+        actorRole: input.staff.role,
+        category: 'module_config',
+        summary: `${categoryLabel} ${cleanAmount} ₽ (${opCode}, смена ${input.shift.num || input.shift.id}${syncedToServer ? '' : ', офлайн'})`,
+      });
       return created;
     },
     { kind: 'cash_out', onDuplicate: 'return-cached' },
@@ -423,8 +435,11 @@ export async function cancelCashOutOperation(params: {
           note: `Отмена операции ${record.opCode} (${record.categoryLabel})`,
           requestId: generateUuid(),
         });
-      } catch {
-        // Локальная запись всё равно удаляется
+      } catch (err) {
+        const classified = classifyOutboxServerError(err);
+        if (classified.category === 'auth' || classified.category === 'conflict') {
+          throw err;
+        }
       }
     }
   }
@@ -432,6 +447,12 @@ export async function cancelCashOutOperation(params: {
   const current = loadCashOutOperations();
   const next = current.filter((r) => r.id !== record.id);
   persistCashOutOperations(next);
+  recordStaffAudit({
+    actorName: staff.fullName || staff.email,
+    actorRole: staff.role,
+    category: 'module_config',
+    summary: `Отмена операции ${record.opCode} (${record.categoryLabel}, ${record.amount} ₽)`,
+  });
 }
 
 /**

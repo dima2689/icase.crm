@@ -1,4 +1,10 @@
-import type { PreorderRecord, RepairRecord, StockRow } from '../api/types';
+import type {
+  PreorderEffectiveStatusKey,
+  PreorderRecord,
+  RepairRecord,
+  RepairStatusKey,
+  StockRow,
+} from '../api/types';
 
 export interface StaleRepairAlertItem {
   repair: RepairRecord;
@@ -20,6 +26,21 @@ export interface OperationsControlAlerts {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const CLOSED_REPAIR_STATUSES = new Set<string>([
+  'done' satisfies RepairStatusKey,
+  'cancel' satisfies RepairStatusKey,
+  'issued',
+  'cancelled',
+  'completed',
+]);
+
+const CLOSED_PREORDER_STATUSES = new Set<string>([
+  'done' satisfies PreorderEffectiveStatusKey,
+  'cancelled' satisfies PreorderEffectiveStatusKey,
+  'issued',
+  'completed',
+]);
 
 function normalizeMatchText(raw: string | null | undefined): string {
   return String(raw ?? '')
@@ -57,8 +78,8 @@ export function computeOperationsControlAlerts(params: {
   const unclaimedReadyRepairs: StaleRepairAlertItem[] = [];
 
   for (const rep of params.repairs) {
-    const status = String(rep.status ?? '').toLowerCase();
-    if (status === 'issued' || status === 'cancelled' || status === 'completed') {
+    const status = String(rep.status ?? '').trim().toLowerCase();
+    if (!status || CLOSED_REPAIR_STATUSES.has(status)) {
       continue;
     }
 
@@ -99,8 +120,8 @@ export function computeOperationsControlAlerts(params: {
   const matchedPreordersInStock: MatchedPreorderStockAlertItem[] = [];
 
   for (const preorder of params.preorders) {
-    const status = String(preorder.status ?? '').toLowerCase();
-    if (status === 'completed' || status === 'cancelled' || status === 'issued') {
+    const status = String(preorder.status ?? '').trim().toLowerCase();
+    if (!status || CLOSED_PREORDER_STATUSES.has(status)) {
       continue;
     }
 

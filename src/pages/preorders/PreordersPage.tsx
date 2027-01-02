@@ -1,7 +1,7 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
-import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
+import { getVisibleDictionaryLabels, useModuleConfig, useTraineeMode } from '../../core/config';
 import { CreatableSelect, EditableChipGroup, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
 import { useTableColumnsConfig } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags/featureFlags';
@@ -120,10 +120,14 @@ export function PreordersPage({
   const perms = usePermissions(staff);
   const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
   const savedViewsEnabled = useFeatureFlag('enableSavedViews');
+  const { isTraineeMode } = useTraineeMode();
   const { columns: preorderCols } = useTableColumnsConfig('preorders');
   const activePreorderCols = useMemo(
-    () => (columnDesignerEnabled ? preorderCols.filter((c) => c.visible) : preorderCols),
-    [columnDesignerEnabled, preorderCols],
+    () =>
+      columnDesignerEnabled && !isTraineeMode
+        ? preorderCols.filter((c) => c.visible)
+        : preorderCols,
+    [columnDesignerEnabled, isTraineeMode, preorderCols],
   );
   const [activeTab, setActiveTab] = usePersistedState<PreorderTabValue>('crm_page_preorders_tab', 'all');
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_preorders_search', '');

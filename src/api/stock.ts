@@ -1948,9 +1948,15 @@ export interface BatchRepriceEntry {
   newPrice: number;
 }
 
+export interface BatchRepriceOptions {
+  /** Обновлять ли также базовую цену карточки модели (products.price) для серийных устройств */
+  updateCatalogBasePrice?: boolean;
+}
+
 export async function batchRepriceStockItems(
   entries: BatchRepriceEntry[],
   staff: StaffProfile,
+  options?: BatchRepriceOptions,
 ): Promise<{ updatedCount: number }> {
   if (!canViewCost(staff)) {
     throw new Error('Массовая переоценка доступна только руководителю или управляющему');
@@ -1959,13 +1965,13 @@ export async function batchRepriceStockItems(
     return { updatedCount: 0 };
   }
 
+  const updateCatalogBase = Boolean(options?.updateCatalogBasePrice);
   const affectedProductIds = new Set<string>();
   const productPriceMap = new Map<string, number>();
 
   for (const entry of entries) {
     const cleanPrice = Math.max(0, Math.round(Number(entry.newPrice) * 100) / 100);
     affectedProductIds.add(entry.row.productId);
-    productPriceMap.set(entry.row.productId, cleanPrice);
 
     if (entry.row.isSerialized && entry.row.unitId) {
       const { error } = await supabase
@@ -1975,6 +1981,11 @@ export async function batchRepriceStockItems(
       if (error) {
         throw mapBackendError(error, 'units');
       }
+      if (updateCatalogBase) {
+        productPriceMap.set(entry.row.productId, cleanPrice);
+      }
+    } else {
+      productPriceMap.set(entry.row.productId, cleanPrice);
     }
   }
 
@@ -1999,7 +2010,14 @@ export async function batchRepriceStockItems(
 export function useBatchRepriceStockItems(staff: StaffProfile) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (entries: BatchRepriceEntry[]) => batchRepriceStockItems(entries, staff),
+    mutationFn: (
+      payload:
+        | BatchRepriceEntry[]
+        | { entries: BatchRepriceEntry[]; options?: BatchRepriceOptions },
+    ) =>
+      Array.isArray(payload)
+        ? batchRepriceStockItems(payload, staff)
+        : batchRepriceStockItems(payload.entries, staff, payload.options),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
       void queryClient.invalidateQueries({ queryKey: ['stockList'] });
