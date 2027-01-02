@@ -1,6 +1,8 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useModuleConfig } from '../../core/config';
-import { HorizontalPillBar, SafeSelect, SectionSettingsButton, type HorizontalPillItem } from '../../core/ui';
+import { HorizontalPillBar, SafeSelect, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton, type HorizontalPillItem } from '../../core/ui';
+import { applyTableColumnsLayout, useTableColumnsConfig } from '../../core/config';
+import { useFeatureFlag } from '../../core/flags/featureFlags';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
@@ -2032,10 +2034,28 @@ export function StockScreen({
     }),
     [showCost],
   );
+  const savedViewsEnabled = useFeatureFlag('enableSavedViews');
+  const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
+  const { columns: stockColLayout } = useTableColumnsConfig('stock');
+  const configuredColumns = useMemo(
+    () =>
+      columnDesignerEnabled
+        ? applyTableColumnsLayout(
+            columns,
+            (col) => String(col.id ?? col.accessorKey ?? ''),
+            stockColLayout,
+          )
+        : columns,
+    [columnDesignerEnabled, columns, stockColLayout],
+  );
+  const sellerHiddenColSet = useMemo(
+    () => (showCost ? undefined : new Set(['cost', 'margin', 'supplier'])),
+    [showCost],
+  );
   const mrtState = useResponsiveMrtState(mobileHiddenColumns, isMobile);
 
   const table = useMantineReactTable({
-    columns,
+    columns: configuredColumns,
     data: filteredRows,
     localization: MRT_RU_LOCALIZATION,
     getRowId: (row) => row.rowId,
@@ -2119,6 +2139,14 @@ export function StockScreen({
           >
             Выбрать все ({filteredRows.length})
           </Button>
+        )}
+        {columnDesignerEnabled && (
+          <TableColumnsDesignerButton
+            tableId="stock"
+            actorName={staff.fullName || staff.email}
+            actorRole={perms.roleLabel}
+            hiddenColumnIds={sellerHiddenColSet}
+          />
         )}
       </Group>
     ),
@@ -3361,7 +3389,32 @@ export function StockScreen({
           onSendToRepair={(targetRow) => onSendToRepair?.(targetRow)}
         />
       ) : (
-        <MantineReactTable table={table} />
+        <Stack gap="xs">
+          {savedViewsEnabled && (
+            <SavedViewsBar
+              scope="stock"
+              actorName={staff.fullName || staff.email}
+              actorRole={perms.roleLabel}
+              currentFilters={{
+                search,
+                categoryFilter,
+                conditionFilter,
+                statusFilter,
+                ageFilter,
+                warehouseFilter,
+              }}
+              onApplyView={(f) => {
+                if (f.search !== undefined) setSearch(f.search);
+                if (f.categoryFilter !== undefined) setCategoryFilter(f.categoryFilter);
+                if (f.conditionFilter !== undefined) setConditionFilter(f.conditionFilter);
+                if (f.statusFilter !== undefined) setStatusFilter(f.statusFilter);
+                if (f.ageFilter !== undefined) setAgeFilter(f.ageFilter as DeadStockAgeFilter);
+                if (f.warehouseFilter !== undefined) setWarehouseFilter(f.warehouseFilter);
+              }}
+            />
+          )}
+          <MantineReactTable table={table} />
+        </Stack>
       )}
 
       {/* Закреплённая снизу панель массовых действий (мобильная версия) */}

@@ -11,7 +11,10 @@ export type FeatureFlagName =
   | 'enableTelegramAutoCloudBackup'
   | 'enableExtendedFlightRecorder'
   | 'enableExperimentalTurboBatchScan'
-  | 'enableExperimentalCompactPosCards';
+  | 'enableExperimentalCompactPosCards'
+  | 'enableSavedViews'
+  | 'enableTableColumnDesigner'
+  | 'enableStaffAuditLog';
 
 export interface FeatureFlagDefinition {
   readonly name: FeatureFlagName;
@@ -73,6 +76,27 @@ export const FEATURE_FLAG_DEFINITIONS: readonly FeatureFlagDefinition[] = [
     defaultValue: false,
     experimental: true,
   },
+  {
+    name: 'enableSavedViews',
+    label: 'Сохранённые виды и быстрые фильтры (Saved Views)',
+    description:
+      'Позволяет сохранять собственные комбинации фильтров и поиска в Складе и Ремонтах как вкладки в 1 клик.',
+    defaultValue: true,
+  },
+  {
+    name: 'enableTableColumnDesigner',
+    label: 'Конструктор колонок таблиц без кода',
+    description:
+      'Включает кнопку настройки видимости и порядка колонок над таблицами Склада, Ремонтов и Предзаказов.',
+    defaultValue: true,
+  },
+  {
+    name: 'enableStaffAuditLog',
+    label: 'Журнал действий сотрудников (Audit Log)',
+    description:
+      'Фиксирует массовые переоценки, изменения прав ролей, справочника услуг и правил разделов во вкладке «Журнал действий».',
+    defaultValue: true,
+  },
 ] as const;
 
 export type FeatureFlagsState = Record<FeatureFlagName, boolean>;
@@ -85,6 +109,9 @@ export const DEFAULT_FEATURE_FLAGS: Readonly<FeatureFlagsState> = {
   enableExtendedFlightRecorder: true,
   enableExperimentalTurboBatchScan: false,
   enableExperimentalCompactPosCards: false,
+  enableSavedViews: true,
+  enableTableColumnDesigner: true,
+  enableStaffAuditLog: true,
 };
 
 const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknown> = z.object({
@@ -95,6 +122,9 @@ const FeatureFlagsStateSchema: z.ZodType<FeatureFlagsState, z.ZodTypeDef, unknow
   enableExtendedFlightRecorder: z.boolean(),
   enableExperimentalTurboBatchScan: z.boolean(),
   enableExperimentalCompactPosCards: z.boolean(),
+  enableSavedViews: z.boolean().default(true),
+  enableTableColumnDesigner: z.boolean().default(true),
+  enableStaffAuditLog: z.boolean().default(true),
 });
 
 function normalizeFeatureFlagsRecord(raw: unknown): FeatureFlagsState {
@@ -128,6 +158,18 @@ function normalizeFeatureFlagsRecord(raw: unknown): FeatureFlagsState {
       typeof src.enableExperimentalCompactPosCards === 'boolean'
         ? src.enableExperimentalCompactPosCards
         : DEFAULT_FEATURE_FLAGS.enableExperimentalCompactPosCards,
+    enableSavedViews:
+      typeof src.enableSavedViews === 'boolean'
+        ? src.enableSavedViews
+        : DEFAULT_FEATURE_FLAGS.enableSavedViews,
+    enableTableColumnDesigner:
+      typeof src.enableTableColumnDesigner === 'boolean'
+        ? src.enableTableColumnDesigner
+        : DEFAULT_FEATURE_FLAGS.enableTableColumnDesigner,
+    enableStaffAuditLog:
+      typeof src.enableStaffAuditLog === 'boolean'
+        ? src.enableStaffAuditLog
+        : DEFAULT_FEATURE_FLAGS.enableStaffAuditLog,
   };
 }
 

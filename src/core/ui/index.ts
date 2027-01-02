@@ -53,3 +53,13 @@ export {
   type SectionSettingsButtonProps,
   type SectionSettingsDrawerProps,
 } from './SectionSettingsDrawer';
+
+export {
+  SavedViewsBar,
+  type SavedViewsBarProps,
+} from './SavedViewsBar';
+
+export {
+  TableColumnsDesignerButton,
+  type TableColumnsDesignerButtonProps,
+} from './TableColumnsDesignerButton';

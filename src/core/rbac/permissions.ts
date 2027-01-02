@@ -1,4 +1,11 @@
-import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, createElement, Fragment, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  getRolePoliciesRevision,
+  resolveRolePermissionWithPolicy,
+  resolveRoleSectionWithPolicy,
+  subscribeRolePolicyChanges,
+} from './rolePolicyMatrix';
+export * from './rolePolicyMatrix';
 import type { AppSectionKey, StaffProfile, StaffRole } from '../../api/types';
 
 export interface RawBackendUserRoleShape {
@@ -467,7 +474,12 @@ export function checkPermissionForStaff(
   if (role === 'owner') return true;
 
   const rule = PERMISSIONS[permission];
-  if (!rule.allowedRoles.includes(role)) return false;
+  const roleAllowed = resolveRolePermissionWithPolicy(
+    role,
+    permission,
+    rule.allowedRoles.includes(role),
+  );
+  if (!roleAllowed) return false;
 
   const denied = extractDeniedTokens(staff);
   if (denied.size === 0) return true;
@@ -507,7 +519,12 @@ export function checkSectionAccessForStaff(
     return checkPermissionForStaff(staff, 'canManageSettings');
   }
 
-  if (!SECTION_ROLES[section].includes(role)) return false;
+  const sectionAllowed = resolveRoleSectionWithPolicy(
+    role,
+    section,
+    SECTION_ROLES[section].includes(role),
+  );
+  if (!sectionAllowed) return false;
 
   const denied = extractDeniedTokens(staff);
   if (denied.size === 0) return true;
@@ -605,9 +622,18 @@ export function usePermissions(
   const effectiveLoading =
     staffOverride !== undefined ? (staffOverride == null && ctx.isLoading) : ctx.isLoading;
 
+  const policyRev = useSyncExternalStore(
+    subscribeRolePolicyChanges,
+    getRolePoliciesRevision,
+    () => 0,
+  );
+
   return useMemo(
-    () => evaluatePermissions(effectiveStaff, effectiveLoading),
-    [effectiveStaff, effectiveLoading],
+    () => {
+      void policyRev;
+      return evaluatePermissions(effectiveStaff, effectiveLoading);
+    },
+    [effectiveStaff, effectiveLoading, policyRev],
   );
 }
 

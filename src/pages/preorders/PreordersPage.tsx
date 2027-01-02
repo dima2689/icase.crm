@@ -2,7 +2,10 @@ import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '@mantine/hooks';
 import { MoneyInput, SafeModal } from '../../core/ui';
 import { getVisibleDictionaryLabels, useModuleConfig } from '../../core/config';
-import { CreatableSelect, EditableChipGroup, SectionSettingsButton } from '../../core/ui';
+import { CreatableSelect, EditableChipGroup, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
+import { useTableColumnsConfig } from '../../core/config';
+import { useFeatureFlag } from '../../core/flags/featureFlags';
+import { usePermissions } from '../../auth/permissions';
 import {
   ActionIcon,
   Alert,
@@ -113,6 +116,13 @@ export function PreordersPage({
   const visibleCancelReasons = useMemo(
     () => getVisibleDictionaryLabels(preordersCfg.dictionaries.cancelReasons),
     [preordersCfg.dictionaries.cancelReasons],
+  );
+  const perms = usePermissions(staff);
+  const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
+  const { columns: preorderCols } = useTableColumnsConfig('preorders');
+  const activePreorderCols = useMemo(
+    () => (columnDesignerEnabled ? preorderCols.filter((c) => c.visible) : preorderCols),
+    [columnDesignerEnabled, preorderCols],
   );
   const [activeTab, setActiveTab] = usePersistedState<PreorderTabValue>('crm_page_preorders_tab', 'all');
   const [searchQuery, setSearchQuery] = usePersistedState<string>('crm_page_preorders_search', '');
@@ -505,6 +515,13 @@ export function PreordersPage({
           </Box>
 
           <Group gap="xs" wrap="nowrap">
+            {!isMobile && columnDesignerEnabled && (
+              <TableColumnsDesignerButton
+                tableId="preorders"
+                actorName={staff.fullName || staff.email}
+                actorRole={perms.roleLabel}
+              />
+            )}
             <SectionSettingsButton section="preorders" staff={staff} />
             <Tooltip label="Обновить очередь предзаказов">
               <ActionIcon
@@ -839,20 +856,36 @@ export function PreordersPage({
             <Table verticalSpacing="sm" horizontalSpacing="sm" highlightOnHover>
               <Table.Thead style={{ backgroundColor: '#F8FAFC' }}>
                 <Table.Tr>
-                  <Table.Th>№ / Дата</Table.Th>
-                  <Table.Th>Клиент</Table.Th>
-                  <Table.Th>Товар</Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>Цена</Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>Предоплата</Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>К доплате</Table.Th>
-                  <Table.Th style={{ whiteSpace: 'nowrap', minWidth: 112 }}>Статус</Table.Th>
-                  <Table.Th ta="right">Действия</Table.Th>
+                  {activePreorderCols.map((col) => {
+                    const rightAligned =
+                      col.id === 'price' ||
+                      col.id === 'deposit' ||
+                      col.id === 'remaining' ||
+                      col.id === 'actions';
+                    return (
+                      <Table.Th
+                        key={col.id}
+                        ta={rightAligned ? 'right' : undefined}
+                        style={{
+                          whiteSpace:
+                            rightAligned || col.id === 'status' ? 'nowrap' : undefined,
+                          minWidth: col.id === 'status' ? 112 : undefined,
+                        }}
+                      >
+                        {col.label}
+                      </Table.Th>
+                    );
+                  })}
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {filteredOrders.slice(0, visibleOrdersCount).map((order) => {
-                  const statusMeta = PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
-                  const dueMeta = formatDueDateBadge(order.dueDate, preordersCfg.logic.highlightOverdueDays);
+                  const statusMeta =
+                    PREORDER_STATUS_META[order.status] ?? PREORDER_STATUS_META.waiting;
+                  const dueMeta = formatDueDateBadge(
+                    order.dueDate,
+                    preordersCfg.logic.highlightOverdueDays,
+                  );
 
                   return (
                     <Table.Tr
@@ -861,101 +894,127 @@ export function PreordersPage({
                       onClick={() => setEditingOrder(order)}
                       style={{ cursor: 'pointer' }}
                     >
-                      <Table.Td>
-                        <Text fw={700} size="xs" className="tabular-nums">
-                          {order.num}
-                        </Text>
-                        <Text size="11px" c="dimmed" className="tabular-nums">
-                          {formatDateTime(order.createdAt)}
-                        </Text>
-                        {dueMeta && (
-                          <Badge
-                            size="xs"
-                            mt={3}
-                            variant="outline"
-                            color={
-                              dueMeta.isOverdue && order.status === 'waiting' ? 'red' : 'gray'
-                            }
-                            className="tabular-nums"
-                          >
-                            {dueMeta.text}
-                          </Badge>
-                        )}
-                      </Table.Td>
-
-                      <Table.Td>
-                        <Text fw={600} size="xs" lineClamp={1}>
-                          {order.customerName}
-                        </Text>
-                        <Text size="11px" c="dimmed" className="tabular-nums">
-                          {order.customerPhoneDisplay}
-                        </Text>
-                      </Table.Td>
-
-                      <Table.Td maw={260}>
-                        <Text fw={600} size="xs" lineClamp={2}>
-                          {order.displayModelName}
-                        </Text>
-                        {order.reservedImei && (
-                          <Text size="11px" c="teal.7" fw={600} className="mono-imei">
-                            IMEI: {order.reservedImei}
-                          </Text>
-                        )}
-                        {order.comment && (
-                          <Text size="11px" c="dimmed" lineClamp={1}>
-                            {order.comment}
-                          </Text>
-                        )}
-                      </Table.Td>
-
-                      <Table.Td ta="right">
-                        <Text size="xs" fw={600} className="tabular-nums">
-                          {formatMoney(order.price)}
-                        </Text>
-                      </Table.Td>
-
-                      <Table.Td ta="right">
-                        <Text
-                          size="xs"
-                          fw={700}
-                          c={order.depositPaid > 0 ? 'teal.7' : 'dimmed'}
-                          className="tabular-nums"
-                        >
-                          {formatMoney(order.depositPaid)}
-                        </Text>
-                        {order.depositPaid > 0 && order.depositMethod && (
-                          <Text size="10px" c="dimmed">
-                            {PREORDER_PAYMENT_METHOD_LABELS[order.depositMethod]}
-                          </Text>
-                        )}
-                      </Table.Td>
-
-                      <Table.Td ta="right">
-                        <Text size="xs" fw={800} c="blue.7" className="tabular-nums">
-                          {formatMoney(order.remainingAmount)}
-                        </Text>
-                      </Table.Td>
-
-                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                        <Badge
-                          size="sm"
-                          variant="light"
-                          color={statusMeta.color}
-                          styles={{
-                            root: { flexShrink: 0 },
-                            label: { whiteSpace: 'nowrap', overflow: 'visible' },
-                          }}
-                        >
-                          {statusMeta.label}
-                        </Badge>
-                        {order.fulfilledSaleNum && (
-                          <Text size="10px" c="dimmed" mt={2} className="tabular-nums">
-                            Чек №{order.fulfilledSaleNum}
-                          </Text>
-                        )}
-                      </Table.Td>
-
-                      <Table.Td ta="right">{renderRowActions(order, false)}</Table.Td>
+                      {activePreorderCols.map((col) => {
+                        switch (col.id) {
+                          case 'numDate':
+                            return (
+                              <Table.Td key={col.id}>
+                                <Text fw={700} size="xs" className="tabular-nums">
+                                  {order.num}
+                                </Text>
+                                <Text size="11px" c="dimmed" className="tabular-nums">
+                                  {formatDateTime(order.createdAt)}
+                                </Text>
+                                {dueMeta && (
+                                  <Badge
+                                    size="xs"
+                                    mt={3}
+                                    variant="outline"
+                                    color={
+                                      dueMeta.isOverdue && order.status === 'waiting'
+                                        ? 'red'
+                                        : 'gray'
+                                    }
+                                    className="tabular-nums"
+                                  >
+                                    {dueMeta.text}
+                                  </Badge>
+                                )}
+                              </Table.Td>
+                            );
+                          case 'client':
+                            return (
+                              <Table.Td key={col.id}>
+                                <Text fw={600} size="xs" lineClamp={1}>
+                                  {order.customerName}
+                                </Text>
+                                <Text size="11px" c="dimmed" className="tabular-nums">
+                                  {order.customerPhoneDisplay}
+                                </Text>
+                              </Table.Td>
+                            );
+                          case 'product':
+                            return (
+                              <Table.Td key={col.id} maw={260}>
+                                <Text fw={600} size="xs" lineClamp={2}>
+                                  {order.displayModelName}
+                                </Text>
+                                {order.reservedImei && (
+                                  <Text size="11px" c="teal.7" fw={600} className="mono-imei">
+                                    IMEI: {order.reservedImei}
+                                  </Text>
+                                )}
+                                {order.comment && (
+                                  <Text size="11px" c="dimmed" lineClamp={1}>
+                                    {order.comment}
+                                  </Text>
+                                )}
+                              </Table.Td>
+                            );
+                          case 'price':
+                            return (
+                              <Table.Td key={col.id} ta="right">
+                                <Text size="xs" fw={600} className="tabular-nums">
+                                  {formatMoney(order.price)}
+                                </Text>
+                              </Table.Td>
+                            );
+                          case 'deposit':
+                            return (
+                              <Table.Td key={col.id} ta="right">
+                                <Text
+                                  size="xs"
+                                  fw={700}
+                                  c={order.depositPaid > 0 ? 'teal.7' : 'dimmed'}
+                                  className="tabular-nums"
+                                >
+                                  {formatMoney(order.depositPaid)}
+                                </Text>
+                                {order.depositPaid > 0 && order.depositMethod && (
+                                  <Text size="10px" c="dimmed">
+                                    {PREORDER_PAYMENT_METHOD_LABELS[order.depositMethod]}
+                                  </Text>
+                                )}
+                              </Table.Td>
+                            );
+                          case 'remaining':
+                            return (
+                              <Table.Td key={col.id} ta="right">
+                                <Text size="xs" fw={800} c="blue.7" className="tabular-nums">
+                                  {formatMoney(order.remainingAmount)}
+                                </Text>
+                              </Table.Td>
+                            );
+                          case 'status':
+                            return (
+                              <Table.Td key={col.id} style={{ whiteSpace: 'nowrap' }}>
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color={statusMeta.color}
+                                  styles={{
+                                    root: { flexShrink: 0 },
+                                    label: { whiteSpace: 'nowrap', overflow: 'visible' },
+                                  }}
+                                >
+                                  {statusMeta.label}
+                                </Badge>
+                                {order.fulfilledSaleNum && (
+                                  <Text size="10px" c="dimmed" mt={2} className="tabular-nums">
+                                    Чек №{order.fulfilledSaleNum}
+                                  </Text>
+                                )}
+                              </Table.Td>
+                            );
+                          case 'actions':
+                          default:
+                            return (
+                              <Table.Td key={col.id} ta="right">
+                                {renderRowActions(order, false)}
+                              </Table.Td>
+                            );
+                        }
+                      })}
                     </Table.Tr>
                   );
                 })}

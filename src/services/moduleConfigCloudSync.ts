@@ -7,7 +7,27 @@ import {
   saveModuleConfig,
   type CrmModuleConfigV1,
 } from '../core/config/moduleConfig';
+import {
+  loadCustomSavedViews,
+  normalizeSavedViewsState,
+  saveCustomSavedViews,
+} from '../core/config/savedViews';
+import {
+  loadTableColumnsState,
+  normalizeTableColumnsState,
+  saveTableColumnsState,
+} from '../core/config/tableColumnsConfig';
+import {
+  loadRolePolicyOverrides,
+  normalizeRolePolicyOverrides,
+  saveRolePolicyOverrides,
+} from '../core/rbac/rolePolicyMatrix';
 import { createStorageSlot } from '../core/storage/createStorageSlot';
+import {
+  getStaffAuditEntries,
+  mergeStaffAuditEntries,
+  recordStaffAudit,
+} from '../core/telemetry/auditLog';
 
 export const MODULE_CONFIG_CLOUD_BUCKET = 'doc-photos';
 export const MODULE_CONFIG_CLOUD_PATH = 'system-config/crm-module-config-v1.json';
@@ -39,6 +59,10 @@ const CloudConfigEnvelopeSchema = z.object({
   updatedAt: z.string(),
   updatedBy: z.string().optional(),
   config: z.unknown(),
+  savedViews: z.unknown().optional(),
+  rolePolicies: z.unknown().optional(),
+  tableColumns: z.unknown().optional(),
+  auditLog: z.unknown().optional(),
 });
 
 export type CloudConfigEnvelope = z.infer<typeof CloudConfigEnvelopeSchema>;
@@ -48,20 +72,32 @@ export function getModuleConfigSyncMeta(): ModuleConfigSyncMeta {
 }
 
 /**
- * Публикует текущие настройки разделов (`crm_module_config_v1`) в облачное хранилище CRM,
- * чтобы остальные кассы и рабочие места могли подтянуть единый интерфейс в 1 клик.
+ * Публикует единую конфигурацию всех касс (`crm_module_config_v1`, сохранённые виды,
+ * матрицу прав ролей, колонки таблиц и журнал действий) в облачное хранилище CRM.
  */
 export async function publishModuleConfigToAllTerminals(
   updatedBy?: string,
 ): Promise<{ ok: boolean; updatedAt?: string; message: string }> {
   try {
+    const actor = updatedBy?.trim() || 'Владелец';
+    recordStaffAudit({
+      actorName: actor,
+      actorRole: 'owner',
+      category: 'cloud_sync',
+      summary: 'Опубликована единая конфигурация разделов, прав и таблиц на все кассы',
+    });
+
     const current = loadModuleConfig();
     const updatedAt = new Date().toISOString();
     const envelope: CloudConfigEnvelope = {
       schemaVersion: 1,
       updatedAt,
-      updatedBy: updatedBy?.trim() || 'Владелец',
+      updatedBy: actor,
       config: current,
+      savedViews: loadCustomSavedViews(),
+      rolePolicies: loadRolePolicyOverrides(),
+      tableColumns: loadTableColumnsState(),
+      auditLog: getStaffAuditEntries().slice(0, 150),
     };
 
     const blob = new Blob([JSON.stringify(envelope, null, 2)], {
@@ -94,7 +130,7 @@ export async function publishModuleConfigToAllTerminals(
     return {
       ok: true,
       updatedAt,
-      message: 'Настройки разделов опубликованы для всех касс и точек',
+      message: 'Настройки разделов, права ролей и виды опубликованы для всех касс',
     };
   } catch (err) {
     return {
@@ -105,8 +141,7 @@ export async function publishModuleConfigToAllTerminals(
 }
 
 /**
- * Загружает опубликованные настройки разделов с сервера и применяет их на текущей кассе.
- * В режиме `onlyIfNewer` обновляет локальный конфиг только если серверная версия свежее.
+ * Загружает опубликованные настройки разделов, виды, матрицу прав и журнал действий с сервера.
  */
 export async function pullModuleConfigFromCloud(options?: {
   onlyIfNewer?: boolean;
@@ -142,8 +177,20 @@ export async function pullModuleConfigFromCloud(options?: {
       };
     }
 
-    const { updatedAt, updatedBy, config: rawConfig } = envelopeRes.data;
+    const {
+      updatedAt,
+      updatedBy,
+      config: rawConfig,
+      savedViews: rawViews,
+      rolePolicies: rawPolicies,
+      tableColumns: rawColumns,
+      auditLog: rawAudit,
+    } = envelopeRes.data;
     const prevMeta = moduleConfigSyncMetaSlot.read();
+
+    if (rawAudit !== undefined) {
+      mergeStaffAuditEntries(rawAudit);
+    }
 
     if (
       options?.onlyIfNewer &&
@@ -165,6 +212,16 @@ export async function pullModuleConfigFromCloud(options?: {
       : normalizedRemote;
 
     saveModuleConfig(nextConfig);
+
+    if (rawViews !== undefined) {
+      saveCustomSavedViews(normalizeSavedViewsState(rawViews));
+    }
+    if (rawPolicies !== undefined) {
+      saveRolePolicyOverrides(normalizeRolePolicyOverrides(rawPolicies));
+    }
+    if (rawColumns !== undefined) {
+      saveTableColumnsState(normalizeTableColumnsState(rawColumns));
+    }
 
     moduleConfigSyncMetaSlot.write({
       ...prevMeta,

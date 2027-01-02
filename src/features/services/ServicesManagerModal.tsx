@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { Pin, Save, Trash2, Wrench } from 'lucide-react';
 import type { StaffProfile } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { recordStaffAudit } from '../../core/telemetry';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   deleteServiceItem,
@@ -138,6 +139,12 @@ export function ServicesManagerModal({
       description: values.description,
     });
 
+    recordStaffAudit({
+      actorName: staff.fullName || staff.email,
+      actorRole: perms.roleLabel,
+      category: 'service_catalog',
+      summary: `${editingService ? 'Изменена' : 'Добавлена'} услуга «${item.name}» (${SERVICE_SCOPE_LABELS[item.scope]}, ${item.price} ₽)`,
+    });
     notifications.show({
       color: 'teal',
       title: editingService ? 'Услуга обновлена' : 'Услуга добавлена в справочник',
@@ -150,6 +157,12 @@ export function ServicesManagerModal({
   const handleDelete = () => {
     if (!editingService) return;
     deleteServiceItem(editingService.id);
+    recordStaffAudit({
+      actorName: staff.fullName || staff.email,
+      actorRole: perms.roleLabel,
+      category: 'service_catalog',
+      summary: `Удалена услуга «${editingService.name}»`,
+    });
     notifications.show({
       color: 'gray',
       title: 'Услуга удалена',

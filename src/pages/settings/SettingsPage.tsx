@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Badge, Box, Group, Paper, Stack, Tabs, Text, Title } from '@mantine/core';
 import {
   Activity,
+  ClipboardCheck,
   BellRing,
   Building2,
   Coins,
@@ -15,8 +16,10 @@ import {
 } from 'lucide-react';
 import type { StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { useFeatureFlag } from '../../core/flags/featureFlags';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useResponsive } from '../../hooks/useResponsive';
+import { AuditLogSettingsTab } from './AuditLogSettingsTab';
 import { BackupAndOfflineCacheTab } from './BackupAndOfflineCacheTab';
 import { FlagsAndDiagnosticsTab } from './FlagsAndDiagnosticsTab';
 import { LocationsSettingsTab } from './LocationsSettingsTab';
@@ -42,6 +45,7 @@ export function SettingsPage({
   onSelectStore,
 }: SettingsPageProps) {
   const perms = usePermissions(staff);
+  const auditLogEnabled = useFeatureFlag('enableStaffAuditLog');
   const { isMobile } = useResponsive();
   const defaultTab = perms.canManageSettings ? 'locations' : 'workstation';
   const [activeTab, setActiveTab] = usePersistedState<string>('crm_page_settings_tab', defaultTab);
@@ -133,6 +137,15 @@ export function SettingsPage({
                 Резервная копия и офлайн-кэш
               </Tabs.Tab>
             )}
+            {perms.canManageSettings && auditLogEnabled && (
+              <Tabs.Tab
+                value="audit"
+                leftSection={<ClipboardCheck size={15} />}
+                data-testid="settings-tab-audit"
+              >
+                Журнал действий
+              </Tabs.Tab>
+            )}
             {perms.canManageSettings && (
               <Tabs.Tab
                 value="diagnostics"
@@ -211,6 +224,12 @@ export function SettingsPage({
               stores={stores}
               selectedStoreId={selectedStoreId}
             />
+          </Tabs.Panel>
+        )}
+
+        {perms.canManageSettings && auditLogEnabled && (
+          <Tabs.Panel value="audit">
+            <AuditLogSettingsTab staff={staff} />
           </Tabs.Panel>
         )}
 

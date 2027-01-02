@@ -20,6 +20,7 @@ import { AlertTriangle, Check, TrendingUp } from 'lucide-react';
 import { useBatchRepriceStockItems } from '../../api/stock';
 import type { StaffProfile, StockRow } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
+import { recordStaffAudit } from '../../core/telemetry';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
   findMarketBenchmarkForReceiving,
@@ -207,6 +208,12 @@ export function BatchRepriceModal({
           newPrice: item.newPrice,
         }));
       const res = await repriceMutation.mutateAsync(entries);
+      recordStaffAudit({
+        actorName: staff.fullName || staff.email,
+        actorRole: perms.roleLabel,
+        category: 'reprice',
+        summary: `Массовая переоценка: обновлено ${res.updatedCount} поз. (режим: ${mode})`,
+      });
       notifications.show({
         color: 'teal',
         title: 'Массовая переоценка выполнена',

@@ -47,9 +47,11 @@ import {
   type StaffProfile,
   type StorePoint,
 } from '../../api/types';
-import { isOwnerOrAdminUser } from '../../auth/permissions';
+import { isOwnerOrAdminUser, usePermissions } from '../../auth/permissions';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
-import { SafeSelect, SectionSettingsButton } from '../../core/ui';
+import { SafeSelect, SavedViewsBar, SectionSettingsButton, TableColumnsDesignerButton } from '../../core/ui';
+import { applyTableColumnsLayout, useTableColumnsConfig } from '../../core/config';
+import { useFeatureFlag } from '../../core/flags/featureFlags';
 import { parseProblemField } from '../../features/repairs/utils/repairIntakeCodec';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import {
@@ -621,10 +623,25 @@ export function RepairsPage({
     () => ({ problem: false, masterName: false }),
     [],
   );
+  const perms = usePermissions(staff);
+  const savedViewsEnabled = useFeatureFlag('enableSavedViews');
+  const columnDesignerEnabled = useFeatureFlag('enableTableColumnDesigner');
+  const { columns: repairColLayout } = useTableColumnsConfig('repairs');
+  const configuredColumns = useMemo(
+    () =>
+      columnDesignerEnabled
+        ? applyTableColumnsLayout(
+            columns,
+            (col) => String(col.id ?? col.accessorKey ?? ''),
+            repairColLayout,
+          )
+        : columns,
+    [columnDesignerEnabled, columns, repairColLayout],
+  );
   const mrtState = useResponsiveMrtState(mobileHiddenRepairCols, isMobile);
 
   const table = useMantineReactTable({
-    columns,
+    columns: configuredColumns,
     data: filteredRows,
     localization: MRT_RU_LOCALIZATION,
     enableGlobalFilter: false,
@@ -682,6 +699,13 @@ export function RepairsPage({
           <Badge variant="light" color="teal" size="md" className="tabular-nums">
             Готовы к выдаче: {openRepairsSummary.readyCount}
           </Badge>
+        )}
+        {columnDesignerEnabled && (
+          <TableColumnsDesignerButton
+            tableId="repairs"
+            actorName={staff.fullName || staff.email}
+            actorRole={perms.roleLabel}
+          />
         )}
       </Group>
     ),
@@ -1026,7 +1050,26 @@ export function RepairsPage({
           )}
         </Stack>
       ) : (
-        <MantineReactTable table={table} />
+        <Stack gap="xs">
+          {savedViewsEnabled && (
+            <SavedViewsBar
+              scope="repairs"
+              actorName={staff.fullName || staff.email}
+              actorRole={perms.roleLabel}
+              currentFilters={{
+                searchQuery,
+                statusTab,
+                pointFilter,
+              }}
+              onApplyView={(f) => {
+                if (f.searchQuery !== undefined) setSearchQuery(f.searchQuery);
+                if (f.statusTab !== undefined) setStatusTab(f.statusTab as StatusTabKey);
+                if (f.pointFilter !== undefined) setPointFilter(f.pointFilter);
+              }}
+            />
+          )}
+          <MantineReactTable table={table} />
+        </Stack>
       )}
 
       {/* Модалка приёмки в ремонт + печать Акта приёма А4 */}

@@ -63,9 +63,15 @@ import {
 import {
   PERMISSIONS,
   RequirePermission,
+  resolveRolePermissionWithPolicy,
+  resolveRoleSectionWithPolicy,
   usePermissions,
+  useRolePolicyOverrides,
+  type EditablePolicyRole,
   type PermissionKey,
 } from '../../auth/permissions';
+import { recordStaffAudit } from '../../core/telemetry';
+import type { AppSectionKey } from '../../api/types';
 import {
   RESPONSIVE_MRT_CONTAINER_PROPS,
   useResponsive,
@@ -102,15 +108,35 @@ const ROLE_BADGE_COLORS: Record<StaffRole, string> = {
 
 const MATRIX_ROLES: StaffRole[] = ['owner', 'manager', 'storekeeper', 'seller', 'master'];
 const MATRIX_KEYS: PermissionKey[] = [
-  'canViewAnalytics',
   'canViewCostPrice',
   'canManageStock',
+  'canEditStock',
+  'canWriteOffStock',
   'canReceiveStock',
+  'canTransferStock',
   'canRefundReceipt',
+  'canPerformCashOut',
   'canManageShifts',
+  'canManageClients',
+  'canEditClientDiscount',
+  'canInstallRepairParts',
+  'canViewAnalytics',
   'canEditPrintTemplates',
   'canManageSettings',
   'canManageStaff',
+];
+
+const MATRIX_SECTIONS: Array<{ key: AppSectionKey; label: string; defaultRoles: readonly StaffRole[] }> = [
+  { key: 'pos', label: 'Касса (POS)', defaultRoles: ['owner', 'manager', 'seller'] },
+  { key: 'summary', label: 'Сводка дня', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
+  { key: 'stock', label: 'Склад и товары', defaultRoles: ['owner', 'manager', 'storekeeper', 'seller'] },
+  { key: 'repairs', label: 'Ремонты и сервис', defaultRoles: ['owner', 'manager', 'seller', 'master'] },
+  { key: 'preorders', label: 'Предзаказы', defaultRoles: ['owner', 'manager', 'seller'] },
+  { key: 'shifts', label: 'Смены и касса', defaultRoles: ['owner', 'manager', 'seller'] },
+  { key: 'clients', label: 'Клиенты', defaultRoles: ['owner', 'manager', 'seller', 'master'] },
+  { key: 'printing', label: 'Печать ценников и актов', defaultRoles: ['owner', 'manager', 'seller', 'master', 'storekeeper'] },
+  { key: 'analytics', label: 'Аналитика руководителя', defaultRoles: ['owner', 'manager'] },
+  { key: 'settings', label: 'Настройки CRM', defaultRoles: ['owner', 'manager'] },
 ];
 
 const GRANULAR_DENY_OPTIONS: Array<{ value: string; label: string }> = [
@@ -726,6 +752,9 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [showMatrix, setShowMatrix] = useState(false);
+  const [matrixMode, setMatrixMode] = useState<'permissions' | 'sections'>('permissions');
+  const { hasOverrides: hasPolicyOverrides, setPermission, setSection, resetAll: resetPolicies } =
+    useRolePolicyOverrides();
   const [createOpened, setCreateOpened] = useState(false);
   const [editingMember, setEditingMember] = useState<SettingsStaffRecord | null>(null);
 
@@ -1042,51 +1071,191 @@ export function StaffSettingsTab({ staff, stores }: StaffSettingsTabProps) {
             <Paper
               p="sm"
               mt="xs"
+              data-testid="directus-rbac-policy-matrix"
               style={{
                 border: '1px solid #E2E8F0',
                 backgroundColor: '#F8FAFC',
                 overflowX: 'auto',
               }}
             >
-              <Text size="xs" fw={700} mb="xs">
-                Централизованная матрица RBAC (синхронизирована с PostgreSQL RLS)
-              </Text>
-              <Table withTableBorder withColumnBorders striped fz="xs">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Право доступа</Table.Th>
-                    {MATRIX_ROLES.map((r) => (
-                      <Table.Th key={r} style={{ textAlign: 'center' }}>
-                        {ROLE_LABELS[r]}
-                      </Table.Th>
-                    ))}
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {MATRIX_KEYS.map((permKey) => {
-                    const rule = PERMISSIONS[permKey];
-                    return (
-                      <Table.Tr key={permKey}>
-                        <Table.Td fw={500}>{rule.label}</Table.Td>
+              <Group justify="space-between" align="center" mb="xs" wrap="wrap" gap="xs">
+                <Box>
+                  <Text size="xs" fw={700}>
+                    Визуальная матрица прав по ролям (действия, поля себестоимости/маржи и разделы)
+                  </Text>
+                  <Text size="11px" c="dimmed">
+                    {perms.isOwner
+                      ? 'Владелец защищён от самоблокировки. Переключайте права остальных ролей в 1 клик без правки кода.'
+                      : 'Просмотр текущих политик доступа по ролям (изменение доступно только Владельцу).'}
+                  </Text>
+                </Box>
+
+                <Group gap="xs" wrap="wrap">
+                  <SegmentedControl
+                    size="xs"
+                    value={matrixMode}
+                    onChange={(v) => setMatrixMode(v as 'permissions' | 'sections')}
+                    data={[
+                      { value: 'permissions', label: 'Действия и поля (16)' },
+                      { value: 'sections', label: 'Разделы меню (10)' },
+                    ]}
+                  />
+                  {perms.isOwner && hasPolicyOverrides && (
+                    <Button
+                      type="button"
+                      size="compact-xs"
+                      variant="light"
+                      color="orange"
+                      data-testid="rbac-matrix-reset-btn"
+                      onClick={() => {
+                        resetPolicies();
+                        recordStaffAudit({
+                          actorName: staff.fullName || staff.email,
+                          actorRole: perms.roleLabel,
+                          category: 'rbac_policy',
+                          summary: 'Сброшена матрица прав ролей к заводским настройкам',
+                        });
+                        notifications.show({
+                          color: 'blue',
+                          title: 'Матрица прав сброшена',
+                          message: 'Восстановлены стандартные права всех ролей',
+                        });
+                      }}
+                    >
+                      Сбросить к стандарту
+                    </Button>
+                  )}
+                </Group>
+              </Group>
+
+              {matrixMode === 'permissions' ? (
+                <Table withTableBorder withColumnBorders striped fz="xs">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Действие / поле данных</Table.Th>
+                      {MATRIX_ROLES.map((r) => (
+                        <Table.Th key={r} style={{ textAlign: 'center', minWidth: 96 }}>
+                          {ROLE_LABELS[r]}
+                        </Table.Th>
+                      ))}
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {MATRIX_KEYS.map((permKey) => {
+                      const rule = PERMISSIONS[permKey];
+                      return (
+                        <Table.Tr key={permKey}>
+                          <Table.Td fw={500}>{rule.label}</Table.Td>
+                          {MATRIX_ROLES.map((r) => {
+                            const isOwnerCol = r === 'owner';
+                            const defaultAllowed = rule.allowedRoles.includes(r);
+                            const allowed = resolveRolePermissionWithPolicy(
+                              r,
+                              permKey,
+                              defaultAllowed,
+                            );
+                            return (
+                              <Table.Td key={r} style={{ textAlign: 'center' }}>
+                                {isOwnerCol || !perms.isOwner ? (
+                                  <Badge
+                                    size="xs"
+                                    variant="light"
+                                    color={allowed ? 'teal' : 'gray'}
+                                  >
+                                    {allowed ? 'Да' : 'Нет'}
+                                  </Badge>
+                                ) : (
+                                  <Group justify="center">
+                                    <Switch
+                                      size="xs"
+                                      color="teal"
+                                      checked={allowed}
+                                      data-testid={`rbac-switch-${r}-${permKey}`}
+                                      aria-label={`${rule.label} для ${ROLE_LABELS[r]}`}
+                                      onChange={(e) => {
+                                        const nextVal = e.currentTarget.checked;
+                                        setPermission(r as EditablePolicyRole, permKey, nextVal);
+                                        recordStaffAudit({
+                                          actorName: staff.fullName || staff.email,
+                                          actorRole: perms.roleLabel,
+                                          category: 'rbac_policy',
+                                          summary: `${nextVal ? 'Разрешено' : 'Закрыто'} «${rule.label}» для роли «${ROLE_LABELS[r]}»`,
+                                        });
+                                      }}
+                                    />
+                                  </Group>
+                                )}
+                              </Table.Td>
+                            );
+                          })}
+                        </Table.Tr>
+                      );
+                    })}
+                  </Table.Tbody>
+                </Table>
+              ) : (
+                <Table withTableBorder withColumnBorders striped fz="xs">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Раздел бокового меню</Table.Th>
+                      {MATRIX_ROLES.map((r) => (
+                        <Table.Th key={r} style={{ textAlign: 'center', minWidth: 96 }}>
+                          {ROLE_LABELS[r]}
+                        </Table.Th>
+                      ))}
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {MATRIX_SECTIONS.map((sec) => (
+                      <Table.Tr key={sec.key}>
+                        <Table.Td fw={500}>{sec.label}</Table.Td>
                         {MATRIX_ROLES.map((r) => {
-                          const allowed = rule.allowedRoles.includes(r);
+                          const isOwnerCol = r === 'owner';
+                          const defaultAllowed = sec.defaultRoles.includes(r);
+                          const allowed = resolveRoleSectionWithPolicy(
+                            r,
+                            sec.key,
+                            defaultAllowed,
+                          );
                           return (
                             <Table.Td key={r} style={{ textAlign: 'center' }}>
-                              <Badge
-                                size="xs"
-                                variant="light"
-                                color={allowed ? 'teal' : 'gray'}
-                              >
-                                {allowed ? 'Да' : 'Нет'}
-                              </Badge>
+                              {isOwnerCol || !perms.isOwner ? (
+                                <Badge
+                                  size="xs"
+                                  variant="light"
+                                  color={allowed ? 'teal' : 'gray'}
+                                >
+                                  {allowed ? 'Да' : 'Нет'}
+                                </Badge>
+                              ) : (
+                                <Group justify="center">
+                                  <Switch
+                                    size="xs"
+                                    color="blue"
+                                    checked={allowed}
+                                    data-testid={`rbac-section-switch-${r}-${sec.key}`}
+                                    aria-label={`Раздел ${sec.label} для ${ROLE_LABELS[r]}`}
+                                    onChange={(e) => {
+                                      const nextVal = e.currentTarget.checked;
+                                      setSection(r as EditablePolicyRole, sec.key, nextVal);
+                                      recordStaffAudit({
+                                        actorName: staff.fullName || staff.email,
+                                        actorRole: perms.roleLabel,
+                                        category: 'rbac_policy',
+                                        summary: `${nextVal ? 'Открыт' : 'Скрыт'} раздел «${sec.label}» для роли «${ROLE_LABELS[r]}»`,
+                                      });
+                                    }}
+                                  />
+                                </Group>
+                              )}
                             </Table.Td>
                           );
                         })}
                       </Table.Tr>
-                    );
-                  })}
-                </Table.Tbody>
-              </Table>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              )}
             </Paper>
           </Collapse>
         </Stack>
