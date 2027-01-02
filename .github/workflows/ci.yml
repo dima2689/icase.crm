@@ -213,6 +213,10 @@ jobs:
           ref: eb2b5ca3452f5e0c5235882704ab1838204b0915
           path: stage7-previous
           persist-credentials: false
+      # Frozen npm 10 lockfiles predate the portable Rollup entries.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Сборка отдельного архива этапа 6 и изоляция поставщиков
         run: |
           set -euo pipefail
@@ -229,6 +233,9 @@ jobs:
           done
           test -f stage7-previous/services/price-monitor/node_modules/cheerio/package.json
           test -f services/price-monitor/node_modules/jsdom/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Источники пакетов временного сервера Ubuntu
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted

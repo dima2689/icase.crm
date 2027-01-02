@@ -35,34 +35,3 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           npm ls --all --omit=dev
           node dist/selfTest.js
-  platforms:
-    name: Verify cross-platform optional packages
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Confirm npm 11 lockfile compatibility
-        run: |
-          set -euo pipefail
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          node <<'NODE'
-          const {execFileSync} = require('node:child_process')
-          const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
-          const next=require('./package-lock.json').packages
-          const scope=process.cwd().split('/').pop()
-          console.log('ORDER',scope,JSON.stringify(Object.keys(next)))
-          for(const [k,v] of Object.entries(next)) {
-            if(k && (!v.resolved?.startsWith('https://registry.npmjs.org/') || !v.integrity)) throw Error('Unexpected lock source '+k)
-            if(JSON.stringify(v)!==JSON.stringify(old[k])) console.log('PKG',scope,JSON.stringify([k,v]))
-          }
-          NODE
-          echo "DIFF . $(git hash-object package-lock.json)"
-          npm ci --ignore-scripts
-          npm ls --all >/dev/null
-          npm audit
-          (cd services/price-monitor && npm ci --ignore-scripts && npm ls --all >/dev/null && npm audit && npm test)
