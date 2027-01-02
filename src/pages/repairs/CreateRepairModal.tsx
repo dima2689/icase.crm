@@ -1575,9 +1575,11 @@ export function CreateRepairModal({
           <Text fw={700} size="md">
             {isEditMode
               ? `Редактирование заказа №${editingRepair?.num}`
-              : initialWarrantyDraft
-                ? 'Принять устройство в гарантийный ремонт'
-                : 'Быстрая приёмка устройства в ремонт'}
+              : initialWarrantyDraft?.source === 'stock'
+                ? 'Предпродажный ремонт со склада'
+                : initialWarrantyDraft
+                  ? 'Принять устройство в гарантийный ремонт'
+                  : 'Быстрая приёмка устройства в ремонт'}
           </Text>
           {legalDisclaimer.hasWaterDamage && (
             <Badge size="xs" color="orange" variant="filled">
@@ -1599,10 +1601,12 @@ export function CreateRepairModal({
               color="teal"
               py={8}
               icon={<ShieldCheck size={16} />}
-              title="Гарантийное обращение из чекера IMEI"
+              title={initialWarrantyDraft.source === 'stock'
+                ? 'Устройство со склада' : 'Гарантийное обращение из чекера IMEI'}
             >
-              Данные устройства, IMEI и клиента подставлены автоматически. Отметьте симптомы и
-              состояние корпуса при приёме.
+              {initialWarrantyDraft.source === 'stock'
+                ? 'Открытие формы не блокирует продажу. Перед передачей в сервис проверьте статус товара на складе.'
+                : 'Данные устройства, IMEI и клиента подставлены автоматически. Отметьте симптомы и состояние корпуса при приёме.'}
             </Alert>
           )}
 

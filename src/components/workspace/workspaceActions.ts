@@ -161,6 +161,7 @@ export function createWorkspaceActions(
       .join(', ');
 
     setPendingWarrantyRepair({
+      source: 'stock',
       imei: row.imei || row.serialNo || '',
       device: row.model,
       customerName: 'Склад (предпродажный ремонт)',

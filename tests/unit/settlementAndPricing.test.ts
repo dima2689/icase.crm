@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { supabase } from '../../src/api/client';
+import { addRepairWorkAction } from '../../src/api/repairs';
 import { operationErrorMessage } from '../../src/core/api/operationError';
 import { repairLineTotals, repairQuote } from '../../src/core/money/repairPricing';
 import { repairBalance, settlementPayments } from '../../src/core/money/settlement';
@@ -56,6 +58,33 @@ describe('Сообщения об отказе', () => {
   it('не показывает служебные поля и секреты в уведомлениях', () => {
     for (const value of [null, {}, new Error('device_pass=example'), { message: 'Bearer example' }]) {
       expect(operationErrorMessage(value, 'Сверьте чек')).toBe('Сверьте чек');
+    }
+  });
+});
+
+describe('Синхронизация сметы после добавления работы', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each(['repair_parts', 'repair_services', 'none'])('проверяет полноту ответа, сбой в %s', async failed => {
+    const rpc = vi.spyOn(supabase, 'rpc').mockResolvedValue({
+      data: { id: 1, price: 90.01, name: 'QA', qty: 1 }, error: null,
+    } as never);
+    const from = vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+      const response = {
+        select: () => response, eq: () => response,
+        maybeSingle: async () => ({ data: { id: 'rep', estimate: 200 }, error: null }),
+        data: table === failed ? null : [{ price: table === 'repair_services' ? 90.01 : 60, qty: 1 }],
+        error: table === failed ? { message: 'offline' } : null,
+      };
+      return response;
+    }) as never);
+    await addRepairWorkAction({ repairId: 'rep', name: 'QA', price: 90.01 });
+    expect(from.mock.calls.map(args => args[0])).toEqual(['repairs', 'repair_services', 'repair_parts']);
+    expect(rpc.mock.calls[0][0]).toBe('repair_work_add');
+    if (failed === 'none') {
+      expect(rpc).toHaveBeenLastCalledWith('repair_update', { p_id: 'rep', p: { estimate: 150.01 } });
+    } else {
+      expect(rpc).toHaveBeenCalledTimes(1);
     }
   });
 });
