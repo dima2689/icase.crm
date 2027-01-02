@@ -2170,6 +2170,7 @@ export function StockScreen({
               <Badge variant="light" color="gray" className="tabular-nums">
                 {summaryMetrics.totalUnits} шт. в наличии
               </Badge>
+              <SectionSettingsButton section="stock" staff={staff} />
             </Group>
             <Group gap="md" mt={4} wrap="wrap">
               <Text size="xs" c="dimmed" className="tabular-nums">
@@ -2322,8 +2323,6 @@ export function StockScreen({
                   <RefreshCw size={16} />
                 </ActionIcon>
               </Tooltip>
-
-              <SectionSettingsButton section="stock" staff={staff} />
             </Group>
 
             <RequirePermission permission="canManageStock">

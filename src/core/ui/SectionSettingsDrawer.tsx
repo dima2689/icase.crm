@@ -2021,7 +2021,8 @@ export function SectionSettingsButton({
         <ActionIcon
           variant="subtle"
           color="gray"
-          size="lg"
+          size={36}
+          style={{ flexShrink: 0 }}
           radius="md"
           aria-label="Настройки раздела"
           data-testid={dataTestId ?? `section-settings-btn-${section}`}

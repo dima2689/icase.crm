@@ -3634,7 +3634,13 @@ export function PosScreen({
                 </Alert>
               )}
 
-              <Group gap="xs" align="center" wrap="nowrap" data-testid="pos-catalog-top-toolbar">
+              <Group
+                className="pos-catalog-tools"
+                gap="xs"
+                align="center"
+                wrap="nowrap"
+                data-testid="pos-catalog-top-toolbar"
+              >
                 <TextInput
                   ref={searchInputRef}
                   className="crm-stock-search-input"
@@ -3683,106 +3689,108 @@ export function PosScreen({
                   }}
                 />
 
-                {canReceiveStock && (
-                  <Tooltip label="Быстро принять телефон или товар на склад кассы и сразу продать">
+                <div className="pos-catalog-quick-actions">
+                  {canReceiveStock && (
+                    <Tooltip label="Быстро принять телефон или товар на склад кассы и сразу продать">
+                      <Button
+                        type="button"
+                        variant="light"
+                        color="teal"
+                        size="sm"
+                        h={36}
+                        px={{ base: 10, sm: 12 }}
+                        style={{ flexShrink: 0 }}
+                        data-testid="pos-open-quick-receive-btn"
+                        leftSection={<PackagePlus size={15} />}
+                        onClick={() =>
+                          openPosQuickReceive({
+                            searchQuery: searchQuery.trim() || undefined,
+                          })
+                        }
+                      >
+                        <Box component="span" visibleFrom="sm">
+                          + Приёмка
+                        </Box>
+                        <Box component="span" hiddenFrom="sm">
+                          Приход
+                        </Box>
+                      </Button>
+                    </Tooltip>
+                  )}
+
+                  {posCfg.toggles.showPreorderBtn && (
+                    <Tooltip
+                      label={
+                        readyPreordersCount > 0
+                          ? `Оформить предзаказ (готовых к выдаче на точке: ${readyPreordersCount})`
+                          : 'Быстрое оформление предзаказа в 2 клика'
+                      }
+                    >
+                      <Button
+                        type="button"
+                        variant="light"
+                        color="blue"
+                        size="sm"
+                        h={36}
+                        px={{ base: 10, sm: 12 }}
+                        style={{ flexShrink: 0 }}
+                        leftSection={<CalendarCheck size={15} />}
+                        rightSection={
+                          readyPreordersCount > 0 ? (
+                            <Badge
+                              size="xs"
+                              color="teal"
+                              variant="filled"
+                              circle
+                              className="tabular-nums"
+                              onClick={(e) => {
+                                if (onNavigateToPreorders) {
+                                  e.stopPropagation();
+                                  onNavigateToPreorders();
+                                }
+                              }}
+                            >
+                              {readyPreordersCount}
+                            </Badge>
+                          ) : undefined
+                        }
+                        onClick={() =>
+                          openQuickPreorderModal({
+                            query: searchQuery.trim() || undefined,
+                          })
+                        }
+                      >
+                        <Box component="span" visibleFrom="sm">
+                          + Предзаказ
+                        </Box>
+                        <Box component="span" hiddenFrom="sm">
+                          + ПЗ
+                        </Box>
+                      </Button>
+                    </Tooltip>
+                  )}
+
+                  {posCfg.toggles.showArbitraryItemBtn && (
                     <Button
                       type="button"
                       variant="light"
-                      color="teal"
+                      color="grape"
                       size="sm"
                       h={36}
                       px={{ base: 10, sm: 12 }}
                       style={{ flexShrink: 0 }}
-                      data-testid="pos-open-quick-receive-btn"
-                      leftSection={<PackagePlus size={15} />}
-                      onClick={() =>
-                        openPosQuickReceive({
-                          searchQuery: searchQuery.trim() || undefined,
-                        })
-                      }
+                      leftSection={<Plus size={15} />}
+                      onClick={() => setCustomItemModalOpen(true)}
                     >
                       <Box component="span" visibleFrom="sm">
-                        + Приёмка
+                        Произвольная позиция
                       </Box>
                       <Box component="span" hiddenFrom="sm">
-                        Приход
+                        Услуга
                       </Box>
                     </Button>
-                  </Tooltip>
-                )}
-
-                {posCfg.toggles.showPreorderBtn && (
-                <Tooltip
-                  label={
-                    readyPreordersCount > 0
-                      ? `Оформить предзаказ (готовых к выдаче на точке: ${readyPreordersCount})`
-                      : 'Быстрое оформление предзаказа в 2 клика'
-                  }
-                >
-                  <Button
-                    type="button"
-                    variant="light"
-                    color="blue"
-                    size="sm"
-                    h={36}
-                    px={{ base: 10, sm: 12 }}
-                    style={{ flexShrink: 0 }}
-                    leftSection={<CalendarCheck size={15} />}
-                    rightSection={
-                      readyPreordersCount > 0 ? (
-                        <Badge
-                          size="xs"
-                          color="teal"
-                          variant="filled"
-                          circle
-                          className="tabular-nums"
-                          onClick={(e) => {
-                            if (onNavigateToPreorders) {
-                              e.stopPropagation();
-                              onNavigateToPreorders();
-                            }
-                          }}
-                        >
-                          {readyPreordersCount}
-                        </Badge>
-                      ) : undefined
-                    }
-                    onClick={() =>
-                      openQuickPreorderModal({
-                        query: searchQuery.trim() || undefined,
-                      })
-                    }
-                  >
-                    <Box component="span" visibleFrom="sm">
-                      + Предзаказ
-                    </Box>
-                    <Box component="span" hiddenFrom="sm">
-                      + ПЗ
-                    </Box>
-                  </Button>
-                </Tooltip>
-                )}
-
-                {posCfg.toggles.showArbitraryItemBtn && (
-                <Button
-                  type="button"
-                  variant="light"
-                  color="grape"
-                  size="sm"
-                  h={36}
-                  px={{ base: 10, sm: 12 }}
-                  style={{ flexShrink: 0 }}
-                  leftSection={<Plus size={15} />}
-                  onClick={() => setCustomItemModalOpen(true)}
-                >
-                  <Box component="span" visibleFrom="sm">
-                    Произвольная позиция
-                  </Box>
-                  <Box component="span" hiddenFrom="sm">
-                    Услуга
-                  </Box>
-                </Button>
-                )}
+                  )}
+                </div>
 
                 <Tooltip label="Обновить остатки точки">
                   <ActionIcon

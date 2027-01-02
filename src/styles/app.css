@@ -207,10 +207,36 @@ body,
 }
 
 .pos-catalog-header {
+  container: pos-header / inline-size;
   flex-shrink: 0;
   padding: 12px 16px 10px;
   background-color: #FFFFFF;
   border-bottom: 1px solid #E2E8F0;
+}
+
+.pos-catalog-quick-actions {
+  display: contents;
+}
+
+/* Учитываем реальную ширину каталога с открытым чеком и боковым меню. */
+@container pos-header (max-width: 640px) {
+  .pos-catalog-header .pos-catalog-tools {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pos-catalog-quick-actions:not(:empty) {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pos-catalog-quick-actions > button {
+    flex-grow: 1;
+    max-width: 100%;
+  }
 }
 
 .pos-catalog-scroll {
