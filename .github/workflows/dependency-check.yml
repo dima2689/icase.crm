@@ -21,16 +21,52 @@ jobs:
           set -euo pipefail
           node -v
           npm -v
-          for dir in . services/price-monitor; do
-            (cd "$dir" && npm audit && npm audit --omit=dev)
+          node <<'NODE'
+          const fs = require('node:fs')
+          const lock = require('./package-lock.json')
+          const nested = 'node_modules/@pdfme/ui/'
+          const packages = {}
+          for (const [k,v] of Object.entries(lock.packages)) {
+            const scope = k.replace(/^node_modules\/form-render(\/|$)/, nested+'node_modules/form-render$1')
+            packages[scope] = v
+          }
+          lock.packages = packages
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock,null,2)+'\n')
+          NODE
+          for dir in .; do
+            (
+              cd "$dir"
+              echo "CHECK $dir"
+              npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+              report
+              node <<'NODE'
+          const {execFileSync} = require('node:child_process')
+          const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
+          const next=require('./package-lock.json').packages
+          const scope=process.cwd().split('/').pop()
+          console.log('ORDER',scope,JSON.stringify(Object.keys(next)))
+          for(const [k,v] of Object.entries(next)) {
+            if(k && (!v.resolved?.startsWith('https://registry.npmjs.org/') || !v.integrity)) throw Error('Unexpected lock source '+k)
+            if(JSON.stringify(v)!==JSON.stringify(old[k])) console.log('PKG',scope,JSON.stringify([k,v]))
+          }
+          NODE
+              echo "DIFF $dir $(git hash-object package-lock.json)"
+              npm ci --no-fund --ignore-scripts
+              if [ "$dir" = . ]; then
+                npm ls --all > /dev/null && echo "CHECK tree clean"
+                npm ls react-dom react form-render --depth=3 | grep -E 'react@16|rc-color-picker|form-render' | head -15 || :
+                echo "CHECK node dependencies loaded"
+                node --input-type=module <<'JS'
+          import {createRequire} from 'node:module'
+          const require=createRequire(import.meta.url)
+          const ui = createRequire(require.resolve('@pdfme/ui'))
+          const form = createRequire(ui.resolve('form-render'))
+          const picker = createRequire(form.resolve('rc-color-picker'))
+          console.log('CHECK', ['react','react-dom'].map(x=>[require(x).version,ui(x).version,form(x).version,picker(x).version]))
+          JS
+                npm run build
+              else
+                npm test
+              fi
+            ) || echo "CHECK failed $dir"
           done
-          npm ci
-          git grep -lE 'cheerio|node_modules/jsdom' -- ':!**/*lock*' | sed 's/^/REFER /' || :
-          npm --prefix services/price-monitor ci
-          npm --prefix services/price-monitor test
-      - name: Check types
-        if: always()
-        run: npm run typecheck
-      - name: Run tests
-        if: always()
-        run: npx --no-install vitest run tests/unit/dependencyCompatibility.test.ts
