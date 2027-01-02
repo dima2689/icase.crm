@@ -28,10 +28,10 @@ fi
 PM_DIR="$ROOT/services/price-monitor"
 if [ "$CI_MODE" = 0 ] && [ -f "$PM_DIR/dist/server.js" ]; then
   if [ ! -f "$PM_DIR/node_modules/jsdom/package.json" ]; then
-    docker run --rm -v "$PM_DIR:/app" -w /app node:20-alpine \
+    docker run --rm -v "$PM_DIR:/app" -w /app node:24-alpine \
       npm ci --omit=dev --ignore-scripts --no-audit --no-fund
   fi
-  docker run --rm --network none -v "$PM_DIR:/app:ro" -w /app node:20-alpine \
+  docker run --rm --network none -v "$PM_DIR:/app:ro" -w /app node:24-alpine \
     node -e "require('jsdom').JSDOM.fragment('<div></div>')" || die "не загружаются зависимости сервиса цен"
 fi
 
@@ -156,7 +156,7 @@ if [ $CI_MODE = 0 ]; then
       -e "PRICE_MONITOR_MIRROR_OUTPUT_PATH=/srv-crm-parent/$OUT_BASE/data/market-prices.json" \
       -e PRICE_MONITOR_AUTO_REFRESH=1 \
       -e PRICE_MONITOR_REFRESH_ON_BOOT=1 \
-      node:20-alpine node --dns-result-order=ipv4first /app/dist/server.js >/dev/null 2>&1; then
+      node:24-alpine node --dns-result-order=ipv4first /app/dist/server.js >/dev/null 2>&1; then
       for net in $(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' icase-caddy 2>/dev/null || true); do
         [ "$net" = "bridge" ] || docker network connect "$net" icase-price-monitor >/dev/null 2>&1 || true
       done

@@ -1,8 +1,7 @@
 import { checkUIOptions, type Lang, type Plugin, type Schema } from '@pdfme/common';
 
 /**
- * Полный русский словарь интерфейса визуального редактора и инспектора свойств @pdfme/ui v5.5.x.
- * Перекрывает все ключи Dict из @pdfme/common, @pdfme/ui и @pdfme/schemas.
+ * Русские подписи редактора и инспектора свойств @pdfme/ui.
  */
 export const PDFME_RU_LABELS: Record<string, string> = {
   // Общие действия и панель элементов (@pdfme/ui)
