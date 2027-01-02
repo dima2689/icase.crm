@@ -4,6 +4,7 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
+import { useModuleConfig } from '../../core/config';
 import { dedupeSelectOptions } from '../../core/format';
 import { SafeModal, SafeNumberInput, SafeSelect } from '../../core/ui';
 import {
@@ -169,6 +170,8 @@ export function ImportPriceListModal({
     [parsed?.headers],
   );
 
+  const { sectionConfig: stockCfg } = useModuleConfig('stock');
+
   // Расчёт сопоставления и диффа цен
   const matchResult = useMemo(() => {
     if (!parsed || parsed.rows.length === 0) {
@@ -180,8 +183,19 @@ export function ImportPriceListModal({
       markupType,
       markupValue,
       rounding,
+      maxPriceDropPercent: stockCfg.logic.maxPriceDropPercent,
     });
-  }, [parsed, mapping, stockRows, mode, preferDiscountPrice, markupType, markupValue, rounding]);
+  }, [
+    parsed,
+    mapping,
+    stockRows,
+    mode,
+    preferDiscountPrice,
+    markupType,
+    markupValue,
+    rounding,
+    stockCfg.logic.maxPriceDropPercent,
+  ]);
 
   // По умолчанию выбираем ТОЛЬКО безопасные изменённые строки (без падения > 40% и без цены 0 ₽)
   useEffect(() => {

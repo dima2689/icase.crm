@@ -49,7 +49,7 @@ import {
 } from '../../api/types';
 import { isOwnerOrAdminUser } from '../../auth/permissions';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
-import { SafeSelect } from '../../core/ui';
+import { SafeSelect, SectionSettingsButton } from '../../core/ui';
 import { parseProblemField } from '../../features/repairs/utils/repairIntakeCodec';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import {
@@ -725,6 +725,8 @@ export function RepairsPage({
                   <RefreshCw size={16} />
                 </ActionIcon>
               </Tooltip>
+
+              <SectionSettingsButton section="repairs" staff={staff} />
 
               {onOpenWarrantyChecker && (
                 <Button

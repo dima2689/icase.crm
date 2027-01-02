@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createStorageSlot } from '../storage/createStorageSlot';
 
 export const MODULE_CONFIG_STORAGE_KEY = 'crm_module_config_v1';
+export const CRM_MODULE_CONFIG_STORAGE_KEY = MODULE_CONFIG_STORAGE_KEY;
 export const MODULE_CONFIG_UPDATED_EVENT = 'crm-module-config-updated';
 const BACKUP_APPLIED_EVENT = 'crm-config-backup-applied';
 
@@ -22,13 +23,47 @@ export const DictionaryOptionItemSchema = z.object({
 });
 export type DictionaryOptionItem = z.infer<typeof DictionaryOptionItemSchema>;
 
-export const PricedDictionaryItemSchema = z.object({
-  id: z.string().trim().min(1),
-  label: z.string().trim().min(1),
-  price: z.number().min(0).finite(),
-  hidden: z.boolean().optional(),
-});
-export type PricedDictionaryItem = z.infer<typeof PricedDictionaryItemSchema>;
+const RawPricedDictionaryItemSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    label: z.string().trim().optional(),
+    name: z.string().trim().optional(),
+    price: z.number().min(0).finite().optional(),
+    defaultPrice: z.number().min(0).finite().optional(),
+    hidden: z.boolean().optional(),
+  })
+  .refine(
+    (v) => Boolean((v.label && v.label.trim()) || (v.name && v.name.trim())),
+    'Required service label or name',
+  )
+  .transform((v) => {
+    const cleanLabel = (v.label?.trim() || v.name?.trim() || 'Услуга');
+    const rawNum = v.price ?? v.defaultPrice ?? 0;
+    const cleanPrice = Number.isFinite(rawNum) && rawNum >= 0 ? Math.round(rawNum * 100) / 100 : 0;
+    return {
+      id: v.id,
+      label: cleanLabel,
+      name: cleanLabel,
+      price: cleanPrice,
+      defaultPrice: cleanPrice,
+      ...(v.hidden ? { hidden: true } : {}),
+    };
+  });
+
+export interface PricedDictionaryItem {
+  id: string;
+  label: string;
+  name?: string;
+  price: number;
+  defaultPrice?: number;
+  hidden?: boolean;
+}
+
+export const PricedDictionaryItemSchema: z.ZodType<
+  PricedDictionaryItem,
+  z.ZodTypeDef,
+  unknown
+> = RawPricedDictionaryItemSchema;
 
 export const OffsetDictionaryItemSchema = z.object({
   id: z.string().trim().min(1),
@@ -47,6 +82,7 @@ export const CustomFieldDefinitionSchema = z.object({
   hidden: z.boolean().optional(),
 });
 export type CustomFieldDefinition = z.infer<typeof CustomFieldDefinitionSchema>;
+export type CustomFieldDef = CustomFieldDefinition;
 
 export const DEFAULT_REPAIR_BRAND_LABELS = [
   'Apple',
@@ -112,6 +148,15 @@ export const DEFAULT_STOCK_BRAND_LABELS = [
   'Anker',
 ] as const;
 
+export const DEFAULT_REPAIR_STATUS_TEMPLATES = {
+  ready:
+    'Здравствуйте, {clientName}! Ваш {model} (заказ №{orderNumber}) готов к выдаче. Сумма к оплате: {sum} ₽. Ждём вас в {storeName}!',
+  awaitingApproval:
+    'Здравствуйте, {clientName}! По вашему {model} (заказ №{orderNumber}) завершена диагностика. Стоимость ремонта: {sum} ₽. Подскажите, запускаем в работу?',
+  accepted:
+    'Здравствуйте, {clientName}! Ваш {model} принят в ремонт в {storeName} (заказ №{orderNumber}). Предварительная сумма: {sum} ₽. Сообщим по готовности!',
+} as const;
+
 function buildEarlySlugOptList(prefix: string, labels: readonly string[]): DictionaryOptionItem[] {
   return labels.map((label, idx) => ({
     id: `${prefix}_${idx + 1}`,
@@ -119,14 +164,52 @@ function buildEarlySlugOptList(prefix: string, labels: readonly string[]): Dicti
   }));
 }
 
+function makePricedItem(id: string, label: string, price: number, hidden?: boolean): PricedDictionaryItem {
+  const safePrice = Number.isFinite(price) && price >= 0 ? Math.round(price * 100) / 100 : 0;
+  return {
+    id,
+    label,
+    name: label,
+    price: safePrice,
+    defaultPrice: safePrice,
+    ...(hidden ? { hidden: true } : {}),
+  };
+}
+
+export const RepairsLogicSchema = z.object({
+  autoLearnTac: z.boolean().default(true),
+  autoPrintA4OnSave: z.boolean().default(false),
+  statusMessageTemplates: z
+    .object({
+      ready: z.string().default(DEFAULT_REPAIR_STATUS_TEMPLATES.ready),
+      awaitingApproval: z.string().default(DEFAULT_REPAIR_STATUS_TEMPLATES.awaitingApproval),
+      accepted: z.string().default(DEFAULT_REPAIR_STATUS_TEMPLATES.accepted),
+    })
+    .default(() => ({ ...DEFAULT_REPAIR_STATUS_TEMPLATES })),
+});
+export type RepairsLogicConfig = z.infer<typeof RepairsLogicSchema>;
+
 export const RepairsSectionConfigSchema = z.object({
   toggles: z.object({
-    showKit: z.boolean(),
-    showDueDate: z.boolean(),
-    showAppearance: z.boolean(),
-    showPhotos: z.boolean(),
-    showCustomFields: z.boolean(),
+    showImeiLookup: z.boolean().default(true),
+    showPasscode: z.boolean().default(true),
+    showFmiCheck: z.boolean().default(true),
+    showConditionChips: z.boolean().default(true),
+    showEquipmentChips: z.boolean().default(true),
+    showDeadlineChips: z.boolean().default(true),
+    showPartsCost: z.boolean().default(true),
+    showPrepayment: z.boolean().default(true),
+    showKit: z.boolean().default(true),
+    showDueDate: z.boolean().default(true),
+    showAppearance: z.boolean().default(true),
+    showPhotos: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
   }),
+  logic: RepairsLogicSchema.default(() => ({
+    autoLearnTac: true,
+    autoPrintA4OnSave: false,
+    statusMessageTemplates: { ...DEFAULT_REPAIR_STATUS_TEMPLATES },
+  })),
   dictionaries: z.object({
     brands: z
       .array(DictionaryOptionItemSchema)
@@ -140,17 +223,37 @@ export const RepairsSectionConfigSchema = z.object({
     equipmentChips: z.array(DictionaryOptionItemSchema),
     deadlinePresets: z.array(OffsetDictionaryItemSchema),
   }),
-  customFields: z.array(CustomFieldDefinitionSchema),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type RepairsSectionConfig = z.infer<typeof RepairsSectionConfigSchema>;
 
+export const StockLogicSchema = z.object({
+  defaultAutoAddOnScan: z.boolean().default(false),
+  staleDaysWarning: z.number().int().min(1).max(3650).default(30),
+  staleDaysCritical: z.number().int().min(2).max(3650).default(60),
+  maxPriceDropPercent: z.number().min(1).max(99).default(40),
+});
+export type StockLogicConfig = z.infer<typeof StockLogicSchema>;
+
 export const StockSectionConfigSchema = z.object({
   toggles: z.object({
-    showSimType: z.boolean(),
-    showExtraSupplierBlock: z.boolean(),
-    showUsedChecklist: z.boolean(),
-    showCustomFields: z.boolean(),
+    showCostColumn: z.boolean().default(true),
+    showMarginColumn: z.boolean().default(true),
+    showSupplierColumn: z.boolean().default(false),
+    showTurnoverFilter: z.boolean().default(true),
+    showPricePreviewInReceive: z.boolean().default(true),
+    showSupplierInReceive: z.boolean().default(true),
+    showSimType: z.boolean().default(true),
+    showExtraSupplierBlock: z.boolean().default(true),
+    showUsedChecklist: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
   }),
+  logic: StockLogicSchema.default(() => ({
+    defaultAutoAddOnScan: false,
+    staleDaysWarning: 30,
+    staleDaysCritical: 60,
+    maxPriceDropPercent: 40,
+  })),
   dictionaries: z.object({
     brands: z
       .array(DictionaryOptionItemSchema)
@@ -161,56 +264,92 @@ export const StockSectionConfigSchema = z.object({
     writeOffReasons: z.array(DictionaryOptionItemSchema),
     suppliers: z.array(DictionaryOptionItemSchema),
   }),
-  customFields: z.array(CustomFieldDefinitionSchema),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type StockSectionConfig = z.infer<typeof StockSectionConfigSchema>;
 
+export const PosLogicSchema = z.object({
+  requireImeiForSerial: z.boolean().default(true),
+  scannerSoundEnabled: z.boolean().default(true),
+  autoPrintAfterSale: z.boolean().default(false),
+});
+export type PosLogicConfig = z.infer<typeof PosLogicSchema>;
+
 export const PosSectionConfigSchema = z.object({
   toggles: z.object({
-    showQuickServices: z.boolean(),
-    showDiscountReasons: z.boolean(),
-    showCrossSell: z.boolean(),
-    showCustomFields: z.boolean(),
+    showCrossSellChips: z.boolean().default(true),
+    showQuickServices: z.boolean().default(true),
+    showPreorderBtn: z.boolean().default(true),
+    showArbitraryItemBtn: z.boolean().default(true),
+    showTradeInOffset: z.boolean().default(true),
+    showDiscountReasons: z.boolean().default(true),
+    showCrossSell: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
   }),
+  logic: PosLogicSchema.default(() => ({
+    requireImeiForSerial: true,
+    scannerSoundEnabled: true,
+    autoPrintAfterSale: false,
+  })),
   dictionaries: z.object({
     quickServices: z.array(PricedDictionaryItemSchema),
     discountReasons: z.array(DictionaryOptionItemSchema),
     expenseCategories: z.array(DictionaryOptionItemSchema),
   }),
-  customFields: z.array(CustomFieldDefinitionSchema),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type PosSectionConfig = z.infer<typeof PosSectionConfigSchema>;
 
+export const TradeInLogicSchema = z.object({
+  autoCreateStockDraft: z.boolean().default(true),
+  defaultMarginPercent: z.number().min(0).max(95).default(15),
+});
+export type TradeInLogicConfig = z.infer<typeof TradeInLogicSchema>;
+
 export const TradeInSectionConfigSchema = z.object({
   toggles: z.object({
-    showDeductionsChecklist: z.boolean(),
-    showInspectionChecklist: z.boolean(),
-    showSellerPassport: z.boolean(),
-    showCustomFields: z.boolean(),
+    showDeductionsChecklist: z.boolean().default(true),
+    showInspectionChecklist: z.boolean().default(true),
+    showSellerPassport: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
   }),
+  logic: TradeInLogicSchema.default(() => ({
+    autoCreateStockDraft: true,
+    defaultMarginPercent: 15,
+  })),
   dictionaries: z.object({
     checklistItems: z.array(PricedDictionaryItemSchema),
     conditionGrades: z.array(DictionaryOptionItemSchema),
     kitOptions: z.array(DictionaryOptionItemSchema),
   }),
-  customFields: z.array(CustomFieldDefinitionSchema),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type TradeInSectionConfig = z.infer<typeof TradeInSectionConfigSchema>;
 
+export const ClientsPreordersLogicSchema = z.object({
+  defaultPreorderReserveDays: z.number().int().min(1).max(180).default(7),
+  requirePreorderPhone: z.boolean().default(true),
+});
+export type ClientsPreordersLogicConfig = z.infer<typeof ClientsPreordersLogicSchema>;
+
 export const ClientsPreordersSectionConfigSchema = z.object({
   toggles: z.object({
-    showClientBirthdayEmail: z.boolean(),
-    showClientTags: z.boolean(),
-    showBlacklistSection: z.boolean(),
-    showPreorderCancelChips: z.boolean(),
-    showCustomFields: z.boolean(),
+    showClientBirthdayEmail: z.boolean().default(true),
+    showClientTags: z.boolean().default(true),
+    showBlacklistSection: z.boolean().default(true),
+    showPreorderCancelChips: z.boolean().default(true),
+    showCustomFields: z.boolean().default(true),
   }),
+  logic: ClientsPreordersLogicSchema.default(() => ({
+    defaultPreorderReserveDays: 7,
+    requirePreorderPhone: true,
+  })),
   dictionaries: z.object({
     leadSources: z.array(DictionaryOptionItemSchema),
     clientTags: z.array(DictionaryOptionItemSchema),
     cancelReasons: z.array(DictionaryOptionItemSchema),
   }),
-  customFields: z.array(CustomFieldDefinitionSchema),
+  customFields: z.array(CustomFieldDefinitionSchema).default([]),
 });
 export type ClientsPreordersSectionConfig = z.infer<typeof ClientsPreordersSectionConfigSchema>;
 
@@ -222,6 +361,7 @@ export const CrmModuleConfigSchema = z.object({
   clientsPreorders: ClientsPreordersSectionConfigSchema,
   updatedAt: z.string(),
 });
+export const moduleConfigSchema = CrmModuleConfigSchema;
 export type CrmModuleConfigV1 = z.infer<typeof CrmModuleConfigSchema>;
 
 function makeSlugId(prefix: string, label: string, index?: number): string {
@@ -246,26 +386,39 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
   return {
     repairs: {
       toggles: {
+        showImeiLookup: true,
+        showPasscode: true,
+        showFmiCheck: true,
+        showConditionChips: true,
+        showEquipmentChips: true,
+        showDeadlineChips: true,
+        showPartsCost: true,
+        showPrepayment: true,
         showKit: true,
         showDueDate: true,
         showAppearance: true,
         showPhotos: true,
         showCustomFields: true,
       },
+      logic: {
+        autoLearnTac: true,
+        autoPrintA4OnSave: false,
+        statusMessageTemplates: { ...DEFAULT_REPAIR_STATUS_TEMPLATES },
+      },
       dictionaries: {
         brands: toOptList('rbrand', DEFAULT_REPAIR_BRAND_LABELS),
         deviceCategories: toOptList('rcat', DEFAULT_REPAIR_CATEGORY_LABELS),
         services: [
-          { id: 'rep_svc_diag', label: 'Диагностика', price: 0 },
-          { id: 'rep_svc_display', label: 'Замена дисплея', price: 6500 },
-          { id: 'rep_svc_battery', label: 'Замена аккумулятора', price: 3500 },
-          { id: 'rep_svc_backglass', label: 'Замена задней крышки', price: 4500 },
-          { id: 'rep_svc_port', label: 'Замена разъёма зарядки', price: 2900 },
-          { id: 'rep_svc_board', label: 'Ремонт материнской платы', price: 8500 },
-          { id: 'rep_svc_modem', label: 'Восстановление сети / модема', price: 6000 },
-          { id: 'rep_svc_water', label: 'Чистка после влаги', price: 3900 },
-          { id: 'rep_svc_data', label: 'Перенос данных', price: 1500 },
-          { id: 'rep_svc_flash', label: 'Прошивка / сброс', price: 2000 },
+          makePricedItem('rep_svc_diag', 'Диагностика', 0),
+          makePricedItem('rep_svc_display', 'Замена дисплея', 6500),
+          makePricedItem('rep_svc_battery', 'Замена аккумулятора', 3500),
+          makePricedItem('rep_svc_backglass', 'Замена задней крышки', 4500),
+          makePricedItem('rep_svc_port', 'Замена разъёма зарядки', 2900),
+          makePricedItem('rep_svc_board', 'Ремонт материнской платы', 8500),
+          makePricedItem('rep_svc_modem', 'Восстановление сети', 6000),
+          makePricedItem('rep_svc_water', 'Чистка после влаги', 3900),
+          makePricedItem('rep_svc_data', 'Перенос данных', 1500),
+          makePricedItem('rep_svc_flash', 'Прошивка / сброс', 2000),
         ],
         faultChips: toOptList('fault', [
           'Разбит дисплей',
@@ -314,10 +467,22 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
     },
     stock: {
       toggles: {
+        showCostColumn: true,
+        showMarginColumn: true,
+        showSupplierColumn: false,
+        showTurnoverFilter: true,
+        showPricePreviewInReceive: true,
+        showSupplierInReceive: true,
         showSimType: true,
         showExtraSupplierBlock: true,
         showUsedChecklist: true,
         showCustomFields: true,
+      },
+      logic: {
+        defaultAutoAddOnScan: false,
+        staleDaysWarning: 30,
+        staleDaysCritical: 60,
+        maxPriceDropPercent: 40,
       },
       dictionaries: {
         brands: toOptList('sbrand', DEFAULT_STOCK_BRAND_LABELS),
@@ -356,18 +521,27 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
     },
     pos: {
       toggles: {
+        showCrossSellChips: true,
         showQuickServices: true,
+        showPreorderBtn: true,
+        showArbitraryItemBtn: true,
+        showTradeInOffset: true,
         showDiscountReasons: true,
         showCrossSell: true,
         showCustomFields: true,
       },
+      logic: {
+        requireImeiForSerial: true,
+        scannerSoundEnabled: true,
+        autoPrintAfterSale: false,
+      },
       dictionaries: {
         quickServices: [
-          { id: 'pos_qs_glass', label: 'Наклейка защитного стекла', price: 500 },
-          { id: 'pos_qs_film', label: 'Гидрогелевая плёнка', price: 990 },
-          { id: 'pos_qs_transfer', label: 'Перенос данных', price: 1500 },
-          { id: 'pos_qs_setup', label: 'Настройка нового устройства', price: 1000 },
-          { id: 'pos_qs_clean', label: 'Чистка динамиков и разъёма', price: 500 },
+          makePricedItem('pos_qs_glass', 'Наклейка защитного стекла', 500),
+          makePricedItem('pos_qs_film', 'Гидрогелевая плёнка', 990),
+          makePricedItem('pos_qs_transfer', 'Перенос данных', 1500),
+          makePricedItem('pos_qs_setup', 'Настройка нового устройства', 1000),
+          makePricedItem('pos_qs_clean', 'Чистка динамиков и разъёма', 500),
         ],
         discountReasons: toOptList('disc', [
           'Гарантия 1 год',
@@ -395,19 +569,23 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         showSellerPassport: true,
         showCustomFields: true,
       },
+      logic: {
+        autoCreateStockDraft: true,
+        defaultMarginPercent: 15,
+      },
       dictionaries: {
         checklistItems: [
-          { id: 'bat_under_85', label: 'АКБ ниже 85%', price: 3000 },
-          { id: 'bat_under_80', label: 'АКБ ниже 80% / требует замены', price: 5000 },
-          { id: 'screen_scratches', label: 'Царапины / потёртости на экране', price: 3000 },
-          { id: 'cracked_glass_body', label: 'Трещина стекла / сколы корпуса', price: 8000 },
-          {
-            id: 'replaced_display',
-            label: 'Менялся дисплей (не оригинал / True Tone не работает)',
-            price: 6000,
-          },
-          { id: 'face_touch_id_dead', label: 'Не работает Face ID / Touch ID', price: 10000 },
-          { id: 'missing_box_cable', label: 'Нет коробки / кабеля', price: 1000 },
+          makePricedItem('bat_under_85', 'АКБ ниже 85%', 3000),
+          makePricedItem('bat_under_80', 'АКБ ниже 80% / требует замены', 5000),
+          makePricedItem('screen_scratches', 'Царапины / потёртости на экране', 3000),
+          makePricedItem('cracked_glass_body', 'Трещина стекла / сколы корпуса', 8000),
+          makePricedItem(
+            'replaced_display',
+            'Менялся дисплей (не оригинал / True Tone не работает)',
+            6000,
+          ),
+          makePricedItem('face_touch_id_dead', 'Не работает Face ID / Touch ID', 10000),
+          makePricedItem('missing_box_cable', 'Нет коробки / кабеля', 1000),
         ],
         conditionGrades: toOptList('ugrade', [
           'Идеал',
@@ -432,6 +610,10 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         showBlacklistSection: true,
         showPreorderCancelChips: true,
         showCustomFields: true,
+      },
+      logic: {
+        defaultPreorderReserveDays: 7,
+        requirePreorderPhone: true,
       },
       dictionaries: {
         leadSources: toOptList('lsrc', [
@@ -466,6 +648,7 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
 }
 
 export const DEFAULT_CRM_MODULE_CONFIG: CrmModuleConfigV1 = createDefaultCrmModuleConfig();
+export const DEFAULT_MODULE_CONFIG: CrmModuleConfigV1 = DEFAULT_CRM_MODULE_CONFIG;
 
 function isPlainObj(val: unknown): val is Record<string, unknown> {
   return Boolean(val && typeof val === 'object' && !Array.isArray(val));
@@ -489,7 +672,7 @@ function normalizeOptionArray(
       continue;
     }
     if (isPlainObj(entry)) {
-      const lbl = String(entry.label ?? '').trim();
+      const lbl = String(entry.label ?? entry.name ?? '').trim();
       if (!lbl || seen.has(lbl.toLowerCase())) continue;
       seen.add(lbl.toLowerCase());
       const id = String(entry.id ?? '').trim() || makeSlugId(prefix, lbl, i + 1);
@@ -518,14 +701,9 @@ function normalizePricedArray(
     if (!lbl || seen.has(lbl.toLowerCase())) continue;
     seen.add(lbl.toLowerCase());
     const id = String(entry.id ?? '').trim() || makeSlugId(prefix, lbl, i + 1);
-    const numPrice = Number(entry.price ?? entry.deductionRub ?? 0);
+    const numPrice = Number(entry.price ?? entry.defaultPrice ?? entry.deductionRub ?? 0);
     const safePrice = Number.isFinite(numPrice) && numPrice >= 0 ? Math.round(numPrice * 100) / 100 : 0;
-    out.push({
-      id,
-      label: lbl,
-      price: safePrice,
-      ...(entry.hidden === true ? { hidden: true } : {}),
-    });
+    out.push(makePricedItem(id, lbl, safePrice, entry.hidden === true));
   }
   return out;
 }
@@ -541,7 +719,7 @@ function normalizeOffsetArray(
   for (let i = 0; i < raw.length; i += 1) {
     const entry = raw[i];
     if (!isPlainObj(entry)) continue;
-    const lbl = String(entry.label ?? '').trim();
+    const lbl = String(entry.label ?? entry.name ?? '').trim();
     if (!lbl || seen.has(lbl.toLowerCase())) continue;
     seen.add(lbl.toLowerCase());
     const id = String(entry.id ?? '').trim() || makeSlugId(prefix, lbl, i + 1);
@@ -563,7 +741,7 @@ function normalizeCustomFields(raw: unknown): CustomFieldDefinition[] {
   for (let i = 0; i < raw.length; i += 1) {
     const entry = raw[i];
     if (!isPlainObj(entry)) continue;
-    const lbl = String(entry.label ?? '').trim();
+    const lbl = String(entry.label ?? entry.name ?? '').trim();
     if (!lbl || seen.has(lbl.toLowerCase())) continue;
     seen.add(lbl.toLowerCase());
     const rawType = String(entry.type ?? 'text');
@@ -605,6 +783,187 @@ function normalizeToggles<T extends Record<string, boolean>>(
   return result as T;
 }
 
+function syncRepairsToggleAliases(
+  rawToggles: unknown,
+  normalized: RepairsSectionConfig['toggles'],
+): RepairsSectionConfig['toggles'] {
+  const raw = isPlainObj(rawToggles) ? rawToggles : {};
+  const equipment =
+    typeof raw.showEquipmentChips === 'boolean'
+      ? raw.showEquipmentChips
+      : typeof raw.showKit === 'boolean'
+        ? raw.showKit
+        : normalized.showEquipmentChips;
+  const condition =
+    typeof raw.showConditionChips === 'boolean'
+      ? raw.showConditionChips
+      : typeof raw.showAppearance === 'boolean'
+        ? raw.showAppearance
+        : normalized.showConditionChips;
+  const deadline =
+    typeof raw.showDeadlineChips === 'boolean'
+      ? raw.showDeadlineChips
+      : typeof raw.showDueDate === 'boolean'
+        ? raw.showDueDate
+        : normalized.showDeadlineChips;
+  return {
+    ...normalized,
+    showEquipmentChips: equipment,
+    showKit: equipment,
+    showConditionChips: condition,
+    showAppearance: condition,
+    showDeadlineChips: deadline,
+    showDueDate: deadline,
+  };
+}
+
+function syncStockToggleAliases(
+  rawToggles: unknown,
+  normalized: StockSectionConfig['toggles'],
+): StockSectionConfig['toggles'] {
+  const raw = isPlainObj(rawToggles) ? rawToggles : {};
+  const supInReceive =
+    typeof raw.showSupplierInReceive === 'boolean'
+      ? raw.showSupplierInReceive
+      : typeof raw.showExtraSupplierBlock === 'boolean'
+        ? raw.showExtraSupplierBlock
+        : normalized.showSupplierInReceive;
+  return {
+    ...normalized,
+    showSupplierInReceive: supInReceive,
+    showExtraSupplierBlock: supInReceive,
+  };
+}
+
+function syncPosToggleAliases(
+  rawToggles: unknown,
+  normalized: PosSectionConfig['toggles'],
+): PosSectionConfig['toggles'] {
+  const raw = isPlainObj(rawToggles) ? rawToggles : {};
+  const crossSell =
+    typeof raw.showCrossSellChips === 'boolean'
+      ? raw.showCrossSellChips
+      : typeof raw.showCrossSell === 'boolean'
+        ? raw.showCrossSell
+        : normalized.showCrossSellChips;
+  return {
+    ...normalized,
+    showCrossSellChips: crossSell,
+    showCrossSell: crossSell,
+  };
+}
+
+function normalizeRepairsLogic(raw: unknown, fallback: RepairsLogicConfig): RepairsLogicConfig {
+  if (!isPlainObj(raw)) {
+    return {
+      ...fallback,
+      statusMessageTemplates: { ...fallback.statusMessageTemplates },
+    };
+  }
+  const tplRaw = isPlainObj(raw.statusMessageTemplates) ? raw.statusMessageTemplates : {};
+  return {
+    autoLearnTac:
+      typeof raw.autoLearnTac === 'boolean' ? raw.autoLearnTac : fallback.autoLearnTac,
+    autoPrintA4OnSave:
+      typeof raw.autoPrintA4OnSave === 'boolean'
+        ? raw.autoPrintA4OnSave
+        : fallback.autoPrintA4OnSave,
+    statusMessageTemplates: {
+      ready:
+        typeof tplRaw.ready === 'string' && tplRaw.ready.trim()
+          ? tplRaw.ready.trim()
+          : fallback.statusMessageTemplates.ready,
+      awaitingApproval:
+        typeof tplRaw.awaitingApproval === 'string' && tplRaw.awaitingApproval.trim()
+          ? tplRaw.awaitingApproval.trim()
+          : fallback.statusMessageTemplates.awaitingApproval,
+      accepted:
+        typeof tplRaw.accepted === 'string' && tplRaw.accepted.trim()
+          ? tplRaw.accepted.trim()
+          : fallback.statusMessageTemplates.accepted,
+    },
+  };
+}
+
+function normalizeStockLogic(raw: unknown, fallback: StockLogicConfig): StockLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const rawWarn = Number(raw.staleDaysWarning);
+  const warn =
+    Number.isFinite(rawWarn) && rawWarn >= 1 && rawWarn <= 3650
+      ? Math.round(rawWarn)
+      : fallback.staleDaysWarning;
+  const rawCrit = Number(raw.staleDaysCritical);
+  const crit =
+    Number.isFinite(rawCrit) && rawCrit >= warn + 1 && rawCrit <= 3650
+      ? Math.round(rawCrit)
+      : Math.max(warn + 1, fallback.staleDaysCritical);
+  const rawDrop = Number(raw.maxPriceDropPercent);
+  const maxDrop =
+    Number.isFinite(rawDrop) && rawDrop >= 1 && rawDrop <= 99
+      ? Math.round(rawDrop * 10) / 10
+      : fallback.maxPriceDropPercent;
+  return {
+    defaultAutoAddOnScan:
+      typeof raw.defaultAutoAddOnScan === 'boolean'
+        ? raw.defaultAutoAddOnScan
+        : fallback.defaultAutoAddOnScan,
+    staleDaysWarning: warn,
+    staleDaysCritical: crit,
+    maxPriceDropPercent: maxDrop,
+  };
+}
+
+function normalizePosLogic(raw: unknown, fallback: PosLogicConfig): PosLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  return {
+    requireImeiForSerial:
+      typeof raw.requireImeiForSerial === 'boolean'
+        ? raw.requireImeiForSerial
+        : fallback.requireImeiForSerial,
+    scannerSoundEnabled:
+      typeof raw.scannerSoundEnabled === 'boolean'
+        ? raw.scannerSoundEnabled
+        : fallback.scannerSoundEnabled,
+    autoPrintAfterSale:
+      typeof raw.autoPrintAfterSale === 'boolean'
+        ? raw.autoPrintAfterSale
+        : fallback.autoPrintAfterSale,
+  };
+}
+
+function normalizeTradeInLogic(raw: unknown, fallback: TradeInLogicConfig): TradeInLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const rawPct = Number(raw.defaultMarginPercent);
+  return {
+    autoCreateStockDraft:
+      typeof raw.autoCreateStockDraft === 'boolean'
+        ? raw.autoCreateStockDraft
+        : fallback.autoCreateStockDraft,
+    defaultMarginPercent:
+      Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 95
+        ? Math.round(rawPct * 10) / 10
+        : fallback.defaultMarginPercent,
+  };
+}
+
+function normalizeClientsPreordersLogic(
+  raw: unknown,
+  fallback: ClientsPreordersLogicConfig,
+): ClientsPreordersLogicConfig {
+  if (!isPlainObj(raw)) return { ...fallback };
+  const rawDays = Number(raw.defaultPreorderReserveDays);
+  return {
+    defaultPreorderReserveDays:
+      Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 180
+        ? Math.round(rawDays)
+        : fallback.defaultPreorderReserveDays,
+    requirePreorderPhone:
+      typeof raw.requirePreorderPhone === 'boolean'
+        ? raw.requirePreorderPhone
+        : fallback.requirePreorderPhone,
+  };
+}
+
 export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
   const def = createDefaultCrmModuleConfig();
   if (!isPlainObj(raw)) return def;
@@ -626,7 +985,11 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
 
   return {
     repairs: {
-      toggles: normalizeToggles(rep.toggles, def.repairs.toggles),
+      toggles: syncRepairsToggleAliases(
+        rep.toggles,
+        normalizeToggles(rep.toggles, def.repairs.toggles),
+      ),
+      logic: normalizeRepairsLogic(rep.logic, def.repairs.logic),
       dictionaries: {
         brands: normalizeOptionArray(repDict.brands, def.repairs.dictionaries.brands, 'rbrand'),
         deviceCategories: normalizeOptionArray(
@@ -655,7 +1018,11 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
       customFields: normalizeCustomFields(rep.customFields),
     },
     stock: {
-      toggles: normalizeToggles(stk.toggles, def.stock.toggles),
+      toggles: syncStockToggleAliases(
+        stk.toggles,
+        normalizeToggles(stk.toggles, def.stock.toggles),
+      ),
+      logic: normalizeStockLogic(stk.logic, def.stock.logic),
       dictionaries: {
         brands: normalizeOptionArray(stkDict.brands, def.stock.dictionaries.brands, 'sbrand'),
         memories: normalizeOptionArray(stkDict.memories, def.stock.dictionaries.memories, 'mem'),
@@ -671,7 +1038,11 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
       customFields: normalizeCustomFields(stk.customFields),
     },
     pos: {
-      toggles: normalizeToggles(pos.toggles, def.pos.toggles),
+      toggles: syncPosToggleAliases(
+        pos.toggles,
+        normalizeToggles(pos.toggles, def.pos.toggles),
+      ),
+      logic: normalizePosLogic(pos.logic, def.pos.logic),
       dictionaries: {
         quickServices: normalizePricedArray(
           posDict.quickServices,
@@ -693,6 +1064,7 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
     },
     tradeIn: {
       toggles: normalizeToggles(trd.toggles, def.tradeIn.toggles),
+      logic: normalizeTradeInLogic(trd.logic, def.tradeIn.logic),
       dictionaries: {
         checklistItems: normalizePricedArray(
           trdDict.checklistItems,
@@ -714,6 +1086,7 @@ export function normalizeCrmModuleConfig(raw: unknown): CrmModuleConfigV1 {
     },
     clientsPreorders: {
       toggles: normalizeToggles(clp.toggles, def.clientsPreorders.toggles),
+      logic: normalizeClientsPreordersLogic(clp.logic, def.clientsPreorders.logic),
       dictionaries: {
         leadSources: normalizeOptionArray(
           clpDict.leadSources,
@@ -752,19 +1125,27 @@ export function loadModuleConfig(): CrmModuleConfigV1 {
   return normalizeCrmModuleConfig(moduleConfigSlot.read());
 }
 
-export function notifyModuleConfigUpdated(): void {
+export function notifyModuleConfigUpdated(detail?: { fromCloud?: boolean }): void {
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(MODULE_CONFIG_UPDATED_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(MODULE_CONFIG_UPDATED_EVENT, {
+        detail: detail ?? {},
+      }),
+    );
   }
 }
 
-export function saveModuleConfig(next: CrmModuleConfigV1): CrmModuleConfigV1 {
+export function saveModuleConfig(
+  next: CrmModuleConfigV1,
+  options?: { fromCloud?: boolean; preserveUpdatedAt?: boolean },
+): CrmModuleConfigV1 {
   const normalized = normalizeCrmModuleConfig({
     ...next,
-    updatedAt: new Date().toISOString(),
+    updatedAt:
+      options?.preserveUpdatedAt && next.updatedAt ? next.updatedAt : new Date().toISOString(),
   });
   moduleConfigSlot.write(normalized);
-  notifyModuleConfigUpdated();
+  notifyModuleConfigUpdated({ fromCloud: options?.fromCloud });
   return normalized;
 }
 
@@ -788,6 +1169,14 @@ export function mergeCrmModuleConfigs(
   return normalizeCrmModuleConfig({
     repairs: {
       toggles: { ...a.repairs.toggles, ...b.repairs.toggles },
+      logic: {
+        ...a.repairs.logic,
+        ...b.repairs.logic,
+        statusMessageTemplates: {
+          ...a.repairs.logic.statusMessageTemplates,
+          ...b.repairs.logic.statusMessageTemplates,
+        },
+      },
       dictionaries: {
         brands: mergeByLabel(a.repairs.dictionaries.brands, b.repairs.dictionaries.brands),
         deviceCategories: mergeByLabel(
@@ -813,6 +1202,7 @@ export function mergeCrmModuleConfigs(
     },
     stock: {
       toggles: { ...a.stock.toggles, ...b.stock.toggles },
+      logic: { ...a.stock.logic, ...b.stock.logic },
       dictionaries: {
         brands: mergeByLabel(a.stock.dictionaries.brands, b.stock.dictionaries.brands),
         memories: mergeByLabel(a.stock.dictionaries.memories, b.stock.dictionaries.memories),
@@ -828,6 +1218,7 @@ export function mergeCrmModuleConfigs(
     },
     pos: {
       toggles: { ...a.pos.toggles, ...b.pos.toggles },
+      logic: { ...a.pos.logic, ...b.pos.logic },
       dictionaries: {
         quickServices: mergeByLabel(a.pos.dictionaries.quickServices, b.pos.dictionaries.quickServices),
         discountReasons: mergeByLabel(
@@ -843,6 +1234,7 @@ export function mergeCrmModuleConfigs(
     },
     tradeIn: {
       toggles: { ...a.tradeIn.toggles, ...b.tradeIn.toggles },
+      logic: { ...a.tradeIn.logic, ...b.tradeIn.logic },
       dictionaries: {
         checklistItems: mergeByLabel(
           a.tradeIn.dictionaries.checklistItems,
@@ -858,6 +1250,7 @@ export function mergeCrmModuleConfigs(
     },
     clientsPreorders: {
       toggles: { ...a.clientsPreorders.toggles, ...b.clientsPreorders.toggles },
+      logic: { ...a.clientsPreorders.logic, ...b.clientsPreorders.logic },
       dictionaries: {
         leadSources: mergeByLabel(
           a.clientsPreorders.dictionaries.leadSources,
@@ -902,12 +1295,38 @@ export function setModuleToggle<S extends ModuleSectionKey>(
   enabled: boolean,
 ): CrmModuleConfigV1 {
   const current = loadModuleConfig();
+  const nextVal = Boolean(enabled);
+  const nextToggles: Record<string, boolean> = {
+    ...(current[section].toggles as Record<string, boolean>),
+    [String(toggleKey)]: nextVal,
+  };
+
+  if (section === 'repairs') {
+    if (toggleKey === 'showEquipmentChips' || toggleKey === 'showKit') {
+      nextToggles.showEquipmentChips = nextVal;
+      nextToggles.showKit = nextVal;
+    } else if (toggleKey === 'showConditionChips' || toggleKey === 'showAppearance') {
+      nextToggles.showConditionChips = nextVal;
+      nextToggles.showAppearance = nextVal;
+    } else if (toggleKey === 'showDeadlineChips' || toggleKey === 'showDueDate') {
+      nextToggles.showDeadlineChips = nextVal;
+      nextToggles.showDueDate = nextVal;
+    }
+  } else if (section === 'stock') {
+    if (toggleKey === 'showSupplierInReceive' || toggleKey === 'showExtraSupplierBlock') {
+      nextToggles.showSupplierInReceive = nextVal;
+      nextToggles.showExtraSupplierBlock = nextVal;
+    }
+  } else if (section === 'pos') {
+    if (toggleKey === 'showCrossSellChips' || toggleKey === 'showCrossSell') {
+      nextToggles.showCrossSellChips = nextVal;
+      nextToggles.showCrossSell = nextVal;
+    }
+  }
+
   const nextSection = {
     ...current[section],
-    toggles: {
-      ...current[section].toggles,
-      [toggleKey]: Boolean(enabled),
-    },
+    toggles: nextToggles as CrmModuleConfigV1[S]['toggles'],
   };
   return saveModuleConfig({
     ...current,
@@ -915,11 +1334,38 @@ export function setModuleToggle<S extends ModuleSectionKey>(
   });
 }
 
+export function setModuleLogic<S extends ModuleSectionKey>(
+  section: S,
+  patch: Partial<CrmModuleConfigV1[S]['logic']>,
+): CrmModuleConfigV1 {
+  const current = loadModuleConfig();
+  const mergedLogic = {
+    ...(current[section].logic as Record<string, unknown>),
+    ...(patch as Record<string, unknown>),
+  };
+  if (
+    section === 'repairs' &&
+    isPlainObj((patch as Partial<RepairsLogicConfig>).statusMessageTemplates)
+  ) {
+    mergedLogic.statusMessageTemplates = {
+      ...current.repairs.logic.statusMessageTemplates,
+      ...(patch as Partial<RepairsLogicConfig>).statusMessageTemplates,
+    };
+  }
+  return saveModuleConfig({
+    ...current,
+    [section]: {
+      ...current[section],
+      logic: mergedLogic as CrmModuleConfigV1[S]['logic'],
+    },
+  });
+}
+
 export function addModuleDictionaryItem<S extends ModuleSectionKey>(
   section: S,
   dictionaryKey: keyof CrmModuleConfigV1[S]['dictionaries'] & string,
   labelInput: string,
-  extra?: { price?: number; offsetDays?: number },
+  extra?: { price?: number; defaultPrice?: number; offsetDays?: number },
 ): CrmModuleConfigV1 {
   const cleanLabel = String(labelInput ?? '').trim();
   const current = loadModuleConfig();
@@ -936,14 +1382,25 @@ export function addModuleDictionaryItem<S extends ModuleSectionKey>(
   const isOffset = section === 'repairs' && dictionaryKey === 'deadlinePresets';
 
   const existingIdx = list.findIndex(
-    (item) => String(item.label ?? '').trim().toLowerCase() === cleanLabel.toLowerCase(),
+    (item) =>
+      String(item.label ?? item.name ?? '')
+        .trim()
+        .toLowerCase() === cleanLabel.toLowerCase(),
   );
 
+  const rawPrice = extra?.price ?? extra?.defaultPrice;
+
   if (existingIdx >= 0) {
-    const updated: Record<string, unknown> = { ...list[existingIdx], label: cleanLabel };
+    const updated: Record<string, unknown> = {
+      ...list[existingIdx],
+      label: cleanLabel,
+      ...(isPriced ? { name: cleanLabel } : {}),
+    };
     delete updated.hidden;
-    if (isPriced && extra?.price !== undefined && Number.isFinite(extra.price)) {
-      updated.price = Math.max(0, Math.round(extra.price * 100) / 100);
+    if (isPriced && rawPrice !== undefined && Number.isFinite(rawPrice)) {
+      const safeP = Math.max(0, Math.round(rawPrice * 100) / 100);
+      updated.price = safeP;
+      updated.defaultPrice = safeP;
     }
     if (isOffset && extra?.offsetDays !== undefined && Number.isFinite(extra.offsetDays)) {
       updated.offsetDays = Math.max(0, Math.trunc(extra.offsetDays));
@@ -955,10 +1412,13 @@ export function addModuleDictionaryItem<S extends ModuleSectionKey>(
       label: cleanLabel,
     };
     if (isPriced) {
-      newItem.price =
-        extra?.price !== undefined && Number.isFinite(extra.price)
-          ? Math.max(0, Math.round(extra.price * 100) / 100)
+      const safeP =
+        rawPrice !== undefined && Number.isFinite(rawPrice)
+          ? Math.max(0, Math.round(rawPrice * 100) / 100)
           : 0;
+      newItem.name = cleanLabel;
+      newItem.price = safeP;
+      newItem.defaultPrice = safeP;
     }
     if (isOffset) {
       newItem.offsetDays =
@@ -985,21 +1445,42 @@ export function updateModuleDictionaryItem<S extends ModuleSectionKey>(
   section: S,
   dictionaryKey: keyof CrmModuleConfigV1[S]['dictionaries'] & string,
   itemId: string,
-  patch: { label?: string; price?: number; offsetDays?: number; hidden?: boolean },
+  patch: {
+    label?: string;
+    name?: string;
+    price?: number;
+    defaultPrice?: number;
+    offsetDays?: number;
+    hidden?: boolean;
+  },
 ): CrmModuleConfigV1 {
   const current = loadModuleConfig();
   const sectionObj = current[section];
   const dicts = sectionObj.dictionaries as Record<string, Array<Record<string, unknown>>>;
   const list = Array.isArray(dicts[dictionaryKey]) ? [...dicts[dictionaryKey]] : [];
 
+  const isPriced =
+    (section === 'repairs' && dictionaryKey === 'services') ||
+    (section === 'pos' && dictionaryKey === 'quickServices') ||
+    (section === 'tradeIn' && dictionaryKey === 'checklistItems');
+
   const nextList = list.map((item) => {
     if (String(item.id) !== String(itemId)) return item;
     const nextItem: Record<string, unknown> = { ...item };
-    if (patch.label !== undefined && patch.label.trim()) {
-      nextItem.label = patch.label.trim();
+    const nextLbl = (patch.label ?? patch.name)?.trim();
+    if (nextLbl) {
+      nextItem.label = nextLbl;
+      if (isPriced) {
+        nextItem.name = nextLbl;
+      }
     }
-    if (patch.price !== undefined && Number.isFinite(patch.price)) {
-      nextItem.price = Math.max(0, Math.round(patch.price * 100) / 100);
+    const rawPrice = patch.price ?? patch.defaultPrice;
+    if (rawPrice !== undefined && Number.isFinite(rawPrice)) {
+      const safeP = Math.max(0, Math.round(rawPrice * 100) / 100);
+      nextItem.price = safeP;
+      if (isPriced) {
+        nextItem.defaultPrice = safeP;
+      }
     }
     if (patch.offsetDays !== undefined && Number.isFinite(patch.offsetDays)) {
       nextItem.offsetDays = Math.max(0, Math.trunc(patch.offsetDays));
@@ -1120,6 +1601,47 @@ export function addModuleCustomField<S extends ModuleSectionKey>(
   });
 }
 
+export function updateModuleCustomField<S extends ModuleSectionKey>(
+  section: S,
+  fieldId: string,
+  patch: {
+    label?: string;
+    type?: CustomFieldType;
+    options?: string[];
+    required?: boolean;
+    hidden?: boolean;
+  },
+): CrmModuleConfigV1 {
+  const current = loadModuleConfig();
+  const nextFields = current[section].customFields.map((f) => {
+    if (f.id !== fieldId) return f;
+    const nextType = patch.type ?? f.type;
+    const cleanOpts =
+      patch.options !== undefined
+        ? Array.from(new Set(patch.options.map((o) => o.trim()).filter(Boolean)))
+        : f.options;
+    const nextField: CustomFieldDefinition = {
+      id: f.id,
+      label: patch.label?.trim() || f.label,
+      type: nextType,
+      ...(nextType === 'select' && cleanOpts && cleanOpts.length > 0
+        ? { options: cleanOpts }
+        : {}),
+      ...((patch.required ?? f.required) ? { required: true } : {}),
+      ...((patch.hidden ?? f.hidden) ? { hidden: true } : {}),
+    };
+    return nextField;
+  });
+
+  return saveModuleConfig({
+    ...current,
+    [section]: {
+      ...current[section],
+      customFields: nextFields,
+    },
+  });
+}
+
 export function removeModuleCustomField<S extends ModuleSectionKey>(
   section: S,
   fieldId: string,
@@ -1217,7 +1739,34 @@ export function extractCustomFieldsFromText(
   return { cleanText, values };
 }
 
-export function useModuleConfig() {
+export interface UseModuleConfigBaseResult {
+  config: CrmModuleConfigV1;
+  refresh: () => void;
+  setToggle: typeof setModuleToggle;
+  setLogic: typeof setModuleLogic;
+  addOption: typeof addModuleDictionaryItem;
+  updateOption: typeof updateModuleDictionaryItem;
+  removeOption: typeof removeModuleDictionaryItem;
+  resetDictionary: typeof resetModuleDictionary;
+  resetSection: typeof resetModuleSection;
+  addCustomField: typeof addModuleCustomField;
+  updateCustomField: typeof updateModuleCustomField;
+  removeCustomField: typeof removeModuleCustomField;
+  toggleCustomFieldHidden: typeof toggleModuleCustomFieldHidden;
+}
+
+export interface UseModuleSectionConfigResult<S extends ModuleSectionKey>
+  extends UseModuleConfigBaseResult {
+  sectionConfig: CrmModuleConfigV1[S];
+}
+
+export function useModuleConfig(): UseModuleConfigBaseResult;
+export function useModuleConfig<S extends ModuleSectionKey>(
+  sectionKey: S,
+): UseModuleSectionConfigResult<S>;
+export function useModuleConfig<S extends ModuleSectionKey>(
+  sectionKey?: S,
+): UseModuleConfigBaseResult | UseModuleSectionConfigResult<S> {
   const [config, setConfig] = useState<CrmModuleConfigV1>(() => loadModuleConfig());
 
   const refresh = useCallback(() => {
@@ -1231,32 +1780,44 @@ export function useModuleConfig() {
         refresh();
       }
     };
+    const unsubSlot = moduleConfigSlot.subscribe((nextVal) => {
+      setConfig(normalizeCrmModuleConfig(nextVal));
+    });
     window.addEventListener(MODULE_CONFIG_UPDATED_EVENT, refresh);
     window.addEventListener(BACKUP_APPLIED_EVENT, refresh);
     window.addEventListener('storage', handleStorage);
     return () => {
+      unsubSlot();
       window.removeEventListener(MODULE_CONFIG_UPDATED_EVENT, refresh);
       window.removeEventListener(BACKUP_APPLIED_EVENT, refresh);
       window.removeEventListener('storage', handleStorage);
     };
   }, [refresh]);
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const base: UseModuleConfigBaseResult = {
       config,
       refresh,
       setToggle: setModuleToggle,
+      setLogic: setModuleLogic,
       addOption: addModuleDictionaryItem,
       updateOption: updateModuleDictionaryItem,
       removeOption: removeModuleDictionaryItem,
       resetDictionary: resetModuleDictionary,
       resetSection: resetModuleSection,
       addCustomField: addModuleCustomField,
+      updateCustomField: updateModuleCustomField,
       removeCustomField: removeModuleCustomField,
       toggleCustomFieldHidden: toggleModuleCustomFieldHidden,
-    }),
-    [config, refresh],
-  );
+    };
+    if (sectionKey) {
+      return {
+        ...base,
+        sectionConfig: config[sectionKey],
+      };
+    }
+    return base;
+  }, [config, refresh, sectionKey]);
 }
 
 /**
@@ -1344,3 +1905,5 @@ export function detectKnownBrandFromText(
 
   return null;
 }
+
+export const crmModuleConfigSlot = moduleConfigSlot;

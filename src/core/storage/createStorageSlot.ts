@@ -237,6 +237,18 @@ export function createStorageSlot<T>(config: StorageSlotConfig<T>): StorageSlot<
           if (checked.success) {
             return { value: checked.data, healed: false };
           }
+          if (migrate) {
+            try {
+              const migrated = migrate(parsed.data, parsed.__v);
+              const rechecked = schema.safeParse(migrated);
+              if (rechecked.success) {
+                healStorage(storeForHeal, rechecked.data);
+                return { value: rechecked.data, healed: true };
+              }
+            } catch {
+              // fall through to safe fallback
+            }
+          }
           healStorage(storeForHeal, fallbackVal);
           return { value: fallbackVal, healed: true };
         }

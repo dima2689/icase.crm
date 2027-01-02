@@ -5,7 +5,7 @@
  * 2. Автоопределение разделителя CSV (`;`, `,`, `\t`) с учётом экранированных кавычек.
  * 3. Безопасная очистка строк с ценами (`"74 990 ₽"` -> `74990`, `"0 ₽"` -> `0`).
  * 4. Защита от опечатки в прайсе: блокировка автоматической перезаписи товара, если новая розничная цена
- *    упала более чем на `40%` от текущей розничной цены ИЛИ равна `0 ₽`, до явного подтверждения галочкой.
+ *    упала более чем на заданный процент от текущей розничной цены ИЛИ равна `0 ₽`, до явного подтверждения галочкой.
  */
 
 export type SafeCsvEncoding = 'UTF-8' | 'windows-1251';
@@ -190,7 +190,7 @@ export interface DangerousPriceDropCheck {
 /**
  * Проверяет новую розничную цену на критическую опечатку поставщика:
  * - цена равна `0 ₽` (`<= 0`);
- * - цена упала более чем на `40%` относительно текущей розничной цены в CRM.
+ * - цена упала более чем на `maxDropRatio` (по умолчанию `40%`) относительно текущей розничной цены в CRM.
  */
 export function evaluateDangerousPriceDrop(
   oldRetailPrice: number,
@@ -215,15 +215,21 @@ export function evaluateDangerousPriceDrop(
     };
   }
 
+  const safeRatio =
+    Number.isFinite(maxDropRatio) && maxDropRatio > 0 && maxDropRatio <= 1
+      ? maxDropRatio
+      : DANGEROUS_PRICE_DROP_RATIO;
+
   if (oldRetailPrice > 0 && newRetailPrice < oldRetailPrice) {
     const ratio = (oldRetailPrice - newRetailPrice) / oldRetailPrice;
     const dropPercent = Math.round(ratio * 1000) / 10;
-    if (ratio > maxDropRatio) {
+    if (ratio > safeRatio) {
+      const limitPct = Math.round(safeRatio * 100);
       return {
         isDangerous: true,
         reason: 'steep_drop',
         dropPercent,
-        warningMessage: `Падение цены −${Math.round(ratio * 100)}% (> 40%) — проверьте опечатку`,
+        warningMessage: `Падение цены −${Math.round(ratio * 100)}% (> ${limitPct}%) — проверьте опечатку`,
       };
     }
     return {

@@ -1,5 +1,6 @@
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
-import { HorizontalPillBar, SafeSelect, type HorizontalPillItem } from '../../core/ui';
+import { useModuleConfig } from '../../core/config';
+import { HorizontalPillBar, SafeSelect, SectionSettingsButton, type HorizontalPillItem } from '../../core/ui';
 import {
   filterVisibleWarehouses,
   useVisibleLocations,
@@ -272,6 +273,9 @@ export function StockScreen({
     void syncServerDeviceHints();
   }, []);
   const { isMobile } = useResponsive();
+  const { sectionConfig: stockCfg } = useModuleConfig('stock');
+  const staleWarnDays = stockCfg.logic.staleDaysWarning;
+  const staleCritDays = stockCfg.logic.staleDaysCritical;
   const stockQuery = useStockList(staff);
 
   const [search, setSearch] = usePersistedState<string>('crm_page_stock_search', '');
@@ -923,11 +927,11 @@ export function StockScreen({
       if (row.status === 'sold' || row.qty <= 0) continue;
       const days = getDaysInStock(row.createdAt);
       if (days == null) continue;
-      if (days >= 30) aging30Count += 1;
-      if (days >= 60) dead60Count += 1;
+      if (days >= staleWarnDays) aging30Count += 1;
+      if (days >= staleCritDays) dead60Count += 1;
     }
     return { aging30Count, dead60Count };
-  }, [baseFilteredRows]);
+  }, [baseFilteredRows, staleWarnDays, staleCritDays]);
 
   const activePrimaryCategoryValue = useMemo(
     () =>
@@ -1047,25 +1051,31 @@ export function StockScreen({
     const map = new Map<string, { plainTitle: string; count?: number; badgeColor: string }>();
     map.set('all', { plainTitle: 'Все сроки хранения', badgeColor: 'gray' });
     map.set('aging_30', {
-      plainTitle: 'Залежавшиеся (30+ дн.)',
+      plainTitle: `Залежавшиеся (${staleWarnDays}+ дн.)`,
       count: deadStockCounts.aging30Count,
       badgeColor: 'orange',
     });
     map.set('dead_60', {
-      plainTitle: 'Критично (60+ дн.)',
+      plainTitle: `Критично (${staleCritDays}+ дн.)`,
       count: deadStockCounts.dead60Count,
       badgeColor: 'red',
     });
     return map;
-  }, [deadStockCounts]);
+  }, [deadStockCounts, staleWarnDays, staleCritDays]);
 
   const ageSelectData = useMemo(
     () => [
       { value: 'all', label: 'Оборачиваемость: все' },
-      { value: 'aging_30', label: `Залежавшиеся 30+ дн. (${deadStockCounts.aging30Count})` },
-      { value: 'dead_60', label: `Критично 60+ дн. (${deadStockCounts.dead60Count})` },
+      {
+        value: 'aging_30',
+        label: `Залежавшиеся ${staleWarnDays}+ дн. (${deadStockCounts.aging30Count})`,
+      },
+      {
+        value: 'dead_60',
+        label: `Критично ${staleCritDays}+ дн. (${deadStockCounts.dead60Count})`,
+      },
     ],
-    [deadStockCounts],
+    [deadStockCounts, staleWarnDays, staleCritDays],
   );
 
   const activeMobileHiddenFiltersCount =
@@ -1108,14 +1118,14 @@ export function StockScreen({
   };
 
   const filteredRows = useMemo(() => {
-    if (ageFilter === 'all') return baseFilteredRows;
-    const minDays = ageFilter === 'dead_60' ? 60 : 30;
+    if (!stockCfg.toggles.showTurnoverFilter || ageFilter === 'all') return baseFilteredRows;
+    const minDays = ageFilter === 'dead_60' ? staleCritDays : staleWarnDays;
     return baseFilteredRows.filter((row) => {
       if (row.status === 'sold' || row.qty <= 0) return false;
       const days = getDaysInStock(row.createdAt);
       return days != null && days >= minDays;
     });
-  }, [baseFilteredRows, ageFilter]);
+  }, [baseFilteredRows, ageFilter, stockCfg.toggles.showTurnoverFilter, staleWarnDays, staleCritDays]);
 
   const rowById = useMemo(() => new Map(rows.map((r) => [r.rowId, r])), [rows]);
 
@@ -1293,9 +1303,9 @@ export function StockScreen({
     try {
       const ageLabel =
         ageFilter === 'dead_60'
-          ? 'Критично (60+ дн.)'
+          ? `Критично (${staleCritDays}+ дн.)`
           : ageFilter === 'aging_30'
-            ? 'Залежавшиеся (30+ дн.)'
+            ? `Залежавшиеся (${staleWarnDays}+ дн.)`
             : '';
       await exportStockToExcel(filteredRows, {
         canViewCostPrice: showCost,
@@ -1674,10 +1684,10 @@ export function StockScreen({
             );
           }
           const days = getDaysInStock(item.createdAt);
-          const status = getStockAgeStatus(days);
+          const status = getStockAgeStatus(days, staleWarnDays, staleCritDays);
           if (status === 'dead') {
             return (
-              <Tooltip label="Критично: товар лежит на складе 60+ дней" withArrow>
+              <Tooltip label={`Критично: товар лежит на складе ${staleCritDays}+ дней`} withArrow>
                 <Badge
                   size="sm"
                   color="red"
@@ -1692,7 +1702,7 @@ export function StockScreen({
           }
           if (status === 'aging') {
             return (
-              <Tooltip label="Залежавшийся остаток: на складе 30+ дней" withArrow>
+              <Tooltip label={`Залежавшийся остаток: на складе ${staleWarnDays}+ дней`} withArrow>
                 <Badge
                   size="sm"
                   color="orange"
@@ -1714,8 +1724,8 @@ export function StockScreen({
       },
     ];
 
-    // Себестоимость строго скрыта для продавца (seller) и мастера (master)
-    if (showCost) {
+    // Себестоимость, маржа и поставщик строго скрыты для продавца (seller) и мастера (master)
+    if (showCost && stockCfg.toggles.showCostColumn) {
       list.push({
         accessorKey: 'cost',
         header: 'Себестоимость',
@@ -1725,6 +1735,57 @@ export function StockScreen({
             {row.original.cost != null ? formatMoney(row.original.cost) : '—'}
           </Text>
         ),
+      });
+    }
+
+    if (showCost && stockCfg.toggles.showMarginColumn) {
+      list.push({
+        id: 'margin',
+        header: 'Маржа',
+        size: 110,
+        accessorFn: (row) => (row.cost != null ? row.price - row.cost : null),
+        Cell: ({ row }) => {
+          const cost = row.original.cost;
+          if (cost == null) {
+            return (
+              <Text size="xs" c="dimmed">
+                —
+              </Text>
+            );
+          }
+          const diff = row.original.price - cost;
+          return (
+            <Text
+              size="sm"
+              fw={600}
+              c={diff > 0 ? 'teal.7' : diff < 0 ? 'red.7' : 'dimmed'}
+              className="tabular-nums"
+            >
+              {formatMoney(diff)}
+            </Text>
+          );
+        },
+      });
+    }
+
+    if (showCost && stockCfg.toggles.showSupplierColumn) {
+      list.push({
+        id: 'supplier',
+        header: 'Поставщик',
+        size: 130,
+        accessorFn: (row) => {
+          const m = /(?:Поставщик|Supplier):\s*([^·;\r\n]+)/i.exec(row.note || '');
+          return m?.[1]?.trim() || '';
+        },
+        Cell: ({ row }) => {
+          const m = /(?:Поставщик|Supplier):\s*([^·;\r\n]+)/i.exec(row.original.note || '');
+          const sup = m?.[1]?.trim();
+          return (
+            <Text size="xs" c={sup ? 'dark.7' : 'dimmed'} lineClamp={1}>
+              {sup || '—'}
+            </Text>
+          );
+        },
       });
     }
 
@@ -1961,7 +2022,7 @@ export function StockScreen({
     );
 
     return list;
-  }, [showCost, allowPos, allowTransfer, allowWriteOff, onSendToPos, onSendToRepair, printingBatch, marketingConfig.publishedTelegramMap, reservationsMap, usedPhotosMetaMap]);
+  }, [showCost, stockCfg.toggles.showCostColumn, stockCfg.toggles.showMarginColumn, stockCfg.toggles.showSupplierColumn, staleWarnDays, staleCritDays, allowPos, allowTransfer, allowWriteOff, onSendToPos, onSendToRepair, printingBatch, marketingConfig.publishedTelegramMap, reservationsMap, usedPhotosMetaMap]);
 
   const mobileHiddenColumns = useMemo(
     () => ({
@@ -2261,6 +2322,8 @@ export function StockScreen({
                   <RefreshCw size={16} />
                 </ActionIcon>
               </Tooltip>
+
+              <SectionSettingsButton section="stock" staff={staff} />
             </Group>
 
             <RequirePermission permission="canManageStock">
@@ -2576,6 +2639,7 @@ export function StockScreen({
                       />
                     )}
 
+                    {stockCfg.toggles.showTurnoverFilter && (
                     <SafeSelect
                       size="sm"
                       label="Оборачиваемость"
@@ -2629,6 +2693,7 @@ export function StockScreen({
                         );
                       }}
                     />
+                    )}
                   </SimpleGrid>
 
                   {zeroStockProducts.length > 0 && (
@@ -2980,6 +3045,7 @@ export function StockScreen({
                 />
               )}
 
+              {stockCfg.toggles.showTurnoverFilter && (
               <SafeSelect
                 size="sm"
                 aria-label="Контроль оборачиваемости"
@@ -3037,6 +3103,7 @@ export function StockScreen({
                   );
                 }}
               />
+              )}
             </Box>
           </Stack>
         )}

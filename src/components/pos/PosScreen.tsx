@@ -4,9 +4,9 @@ import {
   executeIdempotentOperation,
   isDuplicateOperationError,
 } from '../../core/api/idempotencyGuard';
-import { getVisibleDictionaryItems, useModuleConfig } from '../../core/config';
+import { appendCustomFieldsToText, getVisibleDictionaryItems, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import { useFeatureFlag } from '../../core/flags';
-import { HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal } from '../../core/ui';
+import { DynamicCustomFields, HorizontalPillBar, type HorizontalPillItem, MoneyInput, SafeDrawer, SafeModal, SectionSettingsButton } from '../../core/ui';
 import { canonicalCategoryMergeKey, normalizeCatalogCategoryLabel } from '../../utils/categoryLabel';
 import {
   areProductBarcodesEquivalent,
@@ -131,6 +131,8 @@ import {
   type PosQuickReceivedCartPayload,
   type PosQuickReceivedInstantSalePayload,
 } from './PosQuickReceiveModal';
+import { receiptToThermalPrintData } from '../../services/printing/presets';
+import { printSalesReceipt80mm } from '../../services/printing/printEngine';
 import { useSetStockUnitStatus } from '../../api/stock';
 import { usePreorders } from '../../api/preorders';
 import {
@@ -403,8 +405,18 @@ export function PosScreen({
   const requestIdRef = useRef<string>(createOperationId());
   const { config: moduleConfig } = useModuleConfig();
   const posCfg = moduleConfig.pos;
+  const [posCustomFieldValues, setPosCustomFieldValues] = useState<CustomFieldValuesMap>({});
   const enablePosQuickCrossSell =
-    useFeatureFlag('enablePosQuickCrossSell') && posCfg.toggles.showCrossSell;
+    useFeatureFlag('enablePosQuickCrossSell') && posCfg.toggles.showCrossSellChips;
+  const emitPosScanSound = useCallback(
+    (kind: 'success' | 'warning' | 'error') => {
+      if (!posCfg.logic.scannerSoundEnabled) return;
+      if (kind === 'success') playScanSuccess();
+      else if (kind === 'warning') playScanWarning();
+      else playScanError();
+    },
+    [posCfg.logic.scannerSoundEnabled],
+  );
   const lastDraftSignatureRef = useRef<string>('');
 
   const { online } = useCrmNetworkStatus();
@@ -584,14 +596,15 @@ export function PosScreen({
       !pendingPosItem.imei &&
       !pendingPosItem.serialNo &&
       (pendingPosItem.trackSerial ||
-        shouldPromptSerialForItem(
+        (posCfg.logic.requireImeiForSerial &&
+          shouldPromptSerialForItem(
           {
             kind: 'product',
             trackSerial: pendingPosItem.trackSerial,
             categoryId: pendingPosItem.categoryId,
           },
           serialPromptConfig,
-        ))
+        )))
     ) {
       setSerialPromptState({ kind: 'add-pending', pendingItem: pendingPosItem });
       onConsumePendingPosItem?.();
@@ -637,6 +650,7 @@ export function PosScreen({
     isBelowDesktop,
     canViewCostPrice,
     serialPromptConfig,
+    posCfg.logic.requireImeiForSerial,
   ]);
 
   // Перенос предзаказа в корзину POS («Выдать в POS») с автоматическим зачётом предоплаты
@@ -1059,17 +1073,27 @@ export function PosScreen({
   const effectivePinnedQuickServices = useMemo(() => {
     const out: Array<{ id: string; name: string; price: number }> = [];
     const seen = new Set<string>();
+    const hiddenNames = new Set(
+      posCfg.dictionaries.quickServices
+        .filter((i) => i.hidden)
+        .map((i) => (i.name || i.label).trim().toLowerCase()),
+    );
+    for (const cfgItem of getVisibleDictionaryItems(posCfg.dictionaries.quickServices)) {
+      const label = (cfgItem.name || cfgItem.label).trim();
+      const key = label.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: `cfg-${cfgItem.id}`,
+        name: label,
+        price: cfgItem.defaultPrice ?? cfgItem.price,
+      });
+    }
     for (const p of pinnedServices) {
       const key = p.name.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
+      if (!key || seen.has(key) || hiddenNames.has(key)) continue;
       seen.add(key);
       out.push({ id: p.id, name: p.name, price: p.price });
-    }
-    for (const cfgItem of getVisibleDictionaryItems(posCfg.dictionaries.quickServices)) {
-      const key = cfgItem.label.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push({ id: `cfg-${cfgItem.id}`, name: cfgItem.label, price: cfgItem.price });
     }
     return out;
   }, [pinnedServices, posCfg.dictionaries.quickServices]);
@@ -1100,7 +1124,7 @@ export function PosScreen({
       }
     }
     if (selectedUnitIds.has(unit.id)) {
-      playScanError();
+      emitPosScanSound('error');
       notifications.show({
         color: 'orange',
         title: 'Экземпляр уже в чеке',
@@ -1220,7 +1244,7 @@ export function PosScreen({
       }
     }
 
-    if (item.kind === 'product' && shouldPromptSerialForItem(item, serialPromptConfig)) {
+    if (item.kind === 'product' && posCfg.logic.requireImeiForSerial && shouldPromptSerialForItem(item, serialPromptConfig)) {
       setSerialPromptState({ kind: 'add-catalog', item });
       return;
     }
@@ -1233,7 +1257,7 @@ export function PosScreen({
     if (normalizedInput.length < 4) return false;
 
     if (isEsimEidBarcode(normalizedInput)) {
-      playScanError();
+      emitPosScanSound('error');
       notifications.show({
         color: 'orange',
         title: 'Отсканирован EID (eSIM, 32 цифры)',
@@ -1264,14 +1288,14 @@ export function PosScreen({
           areSerialOrImeiCodesEquivalent(normalizedInput, unit.serialNo);
         if (matched) {
           if (selectedUnitIds.has(unit.id)) {
-            playScanError();
+            emitPosScanSound('error');
             notifications.show({
               color: 'orange',
               title: 'Экземпляр уже в чеке',
               message: `${item.name} (${unit.imei || unit.serialNo}) уже добавлен в текущий чек`,
             });
           } else {
-            playScanSuccess();
+            emitPosScanSound('success');
             addUnitToReceipt(item, unit);
           }
           setSearchQuery('');
@@ -1297,16 +1321,16 @@ export function PosScreen({
           : Math.max(0, barcodeItem.availableQty - inCart);
       if (freeUnits <= 0) {
         if (canReceiveStock) {
-          playScanWarning();
+          emitPosScanSound('warning');
           openPosQuickReceive({ catalogItem: barcodeItem });
           setSearchQuery('');
           return true;
         }
-        playScanError();
+        emitPosScanSound('error');
       } else if (barcodeItem.price <= 0) {
-        playScanError();
+        emitPosScanSound('error');
       } else {
-        playScanSuccess();
+        emitPosScanSound('success');
       }
       handleCatalogItemClick(barcodeItem);
       setSearchQuery('');
@@ -1319,7 +1343,7 @@ export function PosScreen({
         (entry) => normalizeSerialComparisonKey(entry.code) === scannedSerialKey,
       );
       if (alreadyInCart) {
-        playScanError();
+        emitPosScanSound('error');
         notifications.show({
           color: 'orange',
           title: 'Экземпляр уже в чеке',
@@ -1331,7 +1355,7 @@ export function PosScreen({
     }
 
     if (canReceiveStock) {
-      playScanWarning();
+      emitPosScanSound('warning');
       notifications.show({
         color: 'teal',
         title: 'Нет на остатке кассы — открыта быстрая приёмка',
@@ -1342,7 +1366,7 @@ export function PosScreen({
       return true;
     }
 
-    playScanError();
+    emitPosScanSound('error');
     notifications.show({
       color: 'red',
       title: 'Код не найден на точке',
@@ -1957,7 +1981,7 @@ export function PosScreen({
         requireShift,
         customerPhone: values.customerPhone,
         customerName: values.customerName,
-        items: values.items.map((it) => {
+        items: values.items.map((it, lineIdx) => {
           const catalogSource = freshCatalogOverride ?? stockQuery.data ?? [];
           const catItem = !it.isCustom && it.productId
             ? catalogSource.find((c) => c.productId === it.productId)
@@ -1982,7 +2006,14 @@ export function PosScreen({
             discount: fromKopeks(toKopeks(it.discount)),
             discountMode: it.discountMode,
             discountInput: it.discountInput,
-            comment: (it.comment ?? '').trim(),
+            comment:
+              lineIdx === 0 && posCfg.toggles.showCustomFields && posCfg.customFields.length > 0
+                ? appendCustomFieldsToText(
+                    (it.comment ?? '').trim(),
+                    posCfg.customFields,
+                    posCustomFieldValues,
+                  )
+                : (it.comment ?? '').trim(),
             condition:
               catUnit?.condition ||
               catItem?.rawCondition ||
@@ -2075,8 +2106,12 @@ export function PosScreen({
       }
 
       clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
+      setPosCustomFieldValues({});
       setMobileCartOpen(false);
       setCompletedReceipt(receipt);
+      if (posCfg.logic.autoPrintAfterSale) {
+        void printSalesReceipt80mm([receiptToThermalPrintData(receipt)]).catch(() => undefined);
+      }
     } catch (err) {
       if (isDuplicateOperationError(err)) {
         requestIdRef.current = createOperationId();
@@ -2585,6 +2620,7 @@ export function PosScreen({
                 </Button>
               </Tooltip>
             )}
+            {posCfg.toggles.showArbitraryItemBtn && (
             <Tooltip label="Добавить услугу или товар без склада">
               <ActionIcon
                 type="button"
@@ -2597,6 +2633,7 @@ export function PosScreen({
                 <Plus size={14} />
               </ActionIcon>
             </Tooltip>
+            )}
 
             {!inDrawer && (
               <Tooltip label="Открыть экран покупателя (/customer-display)">
@@ -3044,7 +3081,7 @@ export function PosScreen({
           <div className="pos-receipt-footer-options">
             <Stack gap={8}>
               {/* Компактные сворачиваемые кнопки: Клиент и Trade-In */}
-              <SimpleGrid cols={2} spacing={6}>
+              <SimpleGrid cols={posCfg.toggles.showTradeInOffset ? 2 : 1} spacing={6}>
                 <Button
                   type="button"
                   size="compact-sm"
@@ -3065,6 +3102,7 @@ export function PosScreen({
                   </Text>
                 </Button>
 
+                {posCfg.toggles.showTradeInOffset && (
                 <Group gap={4} wrap="nowrap">
                   <Button
                     type="button"
@@ -3109,6 +3147,7 @@ export function PosScreen({
                     </ActionIcon>
                   </Tooltip>
                 </Group>
+                )}
               </SimpleGrid>
 
               {/* Сворачиваемый блок Клиента */}
@@ -3149,12 +3188,20 @@ export function PosScreen({
                         {...register('customerName')}
                       />
                     </SimpleGrid>
+                    {posCfg.toggles.showCustomFields && posCfg.customFields.length > 0 && (
+                      <DynamicCustomFields
+                        fields={posCfg.customFields}
+                        values={posCustomFieldValues}
+                        onChange={setPosCustomFieldValues}
+                        title="Дополнительные поля чека"
+                      />
+                    )}
                   </Stack>
                 </Paper>
               </Collapse>
 
               {/* Сворачиваемый блок Trade-In */}
-              <Collapse in={watchedTradeIn.enabled && tradeInOpen}>
+              <Collapse in={posCfg.toggles.showTradeInOffset && watchedTradeIn.enabled && tradeInOpen}>
                 <Paper p="xs" style={{ backgroundColor: '#F8FAFC' }}>
                   <Stack gap="xs">
                     <Group justify="space-between" align="center" wrap="wrap" gap={4}>
@@ -3664,6 +3711,7 @@ export function PosScreen({
                   </Tooltip>
                 )}
 
+                {posCfg.toggles.showPreorderBtn && (
                 <Tooltip
                   label={
                     readyPreordersCount > 0
@@ -3713,7 +3761,9 @@ export function PosScreen({
                     </Box>
                   </Button>
                 </Tooltip>
+                )}
 
+                {posCfg.toggles.showArbitraryItemBtn && (
                 <Button
                   type="button"
                   variant="light"
@@ -3732,6 +3782,7 @@ export function PosScreen({
                     Услуга
                   </Box>
                 </Button>
+                )}
 
                 <Tooltip label="Обновить остатки точки">
                   <ActionIcon
@@ -3748,6 +3799,8 @@ export function PosScreen({
                     <RefreshCw size={16} />
                   </ActionIcon>
                 </Tooltip>
+
+                <SectionSettingsButton section="pos" staff={staff} />
               </Group>
 
               {correctedSearchQuery && (
@@ -3908,40 +3961,43 @@ export function PosScreen({
                           : 'Принять товар на склад и продать'}
                       </Button>
                     )}
-                    {searchQuery.trim() ? (
+                    {posCfg.toggles.showPreorderBtn &&
+                      (searchQuery.trim() ? (
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="blue"
+                          leftSection={<CalendarCheck size={14} />}
+                          onClick={() =>
+                            openQuickPreorderModal({
+                              query: searchQuery.trim(),
+                            })
+                          }
+                        >
+                          Оформить предзаказ на «{searchQuery.trim()}»
+                        </Button>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant="filled"
+                          color="blue"
+                          leftSection={<CalendarCheck size={14} />}
+                          onClick={() => openQuickPreorderModal()}
+                        >
+                          Оформить предзаказ
+                        </Button>
+                      ))}
+                    {posCfg.toggles.showArbitraryItemBtn && (
                       <Button
                         size="xs"
                         variant="light"
-                        color="blue"
-                        leftSection={<CalendarCheck size={14} />}
-                        onClick={() =>
-                          openQuickPreorderModal({
-                            query: searchQuery.trim(),
-                          })
-                        }
+                        color="grape"
+                        leftSection={<Plus size={14} />}
+                        onClick={() => setCustomItemModalOpen(true)}
                       >
-                        Оформить предзаказ на «{searchQuery.trim()}»
-                      </Button>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="filled"
-                        color="blue"
-                        leftSection={<CalendarCheck size={14} />}
-                        onClick={() => openQuickPreorderModal()}
-                      >
-                        Оформить предзаказ
+                        Добавить произвольную позицию
                       </Button>
                     )}
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="grape"
-                      leftSection={<Plus size={14} />}
-                      onClick={() => setCustomItemModalOpen(true)}
-                    >
-                      Добавить произвольную позицию
-                    </Button>
                   </Group>
                 </Stack>
               </Paper>
@@ -4381,6 +4437,7 @@ export function PosScreen({
                       addUnitToReceipt(target.item, { ...target.unit, status: 'in_stock' }, true);
                     } else if (
                       target.item.kind === 'product' &&
+                      posCfg.logic.requireImeiForSerial &&
                       shouldPromptSerialForItem(target.item, serialPromptConfig)
                     ) {
                       setSerialPromptState({ kind: 'add-catalog', item: target.item });

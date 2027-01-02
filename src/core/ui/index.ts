@@ -46,3 +46,10 @@ export {
   DynamicCustomFields,
   type DynamicCustomFieldsProps,
 } from './DynamicCustomFields';
+
+export {
+  SectionSettingsButton,
+  SectionSettingsDrawer,
+  type SectionSettingsButtonProps,
+  type SectionSettingsDrawerProps,
+} from './SectionSettingsDrawer';

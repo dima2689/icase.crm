@@ -1,6 +1,7 @@
 export const MESSENGER_TEMPLATES_STORAGE_KEY = 'icase_messenger_templates_v1';
 
 export type MessengerTemplateId =
+  | 'repair_accepted'
   | 'repair_ready'
   | 'repair_diag_approval'
   | 'preorder_arrived'
@@ -23,6 +24,12 @@ export interface MessengerTemplateVariables {
 }
 
 export const DEFAULT_MESSENGER_TEMPLATES: readonly MessengerTemplateRecord[] = [
+  {
+    id: 'repair_accepted',
+    title: 'Принят в ремонт',
+    context: 'repair',
+    body: 'Здравствуйте, {clientName}! Устройство {model} принято в ремонт (заказ №{orderNumber}). Сообщим сразу после диагностики.',
+  },
   {
     id: 'repair_ready',
     title: 'Ремонт готов',
@@ -117,18 +124,19 @@ export function renderMessengerTemplate(
 
   let out = templateBody;
   if (!hasRealName) {
-    // Аккуратное обращение без пустой запятой, если имя клиента не заполнено
-    out = out.replace(/,\s*\{clientName\}/g, '').replace(/\{clientName\}/g, 'клиент');
+    out = out
+      .replace(/,\s*\{(?:clientName|name)\}/g, '')
+      .replace(/\{(?:clientName|name)\}/g, 'клиент');
   } else {
-    out = out.replace(/\{clientName\}/g, rawName);
+    out = out.replace(/\{(?:clientName|name)\}/g, rawName);
   }
 
   return out
-    .replace(/\{model\}/g, safeModel)
-    .replace(/\{orderNumber\}/g, safeOrder)
+    .replace(/\{(?:model|device)\}/g, safeModel)
+    .replace(/\{(?:orderNumber|orderNum)\}/g, safeOrder)
     .replace(/\{remainingSum\}/g, safeRemainingSum)
-    .replace(/\{sum\}/g, safeSum)
-    .replace(/\{storeName\}/g, safeStore);
+    .replace(/\{(?:sum|amount)\}/g, safeSum)
+    .replace(/\{(?:storeName|store)\}/g, safeStore);
 }
 
 export function loadMessengerTemplates(): MessengerTemplateRecord[] {

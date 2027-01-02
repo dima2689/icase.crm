@@ -16,6 +16,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { ExternalLink, MessageCircle, RotateCcw, Save, Send, Settings2 } from 'lucide-react';
+import { DEFAULT_CRM_MODULE_CONFIG, useModuleConfig } from '../core/config';
 import { useResponsive } from '../hooks/useResponsive';
 import {
   buildTelegramPhoneLink,
@@ -45,6 +46,7 @@ export function MessengerActionMenu({
   variables,
 }: MessengerActionMenuProps) {
   const { isMobile } = useResponsive();
+  const { sectionConfig: repairsSectionCfg, setLogic } = useModuleConfig('repairs');
   const [opened, setOpened] = useState(false);
   const [preferredChannel, setPreferredChannel] = useState<'whatsapp' | 'telegram'>('whatsapp');
   const [templates, setTemplates] = useState<MessengerTemplateRecord[]>(() =>
@@ -68,19 +70,37 @@ export function MessengerActionMenu({
   const normalizedPhone = useMemo(() => normalizeMessengerPhone(phone), [phone]);
   const isPhoneValid = Boolean(normalizedPhone);
 
+  const effectiveTemplates = useMemo(() => {
+    const statusTpl = repairsSectionCfg.logic.statusMessageTemplates;
+    return templates.map((t) => {
+      if (t.id === 'repair_ready' && statusTpl.ready.trim()) {
+        return { ...t, body: statusTpl.ready };
+      }
+      if (t.id === 'repair_diag_approval' && statusTpl.awaitingApproval.trim()) {
+        return { ...t, body: statusTpl.awaitingApproval };
+      }
+      if (t.id === 'repair_accepted' && statusTpl.accepted.trim()) {
+        return { ...t, body: statusTpl.accepted };
+      }
+      return t;
+    });
+  }, [templates, repairsSectionCfg.logic.statusMessageTemplates]);
+
   const visibleTemplates = useMemo(() => {
     if (context === 'preorder') {
-      return templates.filter((t) => t.id === 'preorder_arrived' || t.id === 'general_client');
+      return effectiveTemplates.filter(
+        (t) => t.id === 'preorder_arrived' || t.id === 'general_client',
+      );
     }
     if (context === 'repair') {
-      return templates.filter((t) => t.id !== 'preorder_arrived');
+      return effectiveTemplates.filter((t) => t.id !== 'preorder_arrived');
     }
-    return templates;
-  }, [context, templates]);
+    return effectiveTemplates;
+  }, [context, effectiveTemplates]);
 
   const applySelectedTemplate = (
     tplId: MessengerTemplateId,
-    list: MessengerTemplateRecord[] = templates,
+    list: MessengerTemplateRecord[] = effectiveTemplates,
   ) => {
     const found = list.find((t) => t.id === tplId) ?? list[0];
     if (!found) return;
@@ -94,9 +114,20 @@ export function MessengerActionMenu({
     const fresh = loadMessengerTemplates();
     setTemplates(fresh);
     setTemplateEditorOpen(false);
-    applySelectedTemplate(resolvedDefaultTemplate, fresh);
+    const statusTpl = repairsSectionCfg.logic.statusMessageTemplates;
+    const merged = fresh.map((t) => {
+      if (t.id === 'repair_ready' && statusTpl.ready.trim()) return { ...t, body: statusTpl.ready };
+      if (t.id === 'repair_diag_approval' && statusTpl.awaitingApproval.trim()) {
+        return { ...t, body: statusTpl.awaitingApproval };
+      }
+      if (t.id === 'repair_accepted' && statusTpl.accepted.trim()) {
+        return { ...t, body: statusTpl.accepted };
+      }
+      return t;
+    });
+    applySelectedTemplate(resolvedDefaultTemplate, merged);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened, resolvedDefaultTemplate]);
+  }, [opened, resolvedDefaultTemplate, repairsSectionCfg.logic.statusMessageTemplates]);
 
   const openModalForChannel = (channel: 'whatsapp' | 'telegram') => {
     if (!isPhoneValid) {
@@ -119,18 +150,40 @@ export function MessengerActionMenu({
     );
     saveMessengerTemplates(updated);
     setTemplates(updated);
+
+    if (
+      selectedTemplateId === 'repair_ready' ||
+      selectedTemplateId === 'repair_diag_approval' ||
+      selectedTemplateId === 'repair_accepted'
+    ) {
+      const prevStatusTpl = repairsSectionCfg.logic.statusMessageTemplates;
+      setLogic('repairs', {
+        statusMessageTemplates: {
+          ...prevStatusTpl,
+          ...(selectedTemplateId === 'repair_ready' ? { ready: cleanDraft } : {}),
+          ...(selectedTemplateId === 'repair_diag_approval'
+            ? { awaitingApproval: cleanDraft }
+            : {}),
+          ...(selectedTemplateId === 'repair_accepted' ? { accepted: cleanDraft } : {}),
+        },
+      });
+    }
+
     setPreviewText(renderMessengerTemplate(cleanDraft, variables));
     setTemplateEditorOpen(false);
     notifications.show({
       color: 'teal',
       title: 'Шаблон сохранён',
-      message: 'Текст шаблона обновлён в настройках браузера',
+      message: 'Текст шаблона обновлён в настройках раздела',
     });
   };
 
   const handleResetTemplates = () => {
     const defaults = resetMessengerTemplates();
     setTemplates(defaults);
+    setLogic('repairs', {
+      statusMessageTemplates: DEFAULT_CRM_MODULE_CONFIG.repairs.logic.statusMessageTemplates,
+    });
     applySelectedTemplate(selectedTemplateId, defaults);
     setTemplateEditorOpen(false);
     notifications.show({
@@ -229,7 +282,7 @@ export function MessengerActionMenu({
       </Group>
 
       <Modal
-      closeOnClickOutside={false}
+        closeOnClickOutside={false}
         opened={opened}
         onClose={() => setOpened(false)}
         fullScreen={isMobile}
@@ -298,13 +351,15 @@ export function MessengerActionMenu({
               data={visibleTemplates.map((tpl) => ({
                 value: String(tpl.id),
                 label:
-                  tpl.id === 'repair_ready'
-                    ? 'Ремонт готов'
-                    : tpl.id === 'repair_diag_approval'
-                      ? 'Согласование'
-                      : tpl.id === 'preorder_arrived'
-                        ? 'Предзаказ приехал'
-                        : 'Общее',
+                  tpl.id === 'repair_accepted'
+                    ? 'Принят'
+                    : tpl.id === 'repair_ready'
+                      ? 'Ремонт готов'
+                      : tpl.id === 'repair_diag_approval'
+                        ? 'Согласование'
+                        : tpl.id === 'preorder_arrived'
+                          ? 'Предзаказ приехал'
+                          : 'Общее',
               }))}
             />
           </Box>
@@ -313,9 +368,9 @@ export function MessengerActionMenu({
             <Paper p="xs" style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
               <Stack gap={6}>
                 <Text size="11px" c="dimmed">
-                  Переменные: <code>{'{clientName}'}</code>, <code>{'{model}'}</code>,{' '}
-                  <code>{'{orderNumber}'}</code>, <code>{'{remainingSum}'}</code>,{' '}
-                  <code>{'{sum}'}</code>, <code>{'{storeName}'}</code>
+                  Переменные: <code>{'{name}'}</code>, <code>{'{device}'}</code>,{' '}
+                  <code>{'{orderNum}'}</code>, <code>{'{amount}'}</code>,{' '}
+                  <code>{'{store}'}</code>
                 </Text>
                 <Textarea
                   size="xs"

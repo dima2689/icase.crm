@@ -82,7 +82,13 @@ export function WorkstationSettingsTab({
             key.startsWith('crm_scroll_') ||
             key.startsWith('crm_page_') ||
             key.startsWith('crm_rq_cache') ||
-            (key.startsWith('icase_') && !key.startsWith('icase_pos_draft'))
+            key.startsWith('crm_temp_') ||
+            key.startsWith('icase_stock_filter') ||
+            key.startsWith('icase_repairs_') ||
+            key.startsWith('icase_preorders_') ||
+            key.startsWith('icase_shifts_') ||
+            key.startsWith('icase_clients_') ||
+            key.startsWith('icase_market_')
           ) {
             keysToRemove.push(key);
           }
