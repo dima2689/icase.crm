@@ -62,3 +62,41 @@ it('ошибка чтения оставляет пакет на повтор, �
   await flushPendingCloudUiSettings();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it('повторное сохранение до обновления формы сохраняет независимую правку другой кассы', async () => {
+  let current = { crm_ui: { daily_plan: { goal: 10, limit: 1 } }, crm_ui_revision: 'A' };
+  let writes = 0;
+  vi.spyOn(supabase, 'from').mockImplementation((() => {
+    let patch: typeof current | undefined;
+    const query = {
+      select: () => query,
+      eq: () => query,
+      update: (next: { fin_config: typeof current }) => {
+        patch = next.fin_config;
+        return query;
+      },
+      maybeSingle: async () => {
+        if (!patch) return { data: { fin_config: current }, error: null };
+        if (++writes === 1) {
+          current = { crm_ui: { daily_plan: { goal: 10, limit: 2 } }, crm_ui_revision: 'B' };
+          return { data: null, error: null };
+        }
+        current = patch;
+        return { data: { id: 1 }, error: null };
+      },
+    };
+    return query;
+  }) as never);
+
+  pushCloudUiSetting('daily_plan', { goal: 12, limit: 1 });
+  await flushPendingCloudUiSettings();
+  expect(current.crm_ui.daily_plan).toEqual({ goal: 12, limit: 2 });
+  pushCloudUiSetting('daily_plan', { goal: 13, limit: 1 });
+  await flushPendingCloudUiSettings();
+  expect(current.crm_ui.daily_plan).toEqual({ goal: 13, limit: 2 });
+  current = { crm_ui: { daily_plan: { goal: 14, limit: 2 } }, crm_ui_revision: 'C' };
+  pushCloudUiSetting('daily_plan', { goal: 15, limit: 1 });
+  await flushPendingCloudUiSettings();
+  expect(current.crm_ui.daily_plan).toEqual({ goal: 14, limit: 2 });
+  expect(writes).toBe(3);
+});

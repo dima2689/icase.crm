@@ -61,7 +61,7 @@ export class OfflineQueuedOperationError extends Error {
 
   constructor(record: OutboxOperationRecord) {
     super(
-      `Нет связи с сервером. Операция «${record.title}» сохранена в очереди. Проверьте отправку после восстановления связи.`,
+      `Нет связи с сервером. Операция «${record.title}» сохранена в офлайн-очередь. Проверьте отправку после восстановления связи.`,
     );
     this.name = 'OfflineQueuedOperationError';
     this.queuedRecord = record;
@@ -96,7 +96,25 @@ const quietResult = (): FlushOutboxResult => ({
   sentCount: 0, pausedForAuth: isPausedAuth, newConflictsCount: 0, remainingCount: outboxItems.length,
 });
 
+function onQueueSignal() {
+  const owner = workspace;
+  if (owner && !isFlushing) void refreshOutbox(owner).catch(storageWarning);
+}
+
+let queueSignal: BroadcastChannel | undefined;
 export function bindOutbox(next: OutboxWorkspace | null): void {
+  queueSignal?.close();
+  queueSignal = undefined;
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', onQueueSignal);
+    if (next) {
+      window.addEventListener('focus', onQueueSignal);
+      try {
+        queueSignal = new BroadcastChannel('icase_queue_v1');
+        queueSignal.onmessage = onQueueSignal;
+      } catch { /* Без канала перечитываем свою очередь при возврате фокуса. */ }
+    }
+  }
   workspace = next;
   initializedFromStorage = true;
   outboxItems = [];
@@ -134,6 +152,8 @@ async function changeQueue(owner: OutboxWorkspace, update: (items: OutboxOperati
   const rows = await transact<OutboxOperationRecord[]>(queueKey(owner), current => update(current ?? []));
   if (!rows) throw new Error('Очередь не записана');
   updateSnapshot(owner, rows);
+  // Между вкладками передаём только сигнал. Данные каждый сеанс читает из своего раздела.
+  try { queueSignal?.postMessage('changed'); } catch { /* вкладка закрывается */ }
   return rows;
 }
 

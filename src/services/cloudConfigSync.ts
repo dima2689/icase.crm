@@ -263,13 +263,21 @@ async function savePending(session: number): Promise<void> {
       if (generation !== session) return;
       if (write.error) throw new Error('write');
       if (!write.data) continue;
-      observed = { ...ui, ...changes };
+      // База для следующей правки — значения, которые реально видел редактор.
+      // Слитые поля другой кассы появятся в форме только после гидратации.
+      const editor = { ...(observed ?? ui) };
+      for (const name of names) {
+        editor[name] = name === 'services_meta'
+          ? { ...asObject(queuedBase.get(name)), ...asObject(patch[name]) }
+          : patch[name];
+      }
+      observed = editor;
       for (const name of names) {
         if (pendingSlotUpdates[name] === patch[name]) {
           delete pendingSlotUpdates[name];
           queuedBase.delete(name);
         } else {
-          queuedBase.set(name, patch[name]);
+          queuedBase.set(name, editor[name]);
         }
       }
       return;
