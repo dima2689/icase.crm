@@ -203,8 +203,7 @@ export async function handleExtProxyHttpRequest(params: {
     const cd = req.headers.get("content-disposition");
     if (cd) upstreamHeaders["Content-Disposition"] = cd;
 
-    const rawBody =
-      req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+    const rawBody = req.method === "POST" ? await req.arrayBuffer() : undefined;
 
     const upstreamRes = await fetcher(targetUrl, {
       method: req.method,

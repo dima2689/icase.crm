@@ -30,8 +30,8 @@ jobs:
       - name: CRM Frontend (TypeScript, Vite сборка и Vitest Unit-тесты)
         run: |
           npm ci
+          # verify includes all Vitest suites (contracts, smoke and unit), arch, types and build.
           npm run verify
-          npm run test:unit
       - name: Price Monitor (сборка и self-test парсеров)
         run: |
           npm --prefix services/price-monitor ci
