@@ -20,6 +20,7 @@ import {
   preloadGsmaTacDatabase,
   registerServerDeviceHints,
   resolveBestCategoryForDevice,
+  stripRecognizedColorsFromText,
 } from '../../src/features/stock/tacDatabase';
 import type { StaffProfile, StorePoint } from '../../src/api/types';
 
@@ -614,6 +615,16 @@ describe('Честное распознавание IMEI без выдуманн
       wooSpy.mockRestore();
     }
   }, 30000);
+
+  it('фильтр цветов сохраняет модель и память при повторной обработке каталога', () => {
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(stripRecognizedColorsFromText('  Galaxy   S25 256GB  ')).toBe('Galaxy S25 256GB');
+      expect(stripRecognizedColorsFromText('Black Titanium iPhone 15 Pro Чёрный титан 128GB'))
+        .toBe('iPhone 15 Pro 128GB');
+      expect(stripRecognizedColorsFromText('Blue Blue  Apple   Space Gray')).toBe('Apple');
+      expect(stripRecognizedColorsFromText('Серый космос')).toBe('');
+    }
+  });
 
   it('двуязычная канонизация цветов RU ↔ EN и сборка полного названия модификации без дублей и склеивания объёмов', () => {
     expect(areColorsEquivalent('Натуральный титан', 'Natural Titanium')).toBe(true);
