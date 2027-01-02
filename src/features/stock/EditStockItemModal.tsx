@@ -20,8 +20,7 @@ import {
   TextInput,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
-import type { input as FormInput } from 'zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { AlertCircle, BatteryCharging, Globe, Pencil, Save } from 'lucide-react';
@@ -220,8 +219,8 @@ export function EditStockItemModal({
     setValue,
     reset,
     formState: { errors },
-  } = useForm<FormInput<typeof EditStockItemSchema>, unknown, EditStockItemFormValues>({
-    resolver: zodResolver(EditStockItemSchema),
+  } = useForm<EditStockItemFormValues>({
+    resolver: initializedResolver(EditStockItemSchema),
     defaultValues: {
       model: '',
       categoryId: null,

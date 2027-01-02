@@ -9,7 +9,7 @@ export type RefundPayMethod = (typeof REFUND_METHODS)[number];
 
 export const OpenShiftSchema = z.object({
   openCash: z.coerce
-    .number<number>({ error: 'Укажите входящий остаток наличных' })
+    .number({ error: 'Укажите входящий остаток наличных' })
     .min(0, 'Остаток наличных не может быть меньше 0 ₽')
     .max(999_999_999, 'Слишком большая сумма'),
   note: z.string().trim().max(300, 'Максимум 300 символов').default(''),
@@ -20,7 +20,7 @@ export type OpenShiftFormValues = z.infer<typeof OpenShiftSchema>;
 export const CashOperationSchema = z.object({
   kind: z.enum(CASH_OP_KINDS).default('in'),
   amount: z.coerce
-    .number<number>({ error: 'Укажите сумму операции' })
+    .number({ error: 'Укажите сумму операции' })
     .gt(0, 'Сумма должна быть строго больше 0 ₽')
     .max(999_999_999, 'Слишком большая сумма'),
   note: z
@@ -36,7 +36,7 @@ export function createCloseShiftSchema(expectedCash: number) {
   return z
     .object({
       countedCash: z.coerce
-        .number<number>({ error: 'Укажите фактическую сумму наличных в кассе' })
+        .number({ error: 'Укажите фактическую сумму наличных в кассе' })
         .min(0, 'Фактическая сумма не может быть меньше 0 ₽')
         .max(999_999_999, 'Слишком большая сумма'),
       note: z.string().max(300, 'Максимум 300 символов').default(''),
@@ -66,7 +66,7 @@ export function createRefundSchema(options: { hasTradeIn: boolean }) {
       method: z.enum(REFUND_METHODS),
       isDefect: z.boolean().default(false),
       note: z.string().max(300, 'Максимум 300 символов').default(''),
-      quantities: z.record(z.string(), z.coerce.number<number>().int().min(0)),
+      quantities: z.record(z.string(), z.coerce.number().int().min(0)),
     })
     .superRefine((data, ctx) => {
       const totalSelected = Object.values(data.quantities).reduce(

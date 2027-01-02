@@ -15,8 +15,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { zodResolver } from '@hookform/resolvers/zod';
-import type { input as FormInput } from 'zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import { AlertTriangle, Pencil, RotateCcw } from 'lucide-react';
 import type { CatalogItem, ProductUnit } from '../../api/types';
@@ -94,8 +93,8 @@ export function EditCartItemModal({
     setValue,
     reset,
     formState: { errors },
-  } = useForm<FormInput<typeof EditCartItemSchema>, unknown, EditCartItemFormValues>({
-    resolver: zodResolver(EditCartItemSchema),
+  } = useForm<EditCartItemFormValues>({
+    resolver: initializedResolver(EditCartItemSchema),
     defaultValues: {
       isCustom: false,
       trackSerial: false,

@@ -23,8 +23,7 @@ import {
 } from '@mantine/core';
 import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
-import type { input as FormInput } from 'zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useForm } from 'react-hook-form';
 import {
   AlertTriangle,
@@ -546,8 +545,8 @@ export function RefundReceiptModal({
     setValue,
     reset,
     formState: { errors },
-  } = useForm<FormInput<typeof schema>, unknown, RefundFormValues>({
-    resolver: zodResolver(schema),
+  } = useForm<RefundFormValues>({
+    resolver: initializedResolver(schema),
     defaultValues: {
       reason: '',
       method: defaultMethod,

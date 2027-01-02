@@ -32,8 +32,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ActionIcon, Alert, Badge, Box, Button, Collapse, Group, Kbd, NumberInput, Paper, SegmentedControl, SimpleGrid, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { zodResolver } from '@hookform/resolvers/zod';
-import type { input as FormInput } from 'zod';
+import { initializedResolver } from '../../core/forms/initializedResolver';
 import { Controller, useFieldArray, useForm, type FieldErrors } from 'react-hook-form';
 import { AlertCircle, ArrowRight, ArrowRightLeft, Barcode, Calculator, CalendarCheck, ChevronDown, ChevronUp, CreditCard, Globe, Clock, Minus, Monitor, PackagePlus, PauseCircle, Pencil, Plus, QrCode, RefreshCw, Search, ShoppingBag, Trash2, User, UserCheck, Wallet, Wrench, X } from 'lucide-react';
 import {
@@ -328,8 +327,8 @@ export function PosScreen({
     trigger,
     reset,
     formState: { errors },
-  } = useForm<FormInput<typeof SaleFormSchema>, unknown, SaleFormValues>({
-    resolver: zodResolver(SaleFormSchema),
+  } = useForm<SaleFormValues>({
+    resolver: initializedResolver(SaleFormSchema),
     defaultValues: initialPersistedCart?.formValues ?? INITIAL_FORM_VALUES,
     mode: 'onChange',
   });

@@ -24,10 +24,10 @@ export const CustomItemSchema = z.object({
     .min(1, 'Укажите название услуги или товара')
     .max(160, 'Название слишком длинное (макс. 160 символов)'),
   price: z.coerce
-    .number<number>({ error: 'Укажите цену' })
+    .number({ error: 'Укажите цену' })
     .min(0, 'Цена не может быть отрицательной'),
   qty: z.coerce
-    .number<number>({ error: 'Укажите количество' })
+    .number({ error: 'Укажите количество' })
     .int('Количество должно быть целым числом')
     .min(1, 'Количество должно быть не меньше 1')
     .max(999, 'Максимальное количество за раз — 999'),
@@ -54,19 +54,19 @@ export const SaleLineItemSchema = z
     trackSerial: z.boolean().default(false),
     maxQty: z.number().int().min(1).default(9999),
     qty: z.coerce
-      .number<number>({ error: 'Укажите количество' })
+      .number({ error: 'Укажите количество' })
       .int('Количество должно быть целым числом')
       .min(1, 'Количество должно быть не меньше 1'),
-    basePrice: z.coerce.number<number>().min(0).optional(),
+    basePrice: z.coerce.number().min(0).optional(),
     price: z.coerce
-      .number<number>({ error: 'Укажите цену' })
+      .number({ error: 'Укажите цену' })
       .min(0, 'Цена позиции не может быть отрицательной'),
     discount: z.coerce
-      .number<number>({ error: 'Некорректная скидка' })
+      .number({ error: 'Некорректная скидка' })
       .min(0, 'Скидка не может быть отрицательной')
       .default(0),
     discountMode: z.enum(DISCOUNT_MODES).optional().default('rub'),
-    discountInput: z.coerce.number<number>().min(0).optional().default(0),
+    discountInput: z.coerce.number().min(0).optional().default(0),
     comment: z
       .string()
       .max(240, 'Комментарий слишком длинный (макс. 240 символов)')
@@ -136,14 +136,14 @@ export const EditCartItemSchema = z
       .min(1, 'Укажите название позиции')
       .max(160, 'Название слишком длинное (макс. 160 символов)'),
     price: z.coerce
-      .number<number>({ error: 'Укажите цену' })
+      .number({ error: 'Укажите цену' })
       .min(0, 'Цена не может быть отрицательной'),
     discountMode: z.enum(DISCOUNT_MODES),
     discountValue: z.coerce
-      .number<number>({ error: 'Укажите скидку' })
+      .number({ error: 'Укажите скидку' })
       .min(0, 'Скидка не может быть отрицательной'),
     qty: z.coerce
-      .number<number>({ error: 'Укажите количество' })
+      .number({ error: 'Укажите количество' })
       .int('Количество должно быть целым числом')
       .min(1, 'Количество должно быть не меньше 1'),
     unitId: z.string().nullable(),
@@ -206,7 +206,7 @@ export const TradeInFormSchema = z.object({
   enabled: z.boolean().default(false),
   device: z.string().default(''),
   imei: z.string().default(''),
-  amount: z.coerce.number<number>().min(0, 'Сумма зачёта не может быть отрицательной').default(0),
+  amount: z.coerce.number().min(0, 'Сумма зачёта не может быть отрицательной').default(0),
   alreadyReceivedToStock: z.boolean().optional(),
 });
 
@@ -216,12 +216,12 @@ export const SaleFormSchema = z
     customerPhone: z.string().default(''),
     customerName: z.string().default(''),
     tradeIn: TradeInFormSchema,
-    prepaidDeposit: z.coerce.number<number>().min(0).default(0),
+    prepaidDeposit: z.coerce.number().min(0).default(0),
     paymentMode: z.enum(PAYMENT_MODES),
     cashReceived: z.union([z.number(), z.string()]).optional().default(''),
-    splitCash: z.coerce.number<number>().min(0, 'Сумма не может быть отрицательной').default(0),
-    splitCard: z.coerce.number<number>().min(0, 'Сумма не может быть отрицательной').default(0),
-    splitSbp: z.coerce.number<number>().min(0, 'Сумма не может быть отрицательной').default(0),
+    splitCash: z.coerce.number().min(0, 'Сумма не может быть отрицательной').default(0),
+    splitCard: z.coerce.number().min(0, 'Сумма не может быть отрицательной').default(0),
+    splitSbp: z.coerce.number().min(0, 'Сумма не может быть отрицательной').default(0),
   })
   .superRefine((data, ctx) => {
     const rawPhoneDigits = data.customerPhone.replace(/\D+/g, '');
