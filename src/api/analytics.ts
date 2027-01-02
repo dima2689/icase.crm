@@ -1114,7 +1114,6 @@ async function fetchAnalyticsRaw(params: {
     return res;
   };
   const saleIdChunks = chunkIds(saleIds, strict ? 80 : 250);
-  const saleIdChunks = chunkIds(saleIds, 250);
 
   const rawSaleItems: RawSaleItemRow[] = [];
   const rawSalePayments: RawSalePaymentRow[] = [];
