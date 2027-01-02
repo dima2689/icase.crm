@@ -1,69 +1,18 @@
+import { receiptPeriod } from '../../core/money/receiptPeriod';
+import { usePreorderCheckout } from '../../hooks/usePreorderCheckout';
+import { PreorderUnitScanField } from '../../components/preorders/PreorderUnitScanField';
 import { isOwnerOrAdminUser } from '../../auth/permissions';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Button,
-  Divider,
-  Group,
-  Modal,
-  NumberInput,
-  Paper,
-  Progress,
-  Radio,
-  ScrollArea,
-  Select,
-  SimpleGrid,
-  Skeleton,
-  Stack,
-  Text,
-  TextInput,
-  ThemeIcon,
-  Title,
-  Tooltip,
-} from '@mantine/core';
+import { ActionIcon, Badge, Box, Button, Divider, Group, Modal, NumberInput, Paper, Progress, Radio, ScrollArea, Select, SimpleGrid, Skeleton, Stack, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  Banknote,
-  BookmarkCheck,
-  CalendarCheck,
-  CheckCircle2,
-  ExternalLink,
-  Flame,
-  LayoutDashboard,
-  PackagePlus,
-  Pencil,
-  Plus,
-  Receipt,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  ShoppingCart,
-  Store,
-  TrendingUp,
-  Wallet,
-  Wrench,
-  X,
-} from 'lucide-react';
+import { Banknote, BookmarkCheck, CalendarCheck, CheckCircle2, ExternalLink, Flame, LayoutDashboard, PackagePlus, Pencil, Plus, Receipt, RefreshCw, ShieldCheck, ShoppingCart, Store, TrendingUp, Wallet, Wrench, X } from 'lucide-react';
 import { useAnalyticsData } from '../../api/analytics';
-import { findMatchingPreorderUnitByScan, parsePreorderNote, usePreorders } from '../../api/preorders';
-import { isEsimEidBarcode } from '../../utils/barcodeClassifier';
+import { usePreorders } from '../../api/preorders';
 import { useRepairsList } from '../../api/repairs';
 import { useReceiptsList } from '../../api/shifts';
 import { setStockUnitStatus, useStockList } from '../../api/stock';
-import {
-  REPAIR_STATUS_META,
-  type PendingPreorderCheckoutContext,
-  type PreorderAvailableUnitOption,
-  type PreorderRecord,
-  type RepairRecord,
-  type ShiftRecord,
-  type StaffProfile,
-  type StockRow,
-  type StorePoint,
-} from '../../api/types';
+import { REPAIR_STATUS_META, type PendingPreorderCheckoutContext, type PreorderRecord, type RepairRecord, type ShiftRecord, type StaffProfile, type StockRow, type StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { useModuleConfig } from '../../core/config';
 import { SectionSettingsButton } from '../../core/ui';
@@ -82,7 +31,7 @@ import {
   type StockReservationsMap,
 } from '../../services/stock/stockReservations';
 import { useResponsive } from '../../hooks/useResponsive';
-import { formatMoney, fromKopeks, toKopeks } from '../../utils/format';
+import { formatMoney } from '../../utils/format';
 
 export interface DailySummaryPageProps {
   staff: StaffProfile;
@@ -197,9 +146,10 @@ export function DailySummaryPage({
   const [quickPreorderOpen, setQuickPreorderOpen] = useState(false);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planInputValue, setPlanInputValue] = useState<number>(150_000);
-  const [unitPickerOrder, setUnitPickerOrder] = useState<PreorderRecord | null>(null);
-  const [selectedUnitIdForPos, setSelectedUnitIdForPos] = useState<string>('');
-  const [unitScanQuery, setUnitScanQuery] = useState<string>('');
+  const {
+    issue: handleIssuePreorderClick, confirm: confirmIssue, close: closeUnitPicker,
+    unitPickerOrder, selectedUnitIdForPos, setSelectedUnitIdForPos, unitScanQuery, setUnitScanQuery,
+  } = usePreorderCheckout(onIssuePreorderInPos);
   const [reservationsMap, setReservationsMap] = useState<StockReservationsMap>(() =>
     loadStockReservationsMap(),
   );
@@ -282,21 +232,11 @@ export function DailySummaryPage({
       (r) => !r.pointId || !archivedIdsSet.has(r.pointId),
     );
     if (receipts.length > 0) {
-      let netRevK = 0;
-      let validCount = 0;
-      for (const rec of receipts) {
-        const net = Math.max(0, toKopeks(rec.total) - toKopeks(rec.returnedAmountTotal));
-        netRevK += net;
-        if (rec.status !== 'returned') {
-          validCount += 1;
-        }
-      }
-      const revenueRub = fromKopeks(netRevK);
-      const avgRub = validCount > 0 ? fromKopeks(Math.round(netRevK / validCount)) : 0;
+      const totals = receiptPeriod(receipts);
       return {
-        revenueRub,
-        receiptsCount: validCount,
-        averageCheckRub: avgRub,
+        revenueRub: totals.revenueTotal,
+        receiptsCount: totals.receiptsCount,
+        averageCheckRub: totals.averageCheck,
       };
     }
 
@@ -513,50 +453,6 @@ export function DailySummaryPage({
       return;
     }
     setCashOutModalOpen(true);
-  };
-
-  const buildPreorderCheckoutContext = (
-    order: PreorderRecord,
-    chosenUnit: PreorderAvailableUnitOption | null,
-  ): PendingPreorderCheckoutContext => {
-    const parsed = parsePreorderNote(order.rawNote);
-    return {
-      preorderId: order.id,
-      preorderNum: order.num,
-      dbStatus: order.dbStatus,
-      rawNote: order.rawNote,
-      cleanComment: parsed.cleanComment,
-      noteMeta: parsed.meta,
-      productId: chosenUnit?.productId || order.productId,
-      productName: order.displayModelName,
-      unitId: chosenUnit?.unitId ?? order.unitId,
-      imei: chosenUnit?.imei ?? order.reservedImei,
-      serialNo: chosenUnit?.serialNo ?? order.reservedSerialNo,
-      trackSerial: order.trackSerial,
-      availableStockQty: order.availableStockQty,
-      agreedPrice: order.price,
-      depositPaid: order.depositPaid,
-      customerId: order.customerId,
-      customerName: order.customerName,
-      customerPhone:
-        order.customerPhoneDisplay !== '—' ? order.customerPhoneDisplay : order.customerPhone,
-    };
-  };
-
-  const handleIssuePreorderClick = (order: PreorderRecord) => {
-    if (order.availableUnits.length > 1) {
-      const defaultUnit =
-        order.availableUnits.find((u) => u.unitId === order.unitId) ?? order.availableUnits[0];
-      setSelectedUnitIdForPos(defaultUnit?.unitId ?? '');
-      setUnitScanQuery('');
-      setUnitPickerOrder(order);
-      return;
-    }
-    const singleUnit =
-      order.availableUnits.find((u) => u.unitId === order.unitId) ??
-      order.availableUnits[0] ??
-      null;
-    onIssuePreorderInPos(buildPreorderCheckoutContext(order, singleUnit));
   };
 
   const handleReleaseReservation = async (
@@ -1381,7 +1277,7 @@ export function DailySummaryPage({
       <Modal
       closeOnClickOutside={false}
         opened={Boolean(unitPickerOrder)}
-        onClose={() => setUnitPickerOrder(null)}
+        onClose={closeUnitPicker}
         fullScreen={isMobile}
         centered
         size="md"
@@ -1397,61 +1293,11 @@ export function DailySummaryPage({
               {unitPickerOrder.displayModelName} · Клиент: <b>{unitPickerOrder.customerName}</b>
             </Text>
 
-            <TextInput
-              size="sm"
-              data-autofocus
-              leftSection={<Search size={15} color="#64748B" />}
-              placeholder="Сканируйте IMEI / IMEI 2 / S/N с коробки…"
-              value={unitScanQuery}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
-                setUnitScanQuery(val);
-                const trimmed = val.trim();
-                if (!trimmed) return;
-                if (isEsimEidBarcode(trimmed)) {
-                  notifications.show({
-                    color: 'orange',
-                    title: 'Это 32-значный EID чипа eSIM',
-                    message: 'Отсканируйте 15-значный IMEI или серийный номер S/N с коробки.',
-                  });
-                  setUnitScanQuery('');
-                  return;
-                }
-                const exactHit = findMatchingPreorderUnitByScan(
-                  unitPickerOrder.availableUnits,
-                  trimmed,
-                  false,
-                );
-                if (exactHit) {
-                  setSelectedUnitIdForPos(exactHit.unitId);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const hit = findMatchingPreorderUnitByScan(
-                    unitPickerOrder.availableUnits,
-                    unitScanQuery,
-                    true,
-                  );
-                  if (hit) {
-                    setSelectedUnitIdForPos(hit.unitId);
-                  }
-                }
-              }}
-              rightSection={
-                unitScanQuery ? (
-                  <ActionIcon
-                    size="xs"
-                    variant="subtle"
-                    color="gray"
-                    aria-label="Очистить скан"
-                    onClick={() => setUnitScanQuery('')}
-                  >
-                    <X size={13} />
-                  </ActionIcon>
-                ) : undefined
-              }
+            <PreorderUnitScanField
+              unitPickerOrder={unitPickerOrder}
+              unitScanQuery={unitScanQuery}
+              setUnitScanQuery={setUnitScanQuery}
+              setSelectedUnitIdForPos={setSelectedUnitIdForPos}
             />
 
             <Radio.Group value={selectedUnitIdForPos} onChange={setSelectedUnitIdForPos}>
@@ -1496,22 +1342,12 @@ export function DailySummaryPage({
 
             <Box className="crm-sticky-modal-footer">
               <Group justify="flex-end" grow={isMobile} gap="xs">
-                <Button variant="default" onClick={() => setUnitPickerOrder(null)}>
+                <Button variant="default" onClick={closeUnitPicker}>
                   Отмена
                 </Button>
                 <Button
                   color="blue"
-                  onClick={() => {
-                    const chosen =
-                      unitPickerOrder.availableUnits.find(
-                        (u) => u.unitId === selectedUnitIdForPos,
-                      ) ??
-                      unitPickerOrder.availableUnits[0] ??
-                      null;
-                    const ctx = buildPreorderCheckoutContext(unitPickerOrder, chosen);
-                    setUnitPickerOrder(null);
-                    onIssuePreorderInPos(ctx);
-                  }}
+                  onClick={confirmIssue}
                 >
                   Перейти к выдаче в POS
                 </Button>
