@@ -40,6 +40,15 @@ describe('Журнал смены', () => {
       expectedCashInDrawer: 198 });
   });
 
+  it('возврат в другой смене не переписывает число чеков и средний чек исходной смены', () => {
+    const common = { openCash: 0, expectedCashRpc: null, cashOps: [], issuedRepairs: [] };
+    const sale = { id: 'a', total: 130, status: 'returned' };
+    const original = shiftLedger({ ...common, sales: [sale], returns: [] });
+    const later = shiftLedger({ ...common, sales: [], returns: [{ sale_id: 'a', amount: 130 }] });
+    expect(original.metrics).toMatchObject({ averageCheck: 130, receiptsCount: 1, revenueTotal: 130 });
+    expect(later.metrics).toMatchObject({ averageCheck: 0, receiptsCount: 0, revenueTotal: -130 });
+  });
+
   it('относит выдачу к одной точке и одной смене даже на границе смен', () => {
     const shift = { point_id: 'a', opened_at: '2027-01-02T00:00Z', closed_at: '2027-01-02T10:00Z' };
     const a = { point_id: 'a', status: 'done', closed_at: shift.opened_at };

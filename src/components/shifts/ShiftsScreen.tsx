@@ -257,7 +257,7 @@ export function ShiftsScreen({
   }, [allReceipts, urlShiftEntityId]);
 
   const inspectOpsShift = useMemo(() => {
-    if (!urlShiftEntityId || selectedReceipt) return null;
+    if (!perms.canManageShifts || !urlShiftEntityId || selectedReceipt) return null;
     const rawId = urlShiftEntityId.startsWith('shift:')
       ? urlShiftEntityId.slice('shift:'.length)
       : urlShiftEntityId;
@@ -271,6 +271,7 @@ export function ShiftsScreen({
         : null)
     );
   }, [
+    perms.canManageShifts,
     urlShiftEntityId,
     selectedReceipt,
     allShiftsHistory,
@@ -1007,7 +1008,7 @@ export function ShiftsScreen({
         </Alert>
       )}
 
-      {(currentShiftQuery.isError || receiptsQuery.isError) && (
+      {(currentShiftQuery.isError || receiptsQuery.isError || (perms.canManageShifts && shiftsHistoryQuery.isError)) && (
         <Alert color="red" variant="light" icon={<AlertCircle size={18} />} title="Ошибка загрузки данных">
           {(currentShiftQuery.error instanceof Error && currentShiftQuery.error.message) ||
             (receiptsQuery.error instanceof Error && receiptsQuery.error.message) ||

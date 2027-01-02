@@ -42,7 +42,12 @@ export function shiftLedger(input: {
     const key = String(r.sale_id);
     bySale.set(key, (bySale.get(key) ?? 0) + toKopeks(Number(r.amount)));
   }
-  const active = input.sales.filter(row => row.status !== 'returned');
+  // The sale's current status can reflect a refund from a later shift.
+  const active = input.sales.filter(row => {
+    const total = toKopeks(Number(row.total));
+    const inShift = bySale.get(String(row.id));
+    return inShift == null || inShift < total;
+  });
   const netBaskets = active.reduce((total, row) =>
     total + Math.max(0, toKopeks(Number(row.total)) - (bySale.get(String(row.id)) ?? 0)), 0);
   return { operations, metrics: {

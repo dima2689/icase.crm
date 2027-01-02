@@ -111,6 +111,48 @@ begin
   assert icase3_reprice(price_rows-1)=1;
   assert (select price=200 from products where id=pid);
   raise notice 'PASS stale batch fully rolled back and valid reprice applied';
+  perform save_stock_document(null,jsonb_build_object('type','in','wh_to',wh,'request_id',gen_random_uuid()),
+    jsonb_build_array(jsonb_build_object('product_id',sn,'qty',1,'cost',50,'new_units',jsonb_build_array(jsonb_build_object('serial_no','QAFLOW54321')))),true);
+  select id into strict uid from units where serial_no='QAFLOW54321';
+  price_rows:=jsonb_build_array(jsonb_build_object('product_id',sn,'unit_id',uid,'warehouse_id',wh,'before',100,'after',150.99));
+  assert icase3_reprice(price_rows)=1;
+  assert (select price=150.99 from units where id=uid);
+  assert (select price=100 from products where id=sn);
+  begin
+    perform icase3_reprice(price_rows);
+    raise exception 'stale price overwritten';
+  exception when check_violation then null; end;
+  raise notice 'PASS unit price isolated from product and stale value rejected';
+
+  req:=gen_random_uuid();
+  args:=jsonb_build_object('p_wh',wh,'customer','{"name":"QA retail","phone":"9011234568"}'::jsonb,
+    'p_items',jsonb_build_array(jsonb_build_object('product_id',pid,'qty',1,'price',200)),
+    'p_payments','[{"method":"cash","amount":200}]'::jsonb);
+  begin
+    perform icase3_checkout(req,pt,sh,jsonb_set(args,'{p_payments,0,amount}','199.99'));
+    raise exception 'missing kopek';
+  exception when check_violation then null; end;
+  assert not exists(select from customers where phone='9011234568');
+  assert (select qty=2 from stock where product_id=pid and warehouse_id=wh);
+  sale:=icase3_checkout(req,pt,sh,args);
+  assert (select count(*)=1 from customers where phone='9011234568');
+  assert (select qty=1 from stock where product_id=pid and warehouse_id=wh);
+  perform pos_shift_operation(gen_random_uuid(),pt,sh,'close',shift_expected_cash(sh),'QA',shift_expected_cash(sh));
+  assert sale=icase3_checkout(req,pt,sh,args);
+  assert (select count(*)=2 from sales);
+  begin
+    perform icase3_checkout(gen_random_uuid(),pt,sh,args);
+    raise exception 'new sale on old shift';
+  exception when check_violation then null; end;
+  begin
+    perform icase3_intake(jsonb_build_object('request_id',gen_random_uuid(),'point_id',pt,'device','QA test',
+      'problem','QA problem','estimate',10,'prepay',5,'works','[]'::jsonb,'photos','[]'::jsonb));
+    raise exception 'intake without requested prepayment';
+  exception when others then
+    if sqlerrm not like '%смен%' then raise; end if;
+  end;
+  assert (select count(*)=1 from repairs);
+  raise notice 'PASS rollback customer, sale retry after close and no silent intake without payment';
   set constraints all immediate;
 end $$;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000002';
