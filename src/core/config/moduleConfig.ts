@@ -243,6 +243,7 @@ export const StockLogicSchema = z.object({
   externalImeiMode: z.enum(['manual', 'auto_on_scan']).default('manual'),
   externalImeiProvider: z.enum(['ifreeicloud', 'sickw', 'custom']).default('ifreeicloud'),
   externalImeiEndpoint: z.string().default('/ext/imei-check'),
+  externalImeiDailyLimit: z.number().int().min(0).max(5000).default(50),
 });
 export type StockLogicConfig = z.infer<typeof StockLogicSchema>;
 
@@ -268,6 +269,7 @@ export const StockSectionConfigSchema = z.object({
     externalImeiMode: 'manual' as const,
     externalImeiProvider: 'ifreeicloud' as const,
     externalImeiEndpoint: '/ext/imei-check',
+    externalImeiDailyLimit: 50,
   })),
   dictionaries: z.object({
     brands: z
@@ -661,6 +663,7 @@ export function createDefaultCrmModuleConfig(): CrmModuleConfigV1 {
         externalImeiMode: 'manual',
         externalImeiProvider: 'ifreeicloud',
         externalImeiEndpoint: '/ext/imei-check',
+        externalImeiDailyLimit: 50,
       },
       dictionaries: {
         brands: toOptList('sbrand', DEFAULT_STOCK_BRAND_LABELS),
@@ -1287,6 +1290,13 @@ function normalizeStockLogic(raw: unknown, fallback: StockLogicConfig): StockLog
       typeof raw.externalImeiEndpoint === 'string' && raw.externalImeiEndpoint.trim()
         ? raw.externalImeiEndpoint.trim()
         : fallback.externalImeiEndpoint,
+    externalImeiDailyLimit:
+      typeof raw.externalImeiDailyLimit === 'number' &&
+      Number.isFinite(raw.externalImeiDailyLimit) &&
+      raw.externalImeiDailyLimit >= 0 &&
+      raw.externalImeiDailyLimit <= 5000
+        ? Math.round(raw.externalImeiDailyLimit)
+        : fallback.externalImeiDailyLimit,
   };
 }
 

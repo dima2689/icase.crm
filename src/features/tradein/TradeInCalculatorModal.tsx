@@ -10,6 +10,7 @@ import {
   type CustomFieldValuesMap,
 } from '../../core/config';
 import {
+  isExternalImeiDailyLimitReached,
   isValidImeiOrAppleSerial,
   lookupExternalImei,
   type ExternalImeiResult,
@@ -513,6 +514,7 @@ export function TradeInCalculatorModal({
         const res = await lookupExternalImei(cleanCode, {
           endpoint: stockLogic.externalImeiEndpoint,
           provider: stockLogic.externalImeiProvider,
+          dailyLimit: stockLogic.externalImeiDailyLimit,
         });
         const currentInput = getValues('imeiOrSerial') ?? '';
         const currentNorm =
@@ -530,10 +532,13 @@ export function TradeInCalculatorModal({
         }
         if (!res) {
           if (options?.manual) {
+            const limitHit = isExternalImeiDailyLimitReached(stockLogic.externalImeiDailyLimit);
             notifications.show({
-              color: 'yellow',
-              title: 'IMEI-API недоступен',
-              message: 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
+              color: limitHit ? 'orange' : 'yellow',
+              title: limitHit ? 'Достигнут дневной лимит IMEI-API' : 'IMEI-API недоступен',
+              message: limitHit
+                ? `Исчерпан дневной лимит (${stockLogic.externalImeiDailyLimit} запросов/день). Повторные IMEI продолжают работать из кэша.`
+                : 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
             });
           }
           return null;

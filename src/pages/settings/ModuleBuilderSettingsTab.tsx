@@ -52,6 +52,8 @@ import { formatMoney } from '../../utils/format';
 import {
   clearExternalImeiCache,
   getExternalImeiCacheStats,
+  getExternalImeiUsageStats,
+  resetExternalImeiUsageStats,
   testExternalImeiConnection,
 } from '../../core/imei';
 
@@ -421,6 +423,12 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
   const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
   const [imeiApiTesting, setImeiApiTesting] = useState(false);
   const [imeiApiCacheCount, setImeiApiCacheCount] = useState(() => getExternalImeiCacheStats().count);
+  const [imeiUsageTick, setImeiUsageTick] = useState(0);
+  const imeiApiUsage = useMemo(
+    () => getExternalImeiUsageStats(config.stock.logic.externalImeiDailyLimit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [config.stock.logic.externalImeiDailyLimit, imeiUsageTick],
+  );
   const [activeDictBySection, setActiveDictBySection] = useState<Partial<Record<ModuleSectionKey, string>>>({
     repairs: 'services',
     stock: 'memories',
@@ -1282,7 +1290,7 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
             />
           </Group>
 
-          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+          <SimpleGrid cols={{ base: 1, sm: 4 }} spacing="sm">
             <SafeSelect
               size="xs"
               label="Режим работы"
@@ -1322,7 +1330,60 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
                 setLogic('stock', { externalImeiEndpoint: e.currentTarget.value })
               }
             />
+            <SafeNumberInput
+              size="xs"
+              label="Дневной лимит (0 = без лимита)"
+              min={0}
+              max={5000}
+              value={config.stock.logic.externalImeiDailyLimit}
+              data-testid="settings-imei-daily-limit"
+              onChange={(val) =>
+                setLogic('stock', {
+                  externalImeiDailyLimit: Math.max(0, Math.min(5000, Math.round(val))),
+                })
+              }
+            />
           </SimpleGrid>
+
+          <Group gap="xs" wrap="wrap" align="center">
+            <Badge
+              variant="light"
+              color={imeiApiUsage.limitReached ? 'red' : 'blue'}
+              size="sm"
+              className="tabular-nums"
+              data-testid="settings-imei-usage-today"
+            >
+              Платных запросов сегодня: {imeiApiUsage.todayApiCalls}
+              {imeiApiUsage.dailyLimit > 0 ? ` / ${imeiApiUsage.dailyLimit}` : ' (без лимита)'}
+            </Badge>
+            <Badge
+              variant="light"
+              color="teal"
+              size="sm"
+              className="tabular-nums"
+              data-testid="settings-imei-cache-saved"
+            >
+              Сэкономлено кэшем: {imeiApiUsage.todayCacheHits} сегодня · {imeiApiUsage.totalCacheHits} всего
+            </Badge>
+            <Button
+              type="button"
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              data-testid="settings-reset-imei-usage-btn"
+              onClick={() => {
+                resetExternalImeiUsageStats();
+                setImeiUsageTick((v) => v + 1);
+                notifications.show({
+                  color: 'blue',
+                  title: 'Счётчик сброшен',
+                  message: 'Статистика запросов и экономии IMEI-API обнулена',
+                });
+              }}
+            >
+              Сбросить счётчик
+            </Button>
+          </Group>
 
           <Group justify="space-between" align="center" wrap="wrap" gap="xs">
             <Button

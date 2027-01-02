@@ -35,6 +35,8 @@ import { formatMoney } from '../../utils/format';
 import {
   clearExternalImeiCache,
   getExternalImeiCacheStats,
+  getExternalImeiUsageStats,
+  resetExternalImeiUsageStats,
   testExternalImeiConnection,
 } from '../imei';
 import { setScannerSoundEnabled } from '../../utils/scannerAudio';
@@ -755,6 +757,12 @@ export function SectionSettingsDrawer({
   const [confirmReset, setConfirmReset] = useState(false);
   const [imeiTesting, setImeiTesting] = useState(false);
   const [imeiCacheCount, setImeiCacheCount] = useState(() => getExternalImeiCacheStats().count);
+  const [imeiUsageVersion, setImeiUsageVersion] = useState(0);
+  const imeiUsage = useMemo(
+    () => getExternalImeiUsageStats(config.stock.logic.externalImeiDailyLimit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [config.stock.logic.externalImeiDailyLimit, imeiUsageVersion, opened],
+  );
 
   const activeDictMeta = useMemo(
     () =>
@@ -1468,15 +1476,64 @@ export function SectionSettingsDrawer({
                   />
                 </SimpleGrid>
 
-                <TextInput
-                  size="xs"
-                  label="Endpoint прокси"
-                  placeholder="/ext/imei-check"
-                  value={config.stock.logic.externalImeiEndpoint}
-                  onChange={(e) =>
-                    setLogic('stock', { externalImeiEndpoint: e.currentTarget.value })
-                  }
-                />
+                <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+                  <TextInput
+                    size="xs"
+                    label="Endpoint прокси"
+                    placeholder="/ext/imei-check"
+                    value={config.stock.logic.externalImeiEndpoint}
+                    onChange={(e) =>
+                      setLogic('stock', { externalImeiEndpoint: e.currentTarget.value })
+                    }
+                  />
+                  <SafeNumberInput
+                    size="xs"
+                    label="Дневной лимит (0 = без лимита)"
+                    min={0}
+                    max={5000}
+                    value={config.stock.logic.externalImeiDailyLimit}
+                    data-testid="section-logic-stock-externalImeiDailyLimit"
+                    onChange={(val) =>
+                      setLogic('stock', {
+                        externalImeiDailyLimit: Math.max(0, Math.min(5000, Math.round(val))),
+                      })
+                    }
+                  />
+                </SimpleGrid>
+
+                <Group gap={6} wrap="wrap">
+                  <Badge
+                    size="xs"
+                    variant="light"
+                    color={imeiUsage.limitReached ? 'red' : 'blue'}
+                    className="tabular-nums"
+                    data-testid="section-imei-usage-today"
+                  >
+                    Сегодня: {imeiUsage.todayApiCalls}
+                    {imeiUsage.dailyLimit > 0 ? ` / ${imeiUsage.dailyLimit}` : ' (без лимита)'}
+                  </Badge>
+                  <Badge
+                    size="xs"
+                    variant="light"
+                    color="teal"
+                    className="tabular-nums"
+                    data-testid="section-imei-cache-saved"
+                  >
+                    Сэкономлено кэшем: {imeiUsage.todayCacheHits} (всего {imeiUsage.totalCacheHits})
+                  </Badge>
+                  <Button
+                    type="button"
+                    size="compact-xs"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => {
+                      resetExternalImeiUsageStats();
+                      setImeiUsageVersion((v) => v + 1);
+                    }}
+                  >
+                    Сбросить счётчик
+                  </Button>
+                </Group>
 
                 <Group justify="space-between" align="center" wrap="wrap" gap="xs">
                   <Button

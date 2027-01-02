@@ -7,6 +7,7 @@ import {
 } from '../../services/stock/tacDatabase';
 
 export const CRM_IMEI_API_CACHE_KEY = 'crm_imei_api_cache_v1';
+export const CRM_IMEI_API_USAGE_KEY = 'crm_imei_api_usage_v1';
 export const EXTERNAL_IMEI_TIMEOUT_MS = 5000;
 export const EXTERNAL_IMEI_CACHE_MAX_ITEMS = 1000;
 export const EXTERNAL_IMEI_CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -37,7 +38,21 @@ export interface ExternalImeiLookupOptions {
   provider?: ExternalImeiProvider;
   timeoutMs?: number;
   bypassCache?: boolean;
+  /** Дневной лимит платных сетевых запросов (0 или undefined — без лимита). */
+  dailyLimit?: number;
   fetcher?: typeof fetch;
+}
+
+export interface ExternalImeiUsageStats {
+  dateKey: string;
+  todayApiCalls: number;
+  todayCacheHits: number;
+  totalApiCalls: number;
+  totalCacheHits: number;
+  todayLimitBlocked: number;
+  dailyLimit: number;
+  remainingToday: number | null;
+  limitReached: boolean;
 }
 
 const CachedExternalImeiEntrySchema = z.object({
@@ -65,6 +80,94 @@ export const externalImeiCacheSlot = createStorageSlot<ExternalImeiCacheMap>({
   schema: imeiCacheSchema,
   fallback: {},
 });
+
+const ExternalImeiUsageSchema = z.object({
+  dateKey: z.string().default(''),
+  todayApiCalls: z.number().int().min(0).default(0),
+  todayCacheHits: z.number().int().min(0).default(0),
+  totalApiCalls: z.number().int().min(0).default(0),
+  totalCacheHits: z.number().int().min(0).default(0),
+  todayLimitBlocked: z.number().int().min(0).default(0),
+});
+
+type ExternalImeiUsageRecord = z.infer<typeof ExternalImeiUsageSchema>;
+
+function getLocalDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export const externalImeiUsageSlot = createStorageSlot<ExternalImeiUsageRecord>({
+  key: CRM_IMEI_API_USAGE_KEY,
+  version: 1,
+  schema: ExternalImeiUsageSchema,
+  fallback: {
+    dateKey: '',
+    todayApiCalls: 0,
+    todayCacheHits: 0,
+    totalApiCalls: 0,
+    totalCacheHits: 0,
+    todayLimitBlocked: 0,
+  },
+});
+
+function readNormalizedUsage(now = new Date()): ExternalImeiUsageRecord {
+  const today = getLocalDateKey(now);
+  const raw = externalImeiUsageSlot.read();
+  if (raw.dateKey === today) {
+    return raw;
+  }
+  return {
+    dateKey: today,
+    todayApiCalls: 0,
+    todayCacheHits: 0,
+    totalApiCalls: raw.totalApiCalls,
+    totalCacheHits: raw.totalCacheHits,
+    todayLimitBlocked: 0,
+  };
+}
+
+function recordUsageEvent(kind: 'api_call' | 'cache_hit' | 'limit_blocked'): void {
+  const cur = readNormalizedUsage();
+  const next: ExternalImeiUsageRecord = {
+    ...cur,
+    todayApiCalls: cur.todayApiCalls + (kind === 'api_call' ? 1 : 0),
+    totalApiCalls: cur.totalApiCalls + (kind === 'api_call' ? 1 : 0),
+    todayCacheHits: cur.todayCacheHits + (kind === 'cache_hit' ? 1 : 0),
+    totalCacheHits: cur.totalCacheHits + (kind === 'cache_hit' ? 1 : 0),
+    todayLimitBlocked: cur.todayLimitBlocked + (kind === 'limit_blocked' ? 1 : 0),
+  };
+  externalImeiUsageSlot.write(next);
+}
+
+export function getExternalImeiUsageStats(dailyLimit = 0): ExternalImeiUsageStats {
+  const cur = readNormalizedUsage();
+  const safeLimit = Number.isFinite(dailyLimit) && dailyLimit > 0 ? Math.floor(dailyLimit) : 0;
+  const remainingToday = safeLimit > 0 ? Math.max(0, safeLimit - cur.todayApiCalls) : null;
+  return {
+    ...cur,
+    dailyLimit: safeLimit,
+    remainingToday,
+    limitReached: safeLimit > 0 && cur.todayApiCalls >= safeLimit,
+  };
+}
+
+export function isExternalImeiDailyLimitReached(dailyLimit = 0): boolean {
+  return getExternalImeiUsageStats(dailyLimit).limitReached;
+}
+
+export function resetExternalImeiUsageStats(): void {
+  externalImeiUsageSlot.write({
+    dateKey: getLocalDateKey(),
+    todayApiCalls: 0,
+    todayCacheHits: 0,
+    totalApiCalls: 0,
+    totalCacheHits: 0,
+    todayLimitBlocked: 0,
+  });
+}
 
 const KNOWN_COLORS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bdesert\s+titanium\b/i, 'Desert Titanium'],
@@ -512,8 +615,18 @@ export async function lookupExternalImei(
   if (!options.bypassCache) {
     const cached = readCachedExternalImei(normalized);
     if (cached) {
+      recordUsageEvent('cache_hit');
       return cached;
     }
+  }
+
+  const safeDailyLimit =
+    typeof options.dailyLimit === 'number' && options.dailyLimit > 0
+      ? Math.floor(options.dailyLimit)
+      : 0;
+  if (safeDailyLimit > 0 && isExternalImeiDailyLimitReached(safeDailyLimit)) {
+    recordUsageEvent('limit_blocked');
+    return null;
   }
 
   const endpoint = normalizeLocalProxyEndpoint(options.endpoint);
@@ -567,19 +680,26 @@ export async function lookupExternalImei(
         return null;
       }
 
-      saveExternalImeiToCache(parsed);
+      const nginxCacheHeader = (response.headers.get('x-imei-cache') || '').trim().toUpperCase();
+      const servedFromServerCache = nginxCacheHeader === 'HIT';
+      const finalResult: ExternalImeiResult = servedFromServerCache
+        ? { ...parsed, source: 'cache' }
+        : parsed;
+
+      recordUsageEvent(servedFromServerCache ? 'cache_hit' : 'api_call');
+      saveExternalImeiToCache(finalResult);
 
       // Автоматическое обучение локального словаря TAC -> Модель для 15-значных IMEI
-      if (/^\d{15}$/.test(normalized) && parsed.modelName) {
+      if (/^\d{15}$/.test(normalized) && finalResult.modelName) {
         rememberCustomTacModel(normalized, {
-          brand: parsed.brand,
-          modelName: parsed.modelName,
-          storage: parsed.storage || undefined,
-          color: parsed.color || undefined,
+          brand: finalResult.brand,
+          modelName: finalResult.modelName,
+          storage: finalResult.storage || undefined,
+          color: finalResult.color || undefined,
         });
       }
 
-      return parsed;
+      return finalResult;
     } catch {
       return null;
     } finally {

@@ -79,6 +79,7 @@ import {
   type CustomFieldValuesMap,
 } from '../../core/config';
 import {
+  isExternalImeiDailyLimitReached,
   isValidImeiOrAppleSerial,
   lookupExternalImei,
   type ExternalImeiResult,
@@ -939,6 +940,7 @@ export function CreateRepairModal({
         const extRes = await lookupExternalImei(scanInfo.imeiDigits, {
           endpoint: stockLogic.externalImeiEndpoint,
           provider: stockLogic.externalImeiProvider,
+          dailyLimit: stockLogic.externalImeiDailyLimit,
         });
         if (cancelled || !extRes) return;
         setExternalImeiResult(extRes);
@@ -1014,13 +1016,17 @@ export function CreateRepairModal({
       const extRes = await lookupExternalImei(rawCode, {
         endpoint: stockLogic.externalImeiEndpoint,
         provider: stockLogic.externalImeiProvider,
+        dailyLimit: stockLogic.externalImeiDailyLimit,
       });
       setExternalImeiResult(extRes);
       if (!extRes) {
+        const limitHit = isExternalImeiDailyLimitReached(stockLogic.externalImeiDailyLimit);
         notifications.show({
-          color: 'yellow',
-          title: 'IMEI-API недоступен',
-          message: 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
+          color: limitHit ? 'orange' : 'yellow',
+          title: limitHit ? 'Достигнут дневной лимит IMEI-API' : 'IMEI-API недоступен',
+          message: limitHit
+            ? `Исчерпан дневной лимит (${stockLogic.externalImeiDailyLimit} запросов/день). Повторные IMEI продолжают работать из кэша.`
+            : 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
         });
         return;
       }

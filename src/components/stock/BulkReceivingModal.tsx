@@ -1,6 +1,7 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
 import {
+  isExternalImeiDailyLimitReached,
   isValidImeiOrAppleSerial,
   lookupExternalImei,
   type ExternalImeiResult,
@@ -1366,6 +1367,7 @@ export function BulkReceivingModal({
         const res = await lookupExternalImei(cleanCode, {
           endpoint: stockLogic.externalImeiEndpoint,
           provider: stockLogic.externalImeiProvider,
+          dailyLimit: stockLogic.externalImeiDailyLimit,
         });
 
         const currentEntered =
@@ -1381,10 +1383,13 @@ export function BulkReceivingModal({
 
         if (!res) {
           if (options?.manual) {
+            const limitHit = isExternalImeiDailyLimitReached(stockLogic.externalImeiDailyLimit);
             notifications.show({
-              color: 'yellow',
-              title: 'IMEI-API недоступен',
-              message: 'Внешний провайдер не ответил — используйте локальную базу TAC или ручной ввод.',
+              color: limitHit ? 'orange' : 'yellow',
+              title: limitHit ? 'Достигнут дневной лимит IMEI-API' : 'IMEI-API недоступен',
+              message: limitHit
+                ? `Исчерпан дневной лимит (${stockLogic.externalImeiDailyLimit} запросов/день). Ранее проверенные IMEI по-прежнему работают из кэша.`
+                : 'Внешний провайдер не ответил — используйте локальную базу TAC или ручной ввод.',
             });
           }
           return null;

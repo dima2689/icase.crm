@@ -1,11 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearExternalImeiCache,
   getExternalImeiCacheStats,
+  getExternalImeiUsageStats,
   isValidImeiOrAppleSerial,
   lookupExternalImei,
   normalizeLocalProxyEndpoint,
   parseExternalImeiResponse,
+  resetExternalImeiUsageStats,
 } from '../../src/core/imei';
 import { evaluateAutoAddReadiness } from '../../src/features/stock/utils/smartDeviceResolver';
 
@@ -16,6 +20,7 @@ const VALID_IMEI_2 = '490154203237518';
 describe('externalImeiApi: парсинг провайдеров, кэш 90 дней, таймаут и защита автодобавления', () => {
   beforeEach(() => {
     clearExternalImeiCache();
+    resetExternalImeiUsageStats();
   });
 
   it('корректно валидирует 15-значный IMEI (Luhn) и 10–12 символьный Apple S/N', () => {
@@ -233,5 +238,96 @@ describe('externalImeiApi: парсинг провайдеров, кэш 90 дн
     expect(r2?.modelName).toBe('iPhone 15 Pro');
     expect(r1?.simType).toBe('Dual SIM');
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('соблюдает дневной лимит платных запросов, но сохраняет работу кэша и засчитывает Nginx X-IMEI-Cache: HIT в экономию', async () => {
+    const mockFetch = vi
+      .fn()
+      // 1-й запрос — серверный кэш Nginx (X-IMEI-Cache: HIT) — НЕ тратит дневной лимит!
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            object: {
+              model: 'iPhone 16 Pro 256GB Desert Titanium LL/A',
+              fmiOn: false,
+              simLock: false,
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-IMEI-Cache': 'HIT',
+            },
+          },
+        ),
+      )
+      // 2-й запрос — реальный платный запрос к провайдеру (X-IMEI-Cache: MISS)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            object: {
+              model: 'iPhone 15 Pro 512GB Natural Titanium CH/A',
+              fmiOn: false,
+              simLock: false,
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-IMEI-Cache': 'MISS',
+            },
+          },
+        ),
+      );
+
+    // 1) Nginx HIT засчитывается в экономию, todayApiCalls остаётся 0
+    const hitRes = await lookupExternalImei(VALID_IMEI, {
+      dailyLimit: 1,
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+    expect(hitRes?.source).toBe('cache');
+    expect(getExternalImeiUsageStats(1).todayApiCalls).toBe(0);
+    expect(getExternalImeiUsageStats(1).todayCacheHits).toBe(1);
+
+    // 2) Реальный платный запрос (MISS) — расходует дневной лимит (1/1)
+    const missRes = await lookupExternalImei(VALID_IMEI_2, {
+      dailyLimit: 1,
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+    expect(missRes?.source).toBe('external_api');
+    expect(getExternalImeiUsageStats(1).todayApiCalls).toBe(1);
+    expect(getExternalImeiUsageStats(1).limitReached).toBe(true);
+
+    // 3) Третий новый IMEI (Apple S/N) блокируется дневным лимитом БЕЗ вызова fetch
+    const blockedRes = await lookupExternalImei('C02ZW123MD6R', {
+      dailyLimit: 1,
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+    expect(blockedRes).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(getExternalImeiUsageStats(1).todayLimitBlocked).toBe(1);
+
+    // 4) Повторный запрос уже кэшированного VALID_IMEI_2 продолжает работать из кэша даже при достигнутом лимите!
+    const cachedAfterLimit = await lookupExternalImei(VALID_IMEI_2, {
+      dailyLimit: 1,
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+    expect(cachedAfterLimit?.source).toBe('cache');
+    expect(getExternalImeiUsageStats(1).todayCacheHits).toBe(2);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('deploy/nginx-crm.conf содержит общий 90-дневный серверный proxy_cache icase_imei_cache и заголовок X-IMEI-Cache', () => {
+    const nginxConf = readFileSync(resolve(process.cwd(), 'deploy/nginx-crm.conf'), 'utf-8');
+    expect(nginxConf).toContain('proxy_cache_path /var/cache/nginx/icase_imei_cache');
+    expect(nginxConf).toContain('inactive=90d');
+    expect(nginxConf).toContain('proxy_cache icase_imei_cache;');
+    expect(nginxConf).toContain('proxy_cache_valid 200 90d;');
+    expect(nginxConf).toContain('proxy_cache_lock on;');
+    expect(nginxConf).toContain('add_header X-IMEI-Cache $upstream_cache_status always;');
   });
 });
