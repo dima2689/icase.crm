@@ -463,6 +463,21 @@ export function clearExternalImeiCache(): void {
   externalImeiCacheSlot.write({});
 }
 
+const inFlightExternalImeiRequests = new Map<string, Promise<ExternalImeiResult | null>>();
+
+/**
+ * Гарантирует, что запросы внешнего IMEI-API идут строго через локальный Nginx-прокси
+ * (`/ext/...` или `/api/...`), исключая прямые CORS-вызовы и утечку ключей из браузера.
+ */
+export function normalizeLocalProxyEndpoint(rawEndpoint?: string): string {
+  const trimmed = String(rawEndpoint ?? '').trim();
+  if (!trimmed) return '/ext/imei-check';
+  if (/^\/(ext|api)\//i.test(trimmed) && !trimmed.startsWith('//') && !/^[a-z]+:/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '/ext/imei-check';
+}
+
 function createAbortTimeoutSignal(timeoutMs: number): {
   signal: AbortSignal;
   cleanup: () => void;
@@ -501,10 +516,19 @@ export async function lookupExternalImei(
     }
   }
 
-  const endpoint = (options.endpoint || '/ext/imei-check').trim() || '/ext/imei-check';
+  const endpoint = normalizeLocalProxyEndpoint(options.endpoint);
   const separator = endpoint.includes('?') ? '&' : '?';
   const providerParam = options.provider ? `&provider=${encodeURIComponent(options.provider)}` : '';
   const url = `${endpoint}${separator}imei=${encodeURIComponent(normalized)}${providerParam}`;
+  const inFlightKey = `${endpoint}|${options.provider ?? ''}|${normalized}`;
+
+  if (!options.bypassCache) {
+    const existingInFlight = inFlightExternalImeiRequests.get(inFlightKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+  }
+
   const timeoutMs =
     typeof options.timeoutMs === 'number' && options.timeoutMs > 0
       ? Math.min(options.timeoutMs, EXTERNAL_IMEI_TIMEOUT_MS)
@@ -513,53 +537,61 @@ export async function lookupExternalImei(
   const fetchImpl = options.fetcher ?? (typeof fetch === 'function' ? fetch : null);
   if (!fetchImpl) return null;
 
-  const { signal, cleanup } = createAbortTimeoutSignal(timeoutMs);
-  try {
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json, text/plain;q=0.9',
-      },
-      signal,
-    });
-    if (!response.ok) {
-      return null;
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-    const rawPayload: unknown = contentType.includes('application/json')
-      ? await response.json()
-      : await response.text().then((txt) => {
-          try {
-            return JSON.parse(txt) as unknown;
-          } catch {
-            return txt;
-          }
-        });
-
-    const parsed = parseExternalImeiResponse(rawPayload, normalized);
-    if (!parsed) {
-      return null;
-    }
-
-    saveExternalImeiToCache(parsed);
-
-    // Автоматическое обучение локального словаря TAC -> Модель для 15-значных IMEI
-    if (/^\d{15}$/.test(normalized) && parsed.modelName) {
-      rememberCustomTacModel(normalized, {
-        brand: parsed.brand,
-        modelName: parsed.modelName,
-        storage: parsed.storage || undefined,
-        color: parsed.color || undefined,
+  const requestPromise = (async (): Promise<ExternalImeiResult | null> => {
+    const { signal, cleanup } = createAbortTimeoutSignal(timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json, text/plain;q=0.9',
+        },
+        signal,
       });
-    }
+      if (!response.ok) {
+        return null;
+      }
 
-    return parsed;
-  } catch {
-    return null;
-  } finally {
-    cleanup();
+      const contentType = response.headers.get('content-type') || '';
+      const rawPayload: unknown = contentType.includes('application/json')
+        ? await response.json()
+        : await response.text().then((txt) => {
+            try {
+              return JSON.parse(txt) as unknown;
+            } catch {
+              return txt;
+            }
+          });
+
+      const parsed = parseExternalImeiResponse(rawPayload, normalized);
+      if (!parsed) {
+        return null;
+      }
+
+      saveExternalImeiToCache(parsed);
+
+      // Автоматическое обучение локального словаря TAC -> Модель для 15-значных IMEI
+      if (/^\d{15}$/.test(normalized) && parsed.modelName) {
+        rememberCustomTacModel(normalized, {
+          brand: parsed.brand,
+          modelName: parsed.modelName,
+          storage: parsed.storage || undefined,
+          color: parsed.color || undefined,
+        });
+      }
+
+      return parsed;
+    } catch {
+      return null;
+    } finally {
+      cleanup();
+      inFlightExternalImeiRequests.delete(inFlightKey);
+    }
+  })();
+
+  if (!options.bypassCache) {
+    inFlightExternalImeiRequests.set(inFlightKey, requestPromise);
   }
+  return requestPromise;
 }
 
 export async function testExternalImeiConnection(
@@ -568,7 +600,7 @@ export async function testExternalImeiConnection(
   fetcher?: typeof fetch,
 ): Promise<{ ok: boolean; status?: number; message: string; latencyMs: number }> {
   const startedAt = Date.now();
-  const cleanEndpoint = endpoint.trim() || '/ext/imei-check';
+  const cleanEndpoint = normalizeLocalProxyEndpoint(endpoint);
   const separator = cleanEndpoint.includes('?') ? '&' : '?';
   const url = `${cleanEndpoint}${separator}ping=1&provider=${encodeURIComponent(provider)}`;
   const fetchImpl = fetcher ?? (typeof fetch === 'function' ? fetch : null);

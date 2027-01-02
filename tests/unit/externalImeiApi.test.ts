@@ -4,6 +4,7 @@ import {
   getExternalImeiCacheStats,
   isValidImeiOrAppleSerial,
   lookupExternalImei,
+  normalizeLocalProxyEndpoint,
   parseExternalImeiResponse,
 } from '../../src/core/imei';
 import { evaluateAutoAddReadiness } from '../../src/features/stock/utils/smartDeviceResolver';
@@ -168,12 +169,69 @@ describe('externalImeiApi: парсинг провайдеров, кэш 90 дн
     expect(blockedBySimLock.ready).toBe(false);
     expect(blockedBySimLock.missingKeys).toContain('externalImeiLock');
 
+    const blockedWhilePending = evaluateAutoAddReadiness({
+      ...baseParams,
+      externalImeiPending: true,
+    });
+    expect(blockedWhilePending.ready).toBe(false);
+    expect(blockedWhilePending.missingKeys).toContain('externalImeiLock');
+
     const allowedClean = evaluateAutoAddReadiness({
       ...baseParams,
       externalImeiFmiStatus: 'OFF',
       externalImeiSimLock: 'UNLOCKED',
+      externalImeiPending: false,
     });
     expect(allowedClean.ready).toBe(true);
     expect(allowedClean.missingKeys).toHaveLength(0);
+  });
+
+  it('принудительно направляет запросы только через локальный прокси (/ext/ или /api/) и дедуплицирует параллельные вызовы', async () => {
+    expect(normalizeLocalProxyEndpoint('https://api.ifreeicloud.co.uk/')).toBe('/ext/imei-check');
+    expect(normalizeLocalProxyEndpoint('//evil.example/imei')).toBe('/ext/imei-check');
+    expect(normalizeLocalProxyEndpoint('/ext/custom-imei')).toBe('/ext/custom-imei');
+
+    let resolveFetch!: (res: Response) => void;
+    const mockFetch = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const p1 = lookupExternalImei(VALID_IMEI_2, {
+      endpoint: 'https://api.ifreeicloud.co.uk/',
+      provider: 'ifreeicloud',
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+    const p2 = lookupExternalImei(VALID_IMEI_2, {
+      endpoint: 'https://api.ifreeicloud.co.uk/',
+      provider: 'ifreeicloud',
+      fetcher: mockFetch as unknown as typeof fetch,
+    });
+
+    // Оба одновременных вызова должны разделить один сетевой запрос и идти на /ext/imei-check
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(String(mockFetch.mock.calls[0]?.[0])).toMatch(/^\/ext\/imei-check\?imei=/);
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          success: true,
+          object: {
+            model: 'iPhone 15 Pro 256GB Natural Titanium CH/A',
+            fmiOn: false,
+            simLock: false,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1?.modelName).toBe('iPhone 15 Pro');
+    expect(r2?.modelName).toBe('iPhone 15 Pro');
+    expect(r1?.simType).toBe('Dual SIM');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

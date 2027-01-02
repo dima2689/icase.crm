@@ -478,6 +478,7 @@ export function BulkReceivingModal({
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatusState | null>(null);
   const [externalImeiLoading, setExternalImeiLoading] = useState(false);
+  const externalImeiLoadingRef = useRef(false);
   const [externalImeiResult, setExternalImeiResult] = useState<ExternalImeiResult | null>(null);
   const externalImeiResultRef = useRef<ExternalImeiResult | null>(null);
   const [smartBoxInput, setSmartBoxInput] = useState('');
@@ -1359,6 +1360,7 @@ export function BulkReceivingModal({
         return null;
       }
 
+      externalImeiLoadingRef.current = true;
       setExternalImeiLoading(true);
       try {
         const res = await lookupExternalImei(cleanCode, {
@@ -1435,6 +1437,7 @@ export function BulkReceivingModal({
 
         return res;
       } finally {
+        externalImeiLoadingRef.current = false;
         setExternalImeiLoading(false);
       }
     },
@@ -1459,7 +1462,10 @@ export function BulkReceivingModal({
 
       if (!serverRes) {
         if (shouldCallExternalAuto) {
-          await runExternalImeiLookup(digitsOrCode, mode);
+          const ext = await runExternalImeiLookup(digitsOrCode, mode);
+          if (ext && ext.fmiStatus !== 'ON' && ext.simLock !== 'LOCKED') {
+            tryAutoAddScannedDeviceRef.current();
+          }
         }
         return;
       }
@@ -1504,7 +1510,10 @@ export function BulkReceivingModal({
 
       if (!serverRes.modelName) {
         if (shouldCallExternalAuto) {
-          await runExternalImeiLookup(digitsOrCode, mode);
+          const ext = await runExternalImeiLookup(digitsOrCode, mode);
+          if (ext && ext.fmiStatus !== 'ON' && ext.simLock !== 'LOCKED') {
+            tryAutoAddScannedDeviceRef.current();
+          }
         }
         return;
       }
@@ -3052,6 +3061,7 @@ export function BulkReceivingModal({
       hasUnconfirmedFmiWarning: inspectionWarn,
       externalImeiFmiStatus: extMatchesCurrent ? activeExtImei?.fmiStatus : null,
       externalImeiSimLock: extMatchesCurrent ? activeExtImei?.simLock : null,
+      externalImeiPending: externalImeiLoadingRef.current,
     });
 
     if (!readiness.ready) {

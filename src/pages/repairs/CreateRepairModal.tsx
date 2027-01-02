@@ -79,6 +79,7 @@ import {
   type CustomFieldValuesMap,
 } from '../../core/config';
 import {
+  isValidImeiOrAppleSerial,
   lookupExternalImei,
   type ExternalImeiResult,
 } from '../../core/imei';
@@ -929,9 +930,9 @@ export function CreateRepairModal({
         return;
       }
 
-      // Внешний IMEI-API fallback, если устройство не найдено в CRM / локальной базе
+      // Внешний IMEI-API fallback (строго в режиме auto_on_scan), если устройство не найдено в CRM / локальной базе
       const stockLogic = moduleConfig.stock.logic;
-      if (!stockLogic.externalImeiEnabled) return;
+      if (!stockLogic.externalImeiEnabled || stockLogic.externalImeiMode !== 'auto_on_scan') return;
 
       setExternalImeiLoading(true);
       try {
@@ -988,11 +989,67 @@ export function CreateRepairModal({
     scanInfo.imeiDigits,
     recognition.autoFillModel,
     moduleConfig.stock.logic.externalImeiEnabled,
+    moduleConfig.stock.logic.externalImeiMode,
     moduleConfig.stock.logic.externalImeiEndpoint,
     moduleConfig.stock.logic.externalImeiProvider,
     getValues,
     setValue,
   ]);
+
+  const handleManualExternalImeiCheck = async () => {
+    const stockLogic = moduleConfig.stock.logic;
+    if (!stockLogic.externalImeiEnabled) return;
+    const rawCode = String(getValues('imei') ?? '').trim();
+    if (!isValidImeiOrAppleSerial(rawCode)) {
+      notifications.show({
+        color: 'orange',
+        title: 'Неверный код для IMEI-API',
+        message: 'Введите 15-значный IMEI или серийный номер Apple (10–12 символов).',
+      });
+      return;
+    }
+
+    setExternalImeiLoading(true);
+    try {
+      const extRes = await lookupExternalImei(rawCode, {
+        endpoint: stockLogic.externalImeiEndpoint,
+        provider: stockLogic.externalImeiProvider,
+      });
+      setExternalImeiResult(extRes);
+      if (!extRes) {
+        notifications.show({
+          color: 'yellow',
+          title: 'IMEI-API недоступен',
+          message: 'Не удалось получить данные от внешнего провайдера — используется локальная база TAC.',
+        });
+        return;
+      }
+      if (extRes.fmiStatus === 'OFF') {
+        setFmiDisabled(true);
+      } else if (extRes.fmiStatus === 'ON') {
+        setFmiDisabled(false);
+      }
+      const extModel = [extRes.brand, extRes.modelName, extRes.storage]
+        .filter(Boolean)
+        .join(' ')
+        .replace(/^(Apple)\s+Apple\s+/i, '$1 ')
+        .replace(/^(Samsung)\s+Samsung\s+/i, '$1 ')
+        .trim();
+      if (extModel && !isAccessoryOrSparePartName(extModel)) {
+        autoRecognizedDeviceRef.current = extModel;
+        setValue('device', extModel, { shouldDirty: true, shouldValidate: true });
+        const detBrand = detectKnownBrandFromText(extModel, repairBrandOptions);
+        if (detBrand) setSelectedBrand((prev) => prev || detBrand);
+        const detCat = inferRepairCategoryFromDevice(extModel);
+        if (detCat) setSelectedCategory((prev) => prev || detCat);
+        setServerModelHint(
+          `Определено через ${extRes.source === 'cache' ? 'IMEI-кэш' : 'IMEI-API'}: ${extModel}`,
+        );
+      }
+    } finally {
+      setExternalImeiLoading(false);
+    }
+  };
 
   const handleApplyRepeatRepairAutofill = () => {
     const rep = recognition.repeatRepairMatch;
@@ -1700,23 +1757,42 @@ export function CreateRepairModal({
                       )}
                     </Group>
 
-                    <Button
-                      type="button"
-                      size="compact-xs"
-                      variant={scanInfo.isNoSerialPlaceholder ? 'filled' : 'subtle'}
-                      color={scanInfo.isNoSerialPlaceholder ? 'gray' : 'blue'}
-                      onClick={() => {
-                        const nextVal = scanInfo.isNoSerialPlaceholder
-                          ? ''
-                          : NO_SERIAL_PLACEHOLDER;
-                        setValue('imei', nextVal, {
-                          shouldDirty: true,
-                          shouldValidate: true,
-                        });
-                      }}
-                    >
-                      Без S/N
-                    </Button>
+                    <Group gap={4} wrap="nowrap">
+                      {moduleConfig.stock.logic.externalImeiEnabled && (
+                        <Button
+                          type="button"
+                          size="compact-xs"
+                          variant="light"
+                          color="violet"
+                          loading={externalImeiLoading}
+                          disabled={
+                            externalImeiLoading ||
+                            !isValidImeiOrAppleSerial(String(watch('imei') ?? ''))
+                          }
+                          data-testid="repair-external-imei-btn"
+                          onClick={() => void handleManualExternalImeiCheck()}
+                        >
+                          {externalImeiLoading ? 'Проверка...' : 'Проверить IMEI'}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="compact-xs"
+                        variant={scanInfo.isNoSerialPlaceholder ? 'filled' : 'subtle'}
+                        color={scanInfo.isNoSerialPlaceholder ? 'gray' : 'blue'}
+                        onClick={() => {
+                          const nextVal = scanInfo.isNoSerialPlaceholder
+                            ? ''
+                            : NO_SERIAL_PLACEHOLDER;
+                          setValue('imei', nextVal, {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          });
+                        }}
+                      >
+                        Без S/N
+                      </Button>
+                    </Group>
                   </Group>
 
                   <Controller

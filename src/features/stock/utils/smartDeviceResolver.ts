@@ -836,6 +836,7 @@ export function evaluateAutoAddReadiness(params: {
   hasUnconfirmedFmiWarning?: boolean;
   externalImeiFmiStatus?: 'ON' | 'OFF' | 'UNKNOWN' | null;
   externalImeiSimLock?: 'UNLOCKED' | 'LOCKED' | 'UNKNOWN' | null;
+  externalImeiPending?: boolean;
 }): AutoAddReadinessCheck {
   const missingKeys: AutoAddMissingFieldKey[] = [];
   const missingLabels: string[] = [];
@@ -885,7 +886,10 @@ export function evaluateAutoAddReadiness(params: {
     missingLabels.push('Чек-лист Б/У (FMI Off)');
   }
 
-  if (params.externalImeiFmiStatus === 'ON' || params.externalImeiSimLock === 'LOCKED') {
+  if (params.externalImeiPending) {
+    missingKeys.push('externalImeiLock');
+    missingLabels.push('Ожидание проверки IMEI-API (FMI / SIM-Lock)');
+  } else if (params.externalImeiFmiStatus === 'ON' || params.externalImeiSimLock === 'LOCKED') {
     missingKeys.push('externalImeiLock');
     const lockReasons: string[] = [];
     if (params.externalImeiFmiStatus === 'ON') {

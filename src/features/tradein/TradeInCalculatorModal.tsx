@@ -522,6 +522,12 @@ export function TradeInCalculatorModal({
         if (currentNorm && currentNorm !== cleanCode) return res;
 
         setExternalImeiResult(res);
+        if (res?.fmiStatus === 'ON') {
+          setInspectionState((prev) => ({ ...prev, fmiOff: false }));
+          setShowInspectionWarning(true);
+        } else if (res?.fmiStatus === 'OFF') {
+          setInspectionState((prev) => ({ ...prev, fmiOff: true }));
+        }
         if (!res) {
           if (options?.manual) {
             notifications.show({
@@ -951,6 +957,22 @@ export function TradeInCalculatorModal({
         color: 'orange',
         title: 'Укажите сумму выкупа',
         message: 'Сумма выкупа (зачёта) Trade-In должна быть больше 0 ₽',
+      });
+      return;
+    }
+
+    // Блокировка выкупа при подтверждённом FMI ON по данным внешнего IMEI-API
+    if (
+      externalImeiResult?.fmiStatus === 'ON' &&
+      tradeInCfg.logic.blockBuybackWithoutFmiOff
+    ) {
+      setShowInspectionWarning(true);
+      playScanError();
+      notifications.show({
+        color: 'red',
+        title: 'Выкуп заблокирован: включён Найти iPhone (FMI ON)',
+        message:
+          'Внешний IMEI-API подтвердил активный Find My iPhone. Отключите FMI на устройстве клиента перед выкупом.',
       });
       return;
     }
