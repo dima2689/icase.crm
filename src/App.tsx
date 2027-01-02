@@ -328,6 +328,7 @@ export function App() {
   const [initialStores, setInitialStores] = useState<StorePoint[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const sessionAttempt = useRef(0);
+  const activeAuthId = useRef<string | null>(null);
   const [activeSection, setActiveSection] = useState<AppSectionKey>(
     () => readRouteFromUrl()?.section ?? 'pos',
   );
@@ -493,6 +494,7 @@ export function App() {
 
   const endSession = useCallback((invalidate = true) => {
     if (invalidate) ++sessionAttempt.current;
+    activeAuthId.current = null;
     bindOutbox(null);
     resetCloudConfigSession();
     switchOfflineSession(queryClient, '');
@@ -545,6 +547,7 @@ export function App() {
         if (attempt !== sessionAttempt.current) return;
       }
       enforceClientSecretHygieneForStaff(ctx.staff);
+      activeAuthId.current = data.session.user.id;
       setStaff(ctx.staff);
       setInitialStores(ctx.points);
       setAuthError(null);
@@ -566,8 +569,9 @@ export function App() {
         endSession();
         return;
       }
-      if (event === 'SIGNED_IN') {
-        setBootstrapping(true);
+      // Повторное уведомление при возврате фокуса не должно размонтировать открытую форму.
+      if (event === 'SIGNED_IN' && activeAuthId.current !== session.user.id) {
+        if (activeAuthId.current) endSession();
         void hydrateSession();
       }
     });
@@ -620,7 +624,7 @@ export function App() {
     if (!staff || stores.length === 0) return;
     const stillVisible = Boolean(selectedStoreId && stores.some((s) => s.id === selectedStoreId));
     if (!stillVisible) {
-      const nextId = defaultVisibleLocation?.id ?? stores[0].id;
+      const nextId = stores.find(store => store.id === defaultVisibleLocation?.id)?.id ?? stores[0].id;
       setSelectedStoreId(nextId);
       persistStoreId(staff, nextId);
     }

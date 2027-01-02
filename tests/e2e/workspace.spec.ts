@@ -88,3 +88,59 @@ test('Потеря сети после отправки не означает п
   await expect(page.getByTestId('offline-sync-pending-badge')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Отложить чек' })).toBeDisabled();
 });
+
+test('Свой активный чек восстанавливается только на исходном терминале', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ctrl = await setupMockCrm(page, { role: 'owner' });
+  await gotoCrmRoute(page, '/pos');
+  const park = page.getByRole('button', { name: 'Отложить чек' });
+  await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Пропустить' }).click();
+  await expect(park).toBeEnabled();
+  await page.reload();
+  await expect(park).toBeEnabled();
+  const original = await page.evaluate(() => {
+    const key = 'icase_terminal_v1';
+    const raw = localStorage.getItem(key);
+    if (!raw) throw new Error('Терминал не сохранён');
+    localStorage.setItem(key, JSON.stringify({ __v: 1, data: 'bbbcccdd-5555-4444-aaaa-bbbbbbbbbbbb' }));
+    return raw;
+  });
+  await page.reload();
+  await expect(page.getByTestId('pos-catalog-top-toolbar')).toBeVisible();
+  await expect(park).toBeDisabled();
+  await page.evaluate(raw => localStorage.setItem('icase_terminal_v1', raw), original);
+  await page.reload();
+  await expect(park).toBeEnabled();
+  expect(ctrl.pageErrors).toEqual([]);
+});
+
+test('Смена закрылась без связи. Сверка склада не удаляет чек и не отправляет его в следующую смену', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ctrl = await setupMockCrm(page, { role: 'owner' });
+  let requests = 0;
+  await page.route('**/rest/v1/rpc/create_pos_sale_once*', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    requests++;
+    return route.abort('failed');
+  });
+  await gotoCrmRoute(page, '/pos');
+  await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Пропустить' }).click();
+  await page.getByRole('button', { name: /Пробить чек/i }).click();
+  await expect(page.getByTestId('offline-sync-pending-badge')).toBeVisible();
+  const before = requests;
+  expect(before).toBeGreaterThan(0);
+  ctrl.db.shifts[0].id = 'shift-next';
+  await page.reload();
+  const conflict = page.getByTestId('offline-sync-conflict-badge');
+  await conflict.click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByText(/Точка или смена изменилась/)).toBeVisible();
+  await modal.getByRole('button', { name: 'Сверить остатки' }).click();
+  await expect(page.getByText('Обновление запрошено')).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Отменить дубль' })).toBeVisible();
+  await page.reload();
+  await expect(conflict).toBeVisible();
+  expect(requests).toBe(before);
+});

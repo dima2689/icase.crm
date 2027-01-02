@@ -768,13 +768,20 @@ export function PosScreen({
     0,
   );
 
-  useEffect(() => () => {
-    publishCustomerDisplayState({ ...DEFAULT_CUSTOMER_DISPLAY_STATE, updatedAt: Date.now() });
+  useEffect(() => {
+    const clearDisplay = () => {
+      publishCustomerDisplayState({ ...DEFAULT_CUSTOMER_DISPLAY_STATE, updatedAt: Date.now() });
+    };
+    window.addEventListener('pagehide', clearDisplay);
+    return () => {
+      window.removeEventListener('pagehide', clearDisplay);
+      clearDisplay();
+    };
   }, []);
 
   // Синхронизация корзины с экраном покупателя (/customer-display) с лёгким debounce
   useEffect(() => {
-    const timerId = window.setTimeout(() => {
+    const publish = () => {
       const items = watchedItems.map((line) => {
         const qty = Math.max(1, Number(line.qty) || 1);
         const unitPriceKopeks = toKopeks(line.price);
@@ -802,8 +809,14 @@ export function PosScreen({
         totalKopeks: totals.totalKopeks,
         paymentMode: watchedPaymentMode,
       });
-    }, 100);
-    return () => window.clearTimeout(timerId);
+    };
+    const timerId = window.setTimeout(publish, 100);
+    const restore = (e: PageTransitionEvent) => { if (e.persisted) publish(); };
+    window.addEventListener('pageshow', restore);
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener('pageshow', restore);
+    };
   }, [
     currentStore?.name,
     watchedItems,

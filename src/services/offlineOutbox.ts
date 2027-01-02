@@ -61,7 +61,7 @@ export class OfflineQueuedOperationError extends Error {
 
   constructor(record: OutboxOperationRecord) {
     super(
-      `Нет связи с сервером — операция «${record.title}» сохранена в офлайн-очередь и отправится автоматически при восстановлении интернета`,
+      `Нет связи с сервером. Операция «${record.title}» сохранена в очереди. Проверьте отправку после восстановления связи.`,
     );
     this.name = 'OfflineQueuedOperationError';
     this.queuedRecord = record;
@@ -85,6 +85,7 @@ export interface OutboxWorkspace {
   pointId: string;
   shiftId: string | null;
   confirmed: boolean;
+  autoReplay?: boolean;
 }
 
 // undefined — прежний синхронный API для автономных потребителей.
@@ -103,7 +104,7 @@ export function bindOutbox(next: OutboxWorkspace | null): void {
   lastFlushAt = null;
   emitOutboxChange();
   if (next) void refreshOutbox(next).then(() => {
-    if (workspace === next && next.confirmed && navigator.onLine && outboxItems.length) {
+    if (workspace === next && next.confirmed && next.autoReplay && navigator.onLine && outboxItems.length) {
       void resumeOutboxAfterAuth();
     }
   }).catch(storageWarning);
@@ -589,6 +590,7 @@ export async function invokeIdempotentRpcWithOutbox<T = unknown>(params: {
 }
 
 export interface FlushOutboxOptions {
+  manual?: boolean;
   customExecutor?: OutboxOperationExecutor;
   silentNotifications?: boolean;
 }
@@ -642,14 +644,24 @@ async function withSenderLock(
 export async function flushOutbox(options?: FlushOutboxOptions): Promise<FlushOutboxResult> {
   const owner = workspace;
   if (owner === undefined) return sendBatch(options, owner);
-  if (!owner?.confirmed || isFlushing || !navigator.onLine) return quietResult();
+  if (!owner?.confirmed || (!owner.autoReplay && !options?.manual) || isFlushing || !navigator.onLine) return quietResult();
   try {
     return await withSenderLock(owner, async owns => {
       if (workspace !== owner) return quietResult();
       await refreshOutbox(owner);
       if (workspace !== owner) return quietResult();
+      if (!outboxItems.some(item => item.status === 'pending')) return quietResult();
       const session = await supabase.auth.getSession();
-      if (workspace !== owner || session.data.session?.user.id !== owner.employeeId) return quietResult();
+      if (!owns() || session.data.session?.user.id !== owner.employeeId) return quietResult();
+      // После offline в памяти может оставаться уже закрытая смена.
+      const current = await supabase.from('shifts').select('id').eq('point_id', owner.pointId)
+        .eq('status', 'open').order('opened_at', { ascending: false }).limit(1).maybeSingle();
+      if (!owns()) return quietResult();
+      if (current.error || (current.data?.id ?? null) !== owner.shiftId) {
+        notifications.show({ id: 'outbox-shift', color: 'orange', title: 'Отправка отложена',
+          message: 'Не удалось подтвердить текущую смену. Обновите данные и проверьте очередь.' });
+        return quietResult();
+      }
       return sendBatch(options, owner, owns);
     });
   } catch {
@@ -942,7 +954,7 @@ export function retryOutboxItem(id: string): void {
     const owner = workspace;
     if (owner && !isFlushing) void changeQueue(owner, items => items.map(it => it.id !== id ? it : {
       ...it, status: 'pending', serverError: null, serverResponse: null, lastStatusCode: null,
-    })).then(() => { if (owner === workspace) void flushOutbox(); }).catch(storageWarning);
+    })).then(() => { if (owner === workspace) void flushOutbox({ manual: true }); }).catch(storageWarning);
     return;
   }
   ensureLoadedFromStorage();

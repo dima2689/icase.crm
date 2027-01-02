@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Box, Divider, Group, Paper, ScrollArea, Stack, Text, ThemeIcon } from '@mantine/core';
 import { ArrowRightLeft, CheckCircle2, ShoppingBag, Store, Tag } from 'lucide-react';
 import {
+  displayId,
   readCustomerDisplayState,
   subscribeCustomerDisplayState,
   type CustomerDisplayState,
@@ -124,7 +125,9 @@ export function CustomerDisplayPage() {
               Добро пожаловать в {state.storeName || 'iCase'}
             </Text>
             <Text fz={{ base: 'md', sm: 'lg' }} c="dimmed" maw={520}>
-              Здесь отобразятся выбранные товары, скидки, зачёт Trade-In и итоговая сумма к оплате.
+              {displayId
+                ? 'Здесь отобразятся выбранные товары, скидки, зачёт Trade-In и итоговая сумма к оплате.'
+                : 'В кассе нажмите «Открыть экран покупателя», чтобы связать этот экран с нужным чеком.'}
             </Text>
           </Stack>
         </Paper>

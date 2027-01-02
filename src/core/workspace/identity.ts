@@ -6,7 +6,7 @@ import { createStorageSlot } from '../storage/createStorageSlot';
 const terminal = createStorageSlot({
   key: 'icase_terminal_v1',
   version: 1,
-  schema: z.string(),
+  schema: z.string().uuid().or(z.literal('')),
   fallback: '',
 });
 
