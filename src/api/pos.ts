@@ -515,7 +515,7 @@ export async function createPosSale(
   }
 
   const atomic = isFeatureEnabled('enableTransactionalDocuments');
-  const { customerId, deferredCustomer } = atomic
+  const { customerId, deferredCustomer } = atomic || input.preorderCheckout
     ? { customerId: null, deferredCustomer: null }
     : await resolveOrCreateCustomer(input.customerPhone, input.customerName);
   const saleOutboxTitle = `Продажа на сумму ${Math.round(input.total)} ₽`;
@@ -584,6 +584,7 @@ export async function createPosSale(
   const cleanTiImei = input.tradeIn.enabled ? cleanImeiDigits(input.tradeIn.imei) : '';
   const poCtx = input.preorderCheckout ?? null;
   let saleId = '';
+  let preorderWarning: string | undefined;
 
   if (atomic) {
     const index = poCtx ? input.items.findIndex(item =>
@@ -610,24 +611,28 @@ export async function createPosSale(
     if (error) throw mapBackendError(error, 'icase3_checkout');
     saleId = String(data ?? '');
   } else if (poCtx) {
-    // Проверяем актуальный статус предзаказа в БД (на случай авто-резерва при приёмке)
-    let livePo: unknown = null;
-    try {
-      const poRes = await supabase
-        .from('preorders')
-        .select('id,num,status,price,unit_id,product_id,note')
-        .eq('id', poCtx.preorderId)
-        .maybeSingle();
-      livePo = poRes.data ?? null;
-    } catch {
-      livePo = null;
+    const { data: livePo, error: readError } = await supabase.from('preorders')
+      .select('id,point_id,customer_id,status,price,unit_id,product_id,note,sale_id')
+      .eq('id', poCtx.preorderId).maybeSingle();
+    if (readError || !livePo) {
+      throw new Error('Не удалось проверить предзаказ. Обновите данные перед выдачей.');
     }
-
-    const liveStatus = String((livePo as { status?: string } | null)?.status ?? poCtx.dbStatus);
-    const livePoPrice = Number((livePo as { price?: number } | null)?.price ?? poCtx.agreedPrice);
-    const poItemIdx = input.items.findIndex(
-      (it) => !it.isCustom && it.productId === poCtx.productId,
-    );
+    const liveStatus = String(livePo.status);
+    const livePoPrice = Number(livePo.price);
+    const parsedNote = parsePreorderNote(String(livePo.note ?? ''));
+    if (!['waiting', 'arrived'].includes(liveStatus) || livePo.sale_id ||
+        parsedNote.meta.fulfilledSaleId || parsedNote.meta.fulfilledSaleNum ||
+        livePo.point_id !== input.point.id || livePo.customer_id !== poCtx.customerId ||
+        (livePo.product_id ?? '') !== (poCtx.productId || '') ||
+        (livePo.unit_id ?? null) !== (poCtx.unitId || null) ||
+        !Number.isFinite(livePoPrice) || toKopeks(livePoPrice) !== toKopeks(poCtx.agreedPrice)) {
+      throw new Error('Предзаказ изменён или уже закрыт. Проверьте его перед выдачей.');
+    }
+    const poItemIdx = input.items.findIndex(it =>
+      !it.isCustom && it.productId === poCtx.productId && (it.unitId || null) === (poCtx.unitId || null));
+    if (liveStatus === 'arrived' && poItemIdx < 0) {
+      throw new Error('Проверьте товар и серийный номер поступившего предзаказа.');
+    }
 
     if (liveStatus === 'arrived' && poItemIdx >= 0 && !input.tradeIn.enabled) {
       if (input.items.length === 1 && toKopeks(input.items[0]?.discount ?? 0) === 0) {
@@ -692,8 +697,10 @@ export async function createPosSale(
               p_bonus: 0,
             },
           });
-          if (extraErr) throw mapBackendError(extraErr, 'create_pos_sale_once');
-          saleId = String(extraUuid ?? saleId);
+          if (extraErr || !extraUuid) {
+            throw new Error('Предзаказ уже выдан. Допродажа не подтверждена. Сверьте чеки и очередь кассы перед повтором.');
+          }
+          saleId = String(extraUuid);
         }
       }
     } else {
@@ -747,25 +754,24 @@ export async function createPosSale(
       if (error) throw mapBackendError(error, 'create_pos_sale_once');
       saleId = String(saleUuid ?? '');
 
-      // Закрываем предзаказ отметкой о выдаче чеком
-      const rawNoteNow = String((livePo as { note?: string } | null)?.note ?? poCtx.rawNote ?? '');
-      const parsedNote = parsePreorderNote(rawNoteNow);
-      const { data: saleNumRow } = await supabase
-        .from('sales')
-        .select('num')
-        .eq('id', saleId)
-        .maybeSingle();
-      const resolvedNum = String((saleNumRow as { num?: string } | null)?.num ?? saleId.slice(0, 8));
-      const updatedNote = encodePreorderNote(parsedNote.cleanComment, {
-        ...parsedNote.meta,
-        manualReady: undefined,
-        fulfilledSaleId: saleId,
-        fulfilledSaleNum: resolvedNum,
-      });
-      await supabase.rpc('preorder_update', {
-        p_id: poCtx.preorderId,
-        p: { note: updatedNote },
-      });
+      if (!saleId) throw new Error('Сверьте историю продаж. Сервер не подтвердил чек.');
+      // The sale has committed. A failed note update must not invite the cashier to sell it twice.
+      try {
+        const { data: saleNumRow } = await supabase.from('sales').select('num').eq('id', saleId).maybeSingle();
+        const updatedNote = encodePreorderNote(parsedNote.cleanComment, {
+          ...parsedNote.meta,
+          manualReady: undefined,
+          fulfilledSaleId: saleId,
+          fulfilledSaleNum: String(saleNumRow?.num ?? saleId.slice(0, 8)),
+        });
+        const result = await supabase.rpc('preorder_update', {
+          p_id: poCtx.preorderId, p: { note: updatedNote },
+        });
+        if (result.error) throw result.error;
+      } catch {
+        preorderWarning = 'Предзаказ №' + poCtx.preorderNum +
+          ' не удалось отметить выданным. Сверьте документы. Не пробивайте чек повторно.';
+      }
     }
   } else {
     const payload = {
@@ -889,6 +895,7 @@ export async function createPosSale(
   return {
     saleId,
     saleNum,
+    ...(preorderWarning ? { preorderWarning } : {}),
     createdAt,
     storeName: input.point.name,
     storeAddress: input.point.address,

@@ -255,6 +255,7 @@ export const STOCK_STATUS_LABELS: Record<StockStatusKey, { label: string; color:
 };
 
 export interface StockRow {
+  inheritsCatalogPrice?: boolean;
   rowId: string;
   isSerialized: boolean;
   unitId: string | null;
@@ -398,6 +399,7 @@ export interface CreateSaleInput {
 }
 
 export interface CreatedSaleReceipt {
+  preorderWarning?: string;
   saleId: string;
   saleNum: string;
   createdAt: string;

@@ -347,6 +347,7 @@ export async function fetchStockList(staff: StaffProfile): Promise<StockListResp
       categoryName: cat?.name || 'Устройства',
       cost: unitCost,
       price: unitPrice,
+      inheritsCatalogPrice: rawUnit.price == null || rawUnit.price === '',
       oldPrice: prod.old_price != null && Number(prod.old_price) > 0 ? Number(prod.old_price) : null,
       qty: status === 'in_stock' ? 1 : 0,
       note: String(rawUnit.note ?? ''),
@@ -1909,15 +1910,17 @@ export async function batchRepriceStockItems(
     if (error) throw mapBackendError(error, 'icase3_reprice');
     if (data !== plan.length) throw new Error('Сервер не подтвердил пакет. Сверьте цены перед повтором.');
   } else {
+    const inherited = new Set(entries.filter(({ row }) => row.inheritsCatalogPrice).map(({ row }) => row.unitId));
     let confirmed = 0;
     for (const target of plan) {
       try {
-        const response = target.unit_id
-          ? await supabase.from('units').update({ price: target.after }).eq('id', target.unit_id)
-            .eq('product_id', target.product_id).eq('warehouse_id', target.warehouse_id)
-            .eq('status', 'in_stock').select('id').single()
-          : await supabase.from('products').update({ price: target.after }).eq('id', target.product_id)
-            .eq('price', target.before).select('id').single();
+        const update = target.unit_id
+          ? supabase.from('units').update({ price: target.after }).eq('id', target.unit_id)
+            .eq('product_id', target.product_id).eq('warehouse_id', target.warehouse_id).eq('status', 'in_stock')
+          : supabase.from('products').update({ price: target.after }).eq('id', target.product_id);
+        const checked = target.unit_id && inherited.has(target.unit_id)
+          ? update.is('price', null) : update.eq('price', target.before);
+        const response = await checked.select('id').single();
         if (response.error || !response.data?.id) throw new Error('Нет подтверждения позиции');
         confirmed++;
       } catch {

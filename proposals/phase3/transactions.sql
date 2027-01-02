@@ -64,7 +64,17 @@ begin
   end if;
   if jsonb_typeof(items) is distinct from 'array' or jsonb_typeof(payments) is distinct from 'array'
     or exists(select from jsonb_array_elements(payments) x where coalesce(x->>'method','') not in ('cash','card','sbp','transfer')
-      or coalesce((x->>'amount')::numeric,0)<=0 or jsonb_typeof(x->'amount') is distinct from 'number')
+      or coalesce((x->>'amount')::numeric,0)<=0 or jsonb_typeof(x->'amount') is distinct from 'number'
+      or round((x->>'amount')::numeric,2)<>(x->>'amount')::numeric)
+    or jsonb_array_length(items)=0
+    or exists(select from jsonb_array_elements(items) x where
+      jsonb_typeof(x->'price') is distinct from 'number' or (x->>'price')::numeric<>round((x->>'price')::numeric,2)
+      or (x->>'discount')::numeric<>round((x->>'discount')::numeric,2)
+      or coalesce((x->>'qty')::numeric,0)<=0 or (x->>'qty')::numeric<>trunc((x->>'qty')::numeric))
+    or coalesce((p->>'p_tradein_amount')::numeric,0)>coalesce((select sum(
+      (x->>'qty')::numeric*(x->>'price')::numeric-coalesce((x->>'discount')::numeric,0))
+      from jsonb_array_elements(items) x),0)
+    or (p->>'p_tradein_amount')::numeric<>round((p->>'p_tradein_amount')::numeric,2)
     or coalesce((p->>'p_discount')::numeric,0)<>0 then
     raise exception 'Проверьте состав чека и платежи' using errcode='23514';
   end if;
@@ -134,7 +144,7 @@ begin
       and nullif(trim(items->ordered.idx->>'serial'),'') is not null;
   if o.id is not null then
     select num into strict sale_no from sales where id=result_id;
-    delete from cash_ops where ref=sale_no and method='prepaid' and type='sale';
+    delete from cash_ops where ref=sale_no and shift_id is not distinct from p_shift and method='prepaid' and type='sale';
     update preorders set status='done',sale_id=result_id,closed_at=now(),closed_by=auth.uid() where id=o.id;
     update tasks set status='done',done_at=now(),done_by=auth.uid() where auto_key='po-arrived-'||o.num and status='open';
     insert into audit_log(staff_id,action,ref,details) values(auth.uid(),'Предзаказ выдан',o.num,sale_no);
@@ -159,6 +169,10 @@ begin
   if jsonb_typeof(p->'works') is distinct from 'array' or jsonb_typeof(p->'photos') is distinct from 'array'
     or jsonb_array_length(p->'works')>200 or jsonb_array_length(p->'photos')>100 then
     raise exception 'Проверьте работы и фотографии' using errcode='23514';
+  end if;
+  if coalesce((p->>'prepay')::numeric,0)<0 or (p->>'prepay')::numeric<>round((p->>'prepay')::numeric,2)
+    or (coalesce((p->>'prepay')::numeric,0)>0 and coalesce(p->>'prepay_method','cash') not in ('cash','card','sbp','transfer')) then
+    raise exception 'Проверьте аванс и способ оплаты' using errcode='23514';
   end if;
   cid:=icase3_customer(pt,p->'customer','Сервис');
   payload:=(p-'customer'-'works'-'photos'-'warranty_of')||jsonb_build_object('customer_id',cid,'services','[]'::jsonb);
@@ -185,6 +199,9 @@ begin
     end if;
     insert into repair_photos(repair_id,path,kind,created_by) values(rid,path_key,'intake',auth.uid());
   end loop;
+  if rid is distinct from req or repair_paid(rid) is distinct from coalesce((p->>'prepay')::numeric,0) then
+    raise exception 'Аванс или номер заказа не подтверждён' using errcode='23514';
+  end if;
   select jsonb_build_object('id',r.id, 'num',r.num,'master',r.master,'customer_id',cid,'created_at',r.created_at,
     'works',work,'paid',repair_paid(rid),'photos',jsonb_array_length(p->'photos')) into strict reply from repairs r where r.id=rid;
   insert into pos_register_requests(request_id,operator_id,point_id,kind,payload,result)
@@ -205,11 +222,20 @@ begin
   if prior is not null then return prior::uuid; end if;
   perform 1 from repairs where id=p_id and point_id=pt and status not in ('done','cancel') for update;
   if not found then raise exception 'Ремонт изменился или уже закрыт' using errcode='23514'; end if;
-  if jsonb_typeof(p_payments) is distinct from 'array' or p_warranty<0 then
+  if jsonb_typeof(p_payments) is distinct from 'array' or p_warranty<0
+    or p_final is null or p_final<0 or p_final<>round(p_final,2)
+    or exists(select from jsonb_array_elements(p_payments) x where
+      coalesce(x->>'method','') not in ('cash','card','sbp','transfer')
+      or jsonb_typeof(x->'amount') is distinct from 'number'
+      or (x->>'amount')::numeric<>round((x->>'amount')::numeric,2)) then
     raise exception 'Проверьте гарантию и способы оплаты' using errcode='23514';
   end if;
   if p_warranty is not null then perform repair_update(p_id,jsonb_build_object('warranty_days',p_warranty)); end if;
   perform repair_issue(p_id,p_final,p_payments);
+  if not exists(select from repairs where id=p_id and status='done' and final_price=p_final
+    and (p_warranty is null or warranty_days=p_warranty)) or repair_paid(p_id) is distinct from p_final then
+    raise exception 'Выдача и расчёт не подтверждены' using errcode='23514';
+  end if;
   insert into pos_register_requests(request_id,operator_id,point_id,kind,payload,result)
     values(p_request,auth.uid(),pt,'issue',fingerprint,p_id::text);
   return p_id;

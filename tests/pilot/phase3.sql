@@ -18,7 +18,15 @@ insert into stock_movements(product_id,warehouse_id,type,qty,ref)
   values ('bad55000-0000-4000-8000-000000000030','bad55000-0000-4000-8000-000000000020','in',3,'QA');
 set local role authenticated;
 set local request.jwt.claim.sub='bad55000-0000-4000-8000-000000000001';
-do $$
+-- Check real read models for the journal and the device history as a signed-in user.
+select r.id,r.unit_id,r.imei,r.point_id,r.closed_at,r.final_price,r.status from repairs r limit 0;
+select s.id,s.num,s.shift_id,s.tradein_amount,s.total,i.id,i.serial,i.unit_id,i.line_discount,i.warranty_months,
+       ri.id,ri.sale_item_id,ri.qty,ret.id,ret.num,ret.shift_id,ret.sale_id,ret.amount,ret.method,ret.reason,ret.is_defect
+  from sales s join sale_items i on i.sale_id=s.id join return_items ri on ri.sale_item_id=i.id
+  join returns ret on ret.id=ri.return_id limit 0;
+select d.id,d.type,d.status,d.posted_at,l.product_id,l.unit_ids,l.new_units,p.path
+  from stock_docs d join stock_doc_lines l on l.doc_id=d.id join stock_doc_photos p on p.doc_id=d.id limit 0;
+do $
 declare pt uuid:='bad55000-0000-4000-8000-000000000010'; wh uuid:='bad55000-0000-4000-8000-000000000020';
  pid uuid:='bad55000-0000-4000-8000-000000000030'; sn uuid:='bad55000-0000-4000-8000-000000000031';
  cid uuid:='bad55000-0000-4000-8000-000000000040'; sh uuid:=current_shift(pt); uid uuid; po uuid;
@@ -36,6 +44,10 @@ begin
                            jsonb_build_object('product_id',pid,'qty',1,'price',100,'serial','QA-MANUAL'));
   args:=jsonb_build_object('p_wh',wh,'p_items',lines,'p_payments','[{"method":"cash","amount":79.99},{"method":"card","amount":100.01}]'::jsonb,
     'preorder',jsonb_build_object('index',0,'id',po,'product_id',sn,'unit_id',uid,'customer_id',cid,'price',100,'deposit',20));
+  begin
+    perform icase3_checkout(req,pt,sh,jsonb_set(jsonb_set(args,'{p_payments,0,amount}','79.995'),'{p_payments,1,amount}','100.005'));
+    raise exception 'payment fractions below one kopek were accepted';
+  exception when check_violation then null; end;
   begin
     perform icase3_checkout(req,pt,sh,jsonb_set(args,'{preorder,deposit}','10'));
     raise exception 'stale deposit accepted';
@@ -131,6 +143,10 @@ begin
   begin
     perform icase3_checkout(req,pt,sh,jsonb_set(args,'{p_payments,0,amount}','199.99'));
     raise exception 'missing kopek';
+  exception when check_violation then null; end;
+  begin
+    perform icase3_checkout(req,pt,sh,args||'{"p_tradein_amount":201,"p_payments":[]}'::jsonb);
+    raise exception 'trade-in above order total accepted';
   exception when check_violation then null; end;
   assert not exists(select from customers where phone='9011234568');
   assert (select qty=2 from stock where product_id=pid and warehouse_id=wh);

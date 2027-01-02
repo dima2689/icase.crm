@@ -71,3 +71,12 @@ for (const width of [390, 1366]) {
     expect(ctrl.pageErrors).toEqual([]);
   });
 }
+
+test('Ссылка на журнал не открывает историю смен продавцу', async ({ page }) => {
+  const ctrl = await setupMockCrm(page, { role: 'seller' });
+  await gotoCrmRoute(page, '?shift=shift%3A' + ctrl.db.shifts[0].id + '#shifts');
+  await expect(page.getByRole('heading', { name: 'Смены и касса' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'История смен и операций' })).toHaveCount(0);
+  await expect(page.getByText(/Кассовые операции · Смена/)).toHaveCount(0);
+  expect(ctrl.pageErrors).toEqual([]);
+});

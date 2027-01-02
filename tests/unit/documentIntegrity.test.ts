@@ -140,3 +140,26 @@ it('при отказе выдачи с допродажей нет повтор
     preorder: { id: 'po', index: 0, deposit: 20 }, p_items: [{ price: 100 }, { price: 100 }],
   } });
 });
+
+it('касса без пилотного режима проверяет актуальный предзаказ до создания клиента и записи продажи', async () => {
+  setFeatureFlag('enableTransactionalDocuments', false);
+  const input = { point, shiftId: 'sh', requestId, customerPhone: '', customerName: 'QA',
+    items: [{ kind: 'product', name: 'QA', qty: 1, price: 100, discount: 0, productId: 'p', unitId: 'u', imei: '' }],
+    total: 100, tradeIn: { enabled: false }, payments: [{ method: 'cash', amount: 100 }],
+    preorderCheckout: { preorderId: 'po', productId: 'p', unitId: 'u', dbStatus: 'arrived',
+      customerId: 'cid', agreedPrice: 100, depositPaid: 0 } } as CreateSaleInput;
+  const live = { id: 'po', point_id: point.id, customer_id: 'cid', product_id: 'p', unit_id: 'u', price: 100 };
+  const maybeSingle = vi.fn()
+    .mockResolvedValueOnce({ data: null, error: { message: 'offline' } })
+    .mockResolvedValueOnce({ data: { ...live, status: 'done' } })
+    .mockResolvedValueOnce({ data: { ...live, status: 'arrived', price: 101 } })
+    .mockResolvedValueOnce({ data: { ...live, status: 'arrived', unit_id: 'other' } });
+  const from = vi.spyOn(supabase, 'from').mockImplementation((() => {
+    const query = { select: () => query, eq: () => query, maybeSingle };
+    return query;
+  }) as never);
+  const rpc = vi.spyOn(supabase, 'rpc');
+  for (let i = 0; i < 4; i++) await expect(createPosSale(input, staff)).rejects.toThrow(/редзаказ/);
+  expect(from.mock.calls.map(c => c[0])).toEqual(Array(4).fill('preorders'));
+  expect(rpc).not.toHaveBeenCalled();
+});
