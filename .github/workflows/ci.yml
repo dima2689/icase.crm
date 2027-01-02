@@ -10,6 +10,9 @@ concurrency:
 permissions: { contents: read }
 
 jobs:
+  dependencies:
+    uses: ./.github/workflows/dependency-check.yml
+
   visual:
     uses: ./.github/workflows/ui-freeze.yml
 
@@ -197,6 +200,28 @@ jobs:
           npm ci
           npm run build
           (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
+      - name: Предыдущая проверенная версия этапа 6
+        uses: actions/checkout@v4
+        with:
+          ref: eb2b5ca3452f5e0c5235882704ab1838204b0915
+          path: stage7-previous
+          persist-credentials: false
+      - name: Сборка отдельного архива этапа 6 и изоляция поставщиков
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          previous=$(git -C stage7-previous rev-parse HEAD)
+          test "$previous" = "eb2b5ca3452f5e0c5235882704ab1838204b0915"
+          test "$previous" != "$GITHUB_SHA"
+          echo "V1=ci1-${previous::7}" >> "$GITHUB_ENV"
+          echo "V2=ci2-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          (cd stage7-previous && npm ci --ignore-scripts && npm run build)
+          (cd stage7-previous/services/price-monitor && npm ci --ignore-scripts && npm run build && npm prune --omit=dev --ignore-scripts)
+          for dir in . stage7-previous; do
+            printf '%s\n' '{"suppliers":[],"competitors":[]}' > "$dir/services/price-monitor/sources.json"
+          done
+          test -f stage7-previous/services/price-monitor/node_modules/cheerio/package.json
+          test -f services/price-monitor/node_modules/jsdom/package.json
       - name: Источники пакетов временного сервера Ubuntu
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -237,8 +262,7 @@ jobs:
       - name: Выкладка по SSH, как deploy.yml
         run: |
           ssh-keyscan -t ed25519 localhost > ~/.ssh/known_hosts 2>/dev/null
-          V1="ci1-${GITHUB_SHA::7}"; echo "V1=$V1" >> "$GITHUB_ENV"
-          tar -czf "/tmp/$V1.tar.gz" dist db deploy supabase ops services
+          tar -czf "/tmp/$V1.tar.gz" -C stage7-previous dist db deploy supabase ops services
           scp -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes "/tmp/$V1.tar.gz" "deploy@localhost:incoming/$V1.tar.gz"
           tests/ci-run.sh release ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost "sudo /opt/icase/bin/icase-release $V1"
           ! ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost "sudo id" 2>/dev/null || { echo "::error::deploy может больше, чем icase-release"; exit 1; }
@@ -258,7 +282,17 @@ jobs:
       - name: Приёмка этапов 1–5 на отдельном HTTPS-сервере
         run: |
           bash tests/staging/setup.sh
+          node tests/staging/release.mjs before
           ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs before
+      - name: Обновление предыдущей версии до проверяемой сборки
+        run: |
+          tar -czf "/tmp/$V2.tar.gz" dist db deploy supabase ops services
+          scp -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes "/tmp/$V2.tar.gz" "deploy@localhost:incoming/$V2.tar.gz"
+          tests/ci-run.sh release2 ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost "sudo /opt/icase/bin/icase-release $V2"
+          test "$(cat /opt/icase/CURRENT)" = "$V2"
+          tests/ci-run.sh upgraded-health sudo /opt/icase/app/deploy/healthcheck.sh
+          node tests/staging/release.mjs upgrade
+          ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs upgrade
       - name: Ночной бэкап (systemd) → S3
         run: |
           tests/ci-run.sh backup sudo systemctl start icase-backup.service
@@ -273,28 +307,25 @@ jobs:
           API=https://api.icase.localhost ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
       - name: Сверка документов и мобильного интерфейса после восстановления
         run: |
+          node tests/staging/release.mjs restored
           ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs restored
-      - name: Новая версия и откат
+      - name: Возврат на предыдущую сборку по SSH
         run: |
-          V2="ci2-${GITHUB_SHA::7}"
-          tar -czf "/tmp/$V2.tar.gz" dist db deploy supabase ops services
-          scp -i ~/.ssh/id_deploy "/tmp/$V2.tar.gz" "deploy@localhost:incoming/$V2.tar.gz"
-          S="ssh -i $HOME/.ssh/id_deploy deploy@localhost"
-          tests/ci-run.sh release2 $S "sudo /opt/icase/bin/icase-release $V2"
-          [ "$(cat /opt/icase/CURRENT)" = "$V2" ] || { echo "::error::CURRENT≠$V2"; exit 1; }
+          S="ssh -i $HOME/.ssh/id_deploy -o StrictHostKeyChecking=yes deploy@localhost"
           tests/ci-run.sh rollback $S "sudo /opt/icase/bin/icase-release --rollback"
           [ "$(cat /opt/icase/CURRENT)" = "$V1" ] && echo "откат на $V1" || { echo "::error::после отката CURRENT=$(cat /opt/icase/CURRENT)"; exit 1; }
           curl -fsS https://crm.icase.localhost/js/config.js | grep -q "$V1" && echo "CRM снова $V1"
       - name: Проверка документов и рабочего места после отката
         run: |
+          node tests/staging/release.mjs rollback
           ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs rollback
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phase6-staging
+          name: phase7-staging
           path: stage6-results/*.png
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Логи при ошибке
         if: failure()
         run: |

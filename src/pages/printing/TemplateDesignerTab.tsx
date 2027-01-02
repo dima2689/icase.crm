@@ -2337,6 +2337,7 @@ export function TemplateDesignerTab({
               )}
               <div
                 ref={containerRef}
+                data-testid="template-designer"
                 style={{ width: '100%', height: '100%', minHeight: 490 }}
               />
             </Box>

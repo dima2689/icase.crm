@@ -1,5 +1,4 @@
 import { execSync } from 'node:child_process';
-import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
@@ -20,22 +19,6 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify(resolveTestAppVersion()),
-  },
-  resolve: {
-    alias: {
-      '@pdfme/common': path.resolve(
-        process.cwd(),
-        'node_modules/@pdfme/common/dist/esm/src/index.js',
-      ),
-      '@pdfme/generator': path.resolve(
-        process.cwd(),
-        'node_modules/@pdfme/generator/dist/esm/src/index.js',
-      ),
-      '@pdfme/schemas': path.resolve(
-        process.cwd(),
-        'node_modules/@pdfme/schemas/dist/esm/src/index.js',
-      ),
-    },
   },
   test: {
     globals: true,

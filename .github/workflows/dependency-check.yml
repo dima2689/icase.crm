@@ -1,14 +1,13 @@
 name: Check npm dependencies
 on:
-  push:
-    branches: ['codex/phase-7-dependencies-eb2b5ca']
+  workflow_call:
 permissions:
   contents: read
 jobs:
   audit:
-    name: Audit npm packages
+    name: npm audit
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,50 +15,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Review locked packages
+      - name: Полное дерево и зависимости для выпуска
         run: |
           set -euo pipefail
-          node -v
-          npm -v
-          report() {
-            local rc=0
-            npm audit --json "$@" > "$RUNNER_TEMP/report.json" || rc=$?
-            test "$rc" -le 1
-            node - "$RUNNER_TEMP/report.json" <<'NODE'
-          const r = require(process.argv[2])
-          if (r.error || !r.vulnerabilities) throw Error('npm audit failed')
-          console.log('SCOPE',process.cwd().split('/').pop(),JSON.stringify(r.metadata.vulnerabilities))
-          for (const [k,v] of Object.entries(r.vulnerabilities)) {
-            console.log('DEP',k, v.severity, v.range, JSON.stringify(v.fixAvailable),v.via.filter(x=>typeof x==='string').join(','))
-            for (const a of v.via.filter(x=>typeof x==='object')) console.log('ADV',k,a.range,a.url)
-          }
-          NODE
-          }
-          git grep -lE '(@pdfme/|form-render)' -- src tests | sed 's/^/PRINT /'
-          npm view @pdfme/ui@6.1.0 dependencies --json
-          for package in common generator ui schemas; do
-            npm pkg set "dependencies.@pdfme/$package=6.2.8"
+          for dir in . services/price-monitor; do
+            (
+              cd "$dir"
+              echo "Checking $dir"
+              npm ci --ignore-scripts --no-fund
+              npm ls --all > /dev/null
+              npm audit --audit-level=low
+              npm audit --omit=dev --audit-level=low
+            )
           done
-          npm pkg set 'dependencies.@pdfme/pdf-lib=6.2.8'
-          npm install --ignore-scripts --package-lock-only --no-audit --no-fund
-          report
-          npm ci --ignore-scripts --no-fund
-          npm ls --all >/dev/null
-          npm ls react --depth=1 | grep -E 'pdfme|react@19' || :
-          node <<'NODE'
-          const {execFileSync} = require('node:child_process')
-          const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
-          const next=require('./package-lock.json').packages
-          const scope=process.cwd().split('/').pop()
-          console.log('ORDER',scope,JSON.stringify(Object.keys(next)))
-          for(const [k,v] of Object.entries(next)) {
-            if(k && (!v.resolved?.startsWith('https://registry.npmjs.org/') || !v.integrity)) throw Error('Unexpected lock source '+k)
-            if(JSON.stringify(v)!==JSON.stringify(old[k])) console.log('PKG',scope,JSON.stringify([k,v]))
-          }
-          NODE
-          echo "DIFF . $(git hash-object package-lock.json)"
-      - name: Check PDF API
-        run: npm run typecheck
-      - name: Exercise printed output
-        if: always()
-        run: npx --no-install vitest run tests/unit/printDependency.test.ts
+      - name: Проверка Price Monitor после удаления инструментов сборки
+        working-directory: services/price-monitor
+        run: |
+          npm run build
+          npm prune --omit=dev --ignore-scripts
+          npm ls --all --omit=dev
+          node dist/selfTest.js
