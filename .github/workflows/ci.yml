@@ -197,6 +197,17 @@ jobs:
           npm ci
           npm run build
           (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
+      - name: Источники пакетов временного сервера Ubuntu
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The hosted image also ships third-party feeds unrelated to the CRM.
+          # Use its signed Ubuntu sources for this isolated server job only.
+          if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo install -d /etc/apt/icase-ci.sources.d
+            sudo install -m 644 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/icase-ci.sources.d/
+            echo 'Dir::Etc::sourceparts "/etc/apt/icase-ci.sources.d";' | sudo tee /etc/apt/apt.conf.d/99icase-ci
+          fi
+          echo 'Acquire::Retries "3";' | sudo tee -a /etc/apt/apt.conf.d/99icase-ci
       - name: Чистая машина — sshd, ключ deploy, /etc/icase/icase.env
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server >/dev/null && sudo systemctl start ssh
