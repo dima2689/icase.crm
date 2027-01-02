@@ -28,7 +28,7 @@ export async function writeTask(point: string, actor: string, command: TaskWrite
     if (!s.title.trim() || !due || !s.id) throw new Error('Проверьте задачу');
     const { data, error } = await supabase.from('tasks').insert({
       point_id: point, assignee: actor, created_by: actor, title: s.title.trim(),
-      due_date: due, auto_key: autoKey, ref_type: s.source, ref_id: s.id,
+      status: 'open', due_date: due, auto_key: autoKey, ref_type: s.source, ref_id: s.id,
     }).select(fields).single();
     if (error?.code === '23505') throw new Error('Такая задача уже есть. Обновите список.');
     if (!error) {
