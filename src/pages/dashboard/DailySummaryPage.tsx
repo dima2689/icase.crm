@@ -1,4 +1,6 @@
 import { receiptPeriod } from '../../core/money/receiptPeriod';
+import { useFeatureFlag } from '../../core/flags';
+import { OperationsButton } from '../../features/operations/OperationsButton';
 import { usePreorderCheckout } from '../../hooks/usePreorderCheckout';
 import { PreorderUnitScanField } from '../../components/preorders/PreorderUnitScanField';
 import { isOwnerOrAdminUser } from '../../auth/permissions';
@@ -137,6 +139,7 @@ export function DailySummaryPage({
   const { isMobile } = useResponsive();
   const queryClient = useQueryClient();
   const perms = usePermissions(staff);
+  const showOperations = useFeatureFlag('enableOperationsCenter');
   const { config: moduleConfig } = useModuleConfig();
   const summaryCfg = moduleConfig.summary;
   const { locations: visibleStores, config: locConfig, archivedIdsSet } = useVisibleLocations(stores);
@@ -569,6 +572,12 @@ export function DailySummaryPage({
 
           {/* Ряд быстрых операционных кнопок */}
           <Group gap="xs" wrap="wrap">
+            {showOperations && currentStore && visibleStores.some(s => s.id === currentStore.id) && (
+              <OperationsButton staff={staff} store={currentStore} stores={visibleStores} archivedIds={archivedIds}
+                orders={canSeePreorders ? preordersQuery : undefined} repairs={canSeeRepairs ? repairsQuery : undefined}
+                stock={canSeeStock ? stockQuery : undefined} onIssue={handleIssuePreorderClick} onRepair={onOpenRepairOrder}
+                onReceive={perms.canReceiveStock && canSeeStock ? onOpenStockReceive : undefined} />
+            )}
             {perms.canAccessSection('pos') && (
               <Button
                 size="sm"
