@@ -10,6 +10,9 @@ concurrency:
 permissions: { contents: read }
 
 jobs:
+  visual:
+    uses: ./.github/workflows/ui-freeze.yml
+
   lint:
     name: Сборка, типы, Unit-тесты и безопасность
     runs-on: ubuntu-24.04
