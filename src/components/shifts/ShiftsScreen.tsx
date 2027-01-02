@@ -755,7 +755,7 @@ export function ShiftsScreen({
         header: 'Кассовые операции',
         size: 155,
         Cell: ({ row }) => {
-          const opsCount = row.original.manualOps?.length ?? 0;
+          const opsCount = row.original.operations?.length ?? row.original.manualOps?.length ?? 0;
           return (
             <Button
               size="compact-xs"
@@ -1581,7 +1581,7 @@ export function ShiftsScreen({
               <Stack gap="xs">
                 {(shiftsHistoryQuery.data ?? []).slice(0, visibleMobileShiftsCount).map((sh) => {
                   const m = sh.metrics ?? EMPTY_SHIFT_METRICS;
-                  const opsCount = sh.manualOps?.length ?? 0;
+                  const opsCount = sh.operations?.length ?? sh.manualOps?.length ?? 0;
                   return (
                     <Paper
                       key={sh.id}

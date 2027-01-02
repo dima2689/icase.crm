@@ -1,3 +1,5 @@
+import { documentGroups, documentPages } from './documentPages';
+import { deviceSales } from '../core/workspace/deviceHistory';
 import { isFeatureEnabled } from '../core/flags/featureFlags';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { classifyWarehouseZone } from '../hooks/useVisibleLocations';
@@ -481,167 +483,87 @@ export async function fetchImeiHistory(row: StockRow): Promise<ImeiHistoryDetail
     whLookup.set(String(w.id), String(w.name));
   }
 
-  // 1. Документы приёмки и перемещений (stock_docs + stock_doc_lines + stock_doc_photos)
-  if (row.unitId || row.imei) {
-    const docsSettled = await supabase
-      .from('stock_docs')
-      .select('id,num,type,status,wh_from,wh_to,note,created_at,posted_at,stock_doc_lines(product_id,unit_ids,new_units),stock_doc_photos(path)')
-      .eq('status', 'posted')
-      .order('created_at', { ascending: true })
-      .limit(400);
-
-    if (!docsSettled.error && Array.isArray(docsSettled.data)) {
-      for (const doc of docsSettled.data as Array<Record<string, unknown>>) {
-        const lines = (doc.stock_doc_lines as Array<Record<string, unknown>> | null) ?? [];
-        const matched = lines.some((line) => {
-          if (String(line.product_id ?? '') !== row.productId) return false;
-          const unitIds = Array.isArray(line.unit_ids) ? line.unit_ids.map(String) : [];
-          if (row.unitId && unitIds.includes(row.unitId)) return true;
-          const newUnits = Array.isArray(line.new_units)
-            ? (line.new_units as Array<{ imei?: string; serial_no?: string }>)
-            : [];
-          if (row.imei && newUnits.some((u) => u.imei === row.imei)) return true;
-          return false;
-        });
-
-        const docNum = String(doc.num ?? '');
-        const refMatched = Boolean(docNum && (docNum === row.originRef || docNum === row.lastRef));
-
-        if (matched || refMatched) {
-          const docType = String(doc.type ?? '');
-          const ts = String(doc.posted_at || doc.created_at || row.createdAt);
-          const fromName = doc.wh_from ? whLookup.get(String(doc.wh_from)) || 'Склад' : '';
-          const toName = doc.wh_to ? whLookup.get(String(doc.wh_to)) || 'Склад' : '';
-
-          if (docType === 'in') {
-            events.push({
-              id: `doc-in-${String(doc.id)}`,
-              kind: 'receive',
-              title: `Приёмка на склад (${docNum || 'Приход'})`,
-              subtitle: [toName && `Склад: ${toName}`, String(doc.note ?? '').trim()]
-                .filter(Boolean)
-                .join(' · '),
-              timestamp: ts,
-              ref: docNum,
-              badge: 'Приход',
-            });
-            const docPhotos = (doc.stock_doc_photos as Array<{ path?: string }> | null) ?? [];
-            for (const ph of docPhotos) {
-              if (ph.path) storagePaths.add(String(ph.path));
-            }
-          } else if (docType === 'transfer') {
-            events.push({
-              id: `doc-tr-${String(doc.id)}`,
-              kind: 'transfer',
-              title: `Перемещение ${docNum}`,
-              subtitle: `${fromName || 'Отправитель'} → ${toName || 'Получатель'}`,
-              timestamp: ts,
-              ref: docNum,
-              badge: 'Перемещение',
-            });
-          }
+  // Keep RLS in force. A failed source is identified explicitly, never shown as an empty history.
+  let incomplete = false;
+  const read = async (fn: () => Promise<Record<string, unknown>[]>) => {
+    try { return await fn(); }
+    catch { incomplete = true; return []; }
+  };
+  const codes = [...new Set([row.imei, row.imei2, row.serialNo]
+    .map(code => String(code || '').trim()).filter(code => /^[A-Za-z0-9_-]+$/.test(code)))];
+  const filters = (column: string) => [
+    ...(row.unitId ? ['unit_id.eq.' + row.unitId] : []),
+    ...codes.map(code => column + '.eq.' + code),
+  ].join(',');
+  if (row.unitId || codes.length) {
+    const [docs, repairs, lines, orders] = await Promise.all([
+      read(() => documentPages('stock_docs', (from, to) => supabase.from('stock_docs')
+        .select('id,num,type,status,wh_from,wh_to,note,created_at,posted_at,stock_doc_lines!inner(product_id,unit_ids,new_units),stock_doc_photos(path)')
+        .eq('stock_doc_lines.product_id', row.productId).eq('status', 'posted').order('id').range(from, to))),
+      read(() => documentPages('repairs', (from, to) => supabase.from('repairs')
+        .select('id,num,device,problem,diagnosis,status,created_at,closed_at,unit_id,imei')
+        .or(filters('imei')).order('id').range(from, to))),
+      read(() => documentPages('sale_items', (from, to) => supabase.from('sale_items')
+        .select('id,sale_id,price,line_discount,warranty_months,unit_id,serial')
+        .or(filters('serial')).order('id').range(from, to))),
+      row.unitId ? read(() => documentPages('preorders', (from, to) => supabase.from('preorders')
+        .select('id,num,status,arrived_at,created_at,closed_at').eq('unit_id', row.unitId!)
+        .order('id').range(from, to))) : [],
+    ]);
+    for (const doc of docs) {
+      const matched = (Array.isArray(doc.stock_doc_lines) ? doc.stock_doc_lines : []).some(line =>
+        String(line.product_id) === row.productId &&
+        ((row.unitId && Array.isArray(line.unit_ids) && line.unit_ids.map(String).includes(row.unitId)) ||
+        (Array.isArray(line.new_units) && line.new_units.some((u: Record<string, unknown>) =>
+          [u.imei, u.imei2, u.serial_no].some(code => codes.includes(String(code ?? '')))))));
+      const ref = String(doc.num || '');
+      if (!matched && !(ref && (ref === row.originRef || ref === row.lastRef))) continue;
+      const timestamp = String(doc.posted_at || doc.created_at || row.createdAt);
+      const source = whLookup.get(String(doc.wh_from)) || 'Склад';
+      const target = whLookup.get(String(doc.wh_to)) || 'Склад';
+      const note = String(doc.note ?? '').trim();
+      if (doc.type === 'in') {
+        events.push({ id: 'doc-in-' + doc.id, kind: 'receive', title: 'Приёмка на склад (' + ref + ')',
+          subtitle: [target, note].filter(Boolean).join(' · '), timestamp, ref, badge: 'Приход' });
+        for (const ph of Array.isArray(doc.stock_doc_photos) ? doc.stock_doc_photos : []) {
+          if (ph.path) storagePaths.add(String(ph.path));
         }
+      } else if (doc.type === 'transfer') {
+        events.push({ id: 'doc-tr-' + doc.id, kind: 'transfer', title: 'Перемещение ' + ref,
+          subtitle: source + ' → ' + target, timestamp, ref, badge: 'Перемещение' });
+      } else if (doc.type === 'writeoff' || doc.type === 'inventory') {
+        events.push({ id: 'doc-' + doc.id, kind: 'status', title: (doc.type === 'writeoff' ? 'Списание ' : 'Инвентаризация ') + ref,
+          subtitle: [source, note].filter(Boolean).join(' · '), timestamp, ref });
       }
     }
-  }
-
-  // 2. Сервисные обращения / ремонты по unit_id или IMEI (с безопасным fallback)
-  if (row.unitId || row.imei) {
-    const filters = [
-      row.unitId ? `unit_id.eq.${row.unitId}` : '',
-      row.imei ? `imei.eq.${row.imei}` : '',
-    ].filter(Boolean);
-
-    if (filters.length > 0) {
-      const repRes = await supabase
-        .from('repairs')
-        .select('id,num,device,problem,diagnosis,status,created_at,closed_at')
-        .or(filters.join(','))
-        .order('created_at', { ascending: true })
-        .limit(20);
-
-      if (!repRes.error && Array.isArray(repRes.data)) {
-        for (const rep of repRes.data as Array<Record<string, unknown>>) {
-          events.push({
-            id: `repair-${String(rep.id)}`,
-            kind: 'repair',
-            title: `Сервис / Ремонт №${String(rep.num ?? '')}`,
-            subtitle: [String(rep.problem ?? ''), String(rep.diagnosis ?? '')]
-              .filter(Boolean)
-              .join(' · ') || 'Диагностика и обслуживание',
-            timestamp: String(rep.created_at ?? ''),
-            ref: String(rep.num ?? ''),
-            badge: String(rep.status ?? 'Ремонт'),
-          });
-        }
-      }
+    for (const rep of repairs) {
+      if (rep.unit_id && row.unitId && rep.unit_id !== row.unitId) continue;
+      const ref = String(rep.num);
+      events.push({ id: 'repair-' + rep.id, kind: 'repair', title: 'Сервис / Ремонт №' + ref,
+        subtitle: [rep.problem, rep.diagnosis].filter(Boolean).join(' · ') || 'Диагностика и обслуживание',
+        timestamp: String(rep.created_at), ref, badge: 'Приёмка' });
+      if (rep.closed_at) events.push({ id: 'closed-' + rep.id, kind: 'repair',
+        title: rep.status === 'cancel' ? 'Ремонт отменён' : 'Ремонт выдан',
+        subtitle: 'Заказ №' + ref, timestamp: String(rep.closed_at), ref });
     }
-  }
-
-  // 3. Продажа и гарантия (sale_items + sales)
-  if (row.unitId || row.imei) {
-    const saleFilters = [
-      row.unitId ? `unit_id.eq.${row.unitId}` : '',
-      row.imei ? `serial.eq.${row.imei}` : '',
-    ].filter(Boolean);
-
-    if (saleFilters.length > 0) {
-      const saleItemRes = await supabase
-        .from('sale_items')
-        .select('id,sale_id,price,line_discount,warranty_months')
-        .or(saleFilters.join(','))
-        .order('id', { ascending: false })
-        .limit(5);
-
-      if (!saleItemRes.error && Array.isArray(saleItemRes.data) && saleItemRes.data.length > 0) {
-        const latestLine = saleItemRes.data[0] as Record<string, unknown>;
-        const saleId = String(latestLine.sale_id ?? '');
-        if (saleId) {
-          const saleRes = await supabase
-            .from('sales')
-            .select('id,num,total,status,created_at')
-            .eq('id', saleId)
-            .maybeSingle();
-
-          if (!saleRes.error && saleRes.data) {
-            const s = saleRes.data as Record<string, unknown>;
-            const soldAt = String(s.created_at ?? '');
-            const warrantyMonths = Number(latestLine.warranty_months ?? 0);
-            let warrantyUntil: string | null = null;
-            if (warrantyMonths > 0 && soldAt && !Number.isNaN(Date.parse(soldAt))) {
-              const dt = new Date(soldAt);
-              dt.setMonth(dt.getMonth() + warrantyMonths);
-              warrantyUntil = dt.toISOString();
-            }
-
-            const lineNet =
-              Number(latestLine.price ?? row.price) - Number(latestLine.line_discount ?? 0);
-
-            saleInfo = {
-              saleId,
-              saleNum: String(s.num ?? ''),
-              soldAt,
-              price: lineNet,
-              warrantyMonths,
-              warrantyUntil,
-            };
-
-            events.push({
-              id: `sale-${saleId}`,
-              kind: 'sale',
-              title: `Продажа по чеку №${String(s.num ?? '')}`,
-              subtitle:
-                warrantyMonths > 0
-                  ? `Гарантия: ${warrantyMonths} мес.`
-                  : 'Розничная продажа через кассу',
-              timestamp: soldAt,
-              ref: String(s.num ?? ''),
-              badge: 'Продано',
-            });
-          }
-        }
-      }
+    for (const order of orders) {
+      events.push({ id: 'reserve-' + order.id, kind: 'reserve', title: 'Предзаказ №' + order.num,
+        subtitle: 'Устройство закреплено за предзаказом', timestamp: String(order.arrived_at || order.created_at),
+        ref: String(order.num), badge: 'Резерв' });
     }
+    const matched = lines.filter(line => !row.unitId || !line.unit_id || line.unit_id === row.unitId);
+    const [sales, returns] = await Promise.all([
+      read(() => documentGroups(matched.map(line => String(line.sale_id)), ids =>
+        documentPages('sales', (from, to) => supabase.from('sales').select('id,num,status,created_at')
+          .in('id', ids).order('id').range(from, to)))),
+      read(() => documentGroups(matched.map(line => String(line.id)), ids =>
+        documentPages('return_items', (from, to) => supabase.from('return_items')
+          .select('id,sale_item_id,qty,returns(id,num,reason,is_defect,created_at)')
+          .in('sale_item_id', ids).order('id').range(from, to)))),
+    ]);
+    const history = deviceSales(matched, sales, returns);
+    events.push(...history.events);
+    if (!incomplete) saleInfo = history.saleInfo;
   }
 
   // Fallback-событие приёмки, если история документов скрыта правами роли (например, у продавца)
@@ -684,6 +606,7 @@ export async function fetchImeiHistory(row: StockRow): Promise<ImeiHistoryDetail
   return {
     events,
     photoUrls,
+    incomplete,
     saleInfo,
   };
 }
@@ -1288,7 +1211,7 @@ export function useStockList(staff: StaffProfile, options?: { enabled?: boolean 
 
 export function useImeiHistory(row: StockRow | null) {
   return useQuery({
-    queryKey: ['imeiHistory', row?.rowId, row?.status, row?.warehouseId],
+    queryKey: queryKeys.device(row?.rowId, row?.status, row?.warehouseId),
     queryFn: () => fetchImeiHistory(row!),
     enabled: Boolean(row),
     staleTime: 15_000,

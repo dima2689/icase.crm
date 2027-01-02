@@ -102,6 +102,8 @@ interface ImeiHistoryDrawerProps {
 }
 
 function timelineIcon(kind: ImeiTimelineEvent['kind']) {
+  if (kind === 'return') return <ArrowLeftRight size={14} />;
+  if (kind === 'reserve') return <Bookmark size={14} />;
   if (kind === 'receive') return <PackagePlus size={14} />;
   if (kind === 'transfer') return <ArrowLeftRight size={14} />;
   if (kind === 'repair') return <Wrench size={14} />;
@@ -109,6 +111,8 @@ function timelineIcon(kind: ImeiTimelineEvent['kind']) {
 }
 
 function timelineColor(kind: ImeiTimelineEvent['kind']): string {
+  if (kind === 'return') return 'red';
+  if (kind === 'reserve') return 'blue';
   if (kind === 'receive') return 'teal';
   if (kind === 'transfer') return 'blue';
   if (kind === 'repair') return 'orange';
@@ -611,6 +615,9 @@ export function ImeiHistoryDrawer({
                 Жизненный цикл IMEI (Приёмка → Перемещения → Ремонты → Продажа)
               </Text>
 
+              {(historyQuery.isError || historyQuery.data?.incomplete) && (
+                <Text size="xs" c="orange.8">Часть истории недоступна. Сверьте документы перед выдачей.</Text>
+              )}
               {historyQuery.isLoading ? (
                 <Stack gap="sm">
                   <Skeleton height={48} radius="md" />

@@ -1,3 +1,5 @@
+import { repairsInShift, shiftLedger } from '../core/money/shiftLedger';
+import { documentGroups, documentPages } from './documentPages';
 import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
 import { normalizeApiShift } from '../core/api';
@@ -6,7 +8,7 @@ import { getRecordedPosSaleSerialsMap } from '../services/posSerialPromptConfig'
 import { triggerWooSyncInBackground } from './woo';
 import { useMutation, useQuery, useQueryClient, type QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../utils/format';
-import { fetchAllPostgrestRows, mapBackendError, resolveAllowedColumns, safeFetchAllPostgrestRows, supabase } from './client';
+import { mapBackendError, resolveAllowedColumns, supabase } from './client';
 import type {
   CashOperationRecord,
   ReceiptLineItem,
@@ -89,124 +91,19 @@ function mapCashOpRow(
   };
 }
 
-function computeShiftMetricsFromRows(params: {
-  openCash: number;
-  expectedCashRpc: number | null;
-  cashOps: CashOperationRecord[];
-  sales: Array<Record<string, unknown>>;
-  returns: Array<Record<string, unknown>>;
-}): ShiftKpiMetrics {
-  const openCashKopeks = toKopeks(params.openCash);
-
-  let revenueKopeks = 0;
-  let tradeInKopeks = 0;
-  let cashSalesKopeks = 0;
-  let cardSalesKopeks = 0;
-  let sbpSalesKopeks = 0;
-  let hasPaymentRows = false;
-
-  for (const s of params.sales) {
-    revenueKopeks += toKopeks(Number(s.total ?? 0));
-    tradeInKopeks += toKopeks(Number(s.tradein_amount ?? 0));
-    const payments = Array.isArray(s.sale_payments)
-      ? (s.sale_payments as Array<{ method?: string; amount?: number }>)
-      : [];
-    for (const p of payments) {
-      hasPaymentRows = true;
-      const amtK = toKopeks(Number(p.amount ?? 0));
-      const m = String(p.method ?? '');
-      if (m === 'cash') cashSalesKopeks += amtK;
-      else if (m === 'card') cardSalesKopeks += amtK;
-      else if (m === 'sbp' || m === 'transfer') sbpSalesKopeks += amtK;
-    }
-  }
-
-  let cashInKopeks = 0;
-  let cashOutKopeks = 0;
-  let cashOpsCashDeltaKopeks = 0;
-  let cashOpsSaleCashKopeks = 0;
-  let cashOpsSaleCardKopeks = 0;
-  let cashOpsSaleSbpKopeks = 0;
-  let cashOpsRefundKopeks = 0;
-  let cashOpsCashRefundKopeks = 0;
-
-  for (const op of params.cashOps) {
-    const amtK = toKopeks(op.amount);
-    if (op.method === 'cash') {
-      cashOpsCashDeltaKopeks += amtK;
-    }
-    if (op.type === 'cashin' && amtK > 0) {
-      cashInKopeks += amtK;
-    } else if (op.type === 'cashout') {
-      cashOutKopeks += Math.abs(amtK);
-    } else if (op.type === 'sale') {
-      if (op.method === 'cash') cashOpsSaleCashKopeks += Math.max(0, amtK);
-      else if (op.method === 'card') cashOpsSaleCardKopeks += Math.max(0, amtK);
-      else if (op.method === 'sbp' || op.method === 'transfer') {
-        cashOpsSaleSbpKopeks += Math.max(0, amtK);
-      }
-    } else if ((op.type === 'repair' || op.type === 'prepay') && amtK > 0) {
-      revenueKopeks += amtK;
-      if (op.method === 'cash') {
-        cashSalesKopeks += amtK;
-        cashOpsSaleCashKopeks += amtK;
-      } else if (op.method === 'card') {
-        cardSalesKopeks += amtK;
-        cashOpsSaleCardKopeks += amtK;
-      } else if (op.method === 'sbp' || op.method === 'transfer') {
-        sbpSalesKopeks += amtK;
-        cashOpsSaleSbpKopeks += amtK;
-      }
-    } else if (op.type === 'refund') {
-      cashOpsRefundKopeks += Math.abs(amtK);
-      if (op.method === 'cash') cashOpsCashRefundKopeks += Math.abs(amtK);
-    }
-  }
-
-  if (!hasPaymentRows) {
-    cashSalesKopeks = cashOpsSaleCashKopeks;
-    cardSalesKopeks = cashOpsSaleCardKopeks;
-    sbpSalesKopeks = cashOpsSaleSbpKopeks;
-  }
-
-  let refundsKopeks = 0;
-  let cashRefundsKopeks = 0;
-  if (params.returns.length > 0) {
-    for (const r of params.returns) {
-      const rk = toKopeks(Number(r.amount ?? 0));
-      refundsKopeks += rk;
-      if (String(r.method ?? '') === 'cash') {
-        cashRefundsKopeks += rk;
-      }
-    }
-  } else {
-    refundsKopeks = cashOpsRefundKopeks;
-    cashRefundsKopeks = cashOpsCashRefundKopeks;
-  }
-
-  const receiptsCount = params.sales.length;
-  const averageCheckKopeks = receiptsCount > 0 ? Math.round(revenueKopeks / receiptsCount) : 0;
-
-  const localExpectedKopeks = openCashKopeks + cashOpsCashDeltaKopeks;
-  const expectedCashInDrawer =
-    params.expectedCashRpc != null && Number.isFinite(params.expectedCashRpc)
-      ? fromKopeks(toKopeks(params.expectedCashRpc))
-      : fromKopeks(localExpectedKopeks);
-
-  return {
-    receiptsCount,
-    revenueTotal: fromKopeks(revenueKopeks),
-    averageCheck: fromKopeks(averageCheckKopeks),
-    cashSales: fromKopeks(cashSalesKopeks),
-    cardSales: fromKopeks(cardSalesKopeks),
-    sbpSales: fromKopeks(sbpSalesKopeks),
-    cashInTotal: fromKopeks(cashInKopeks),
-    cashOutTotal: fromKopeks(cashOutKopeks),
-    refundsTotal: fromKopeks(refundsKopeks),
-    cashRefundsTotal: fromKopeks(cashRefundsKopeks),
-    tradeInTotal: fromKopeks(tradeInKopeks),
-    expectedCashInDrawer,
-  };
+async function readShiftDocuments(pointId: string, ids: string[], since: string) {
+  return Promise.all([
+    documentPages('cash_ops', (from, to) => supabase.from('cash_ops')
+      .select('id,shift_id,point_id,type,method,amount,ref,note,staff_id,created_at')
+      .in('shift_id', ids).order('id').range(from, to)),
+    documentPages('sales', (from, to) => supabase.from('sales')
+      .select('id,shift_id,total,tradein_amount,status').in('shift_id', ids).order('id').range(from, to)),
+    documentPages('returns', (from, to) => supabase.from('returns')
+      .select('id,shift_id,sale_id,amount,method').in('shift_id', ids).order('id').range(from, to)),
+    documentPages('repairs', (from, to) => supabase.from('repairs')
+      .select('id,point_id,closed_at,final_price,status').eq('point_id', pointId)
+      .eq('status', 'done').gte('closed_at', since).order('id').range(from, to)),
+  ]);
 }
 
 export async function fetchActiveShift(
@@ -231,7 +128,7 @@ export async function fetchActiveShift(
   const shiftId = String(row.id);
   const openCash = Number(row.open_cash ?? 0);
 
-  const [staffMap, expectedRes, cashOpsRes, salesRes, returnsRes] = await Promise.all([
+  const [staffMap, expectedRes, [cashOpsRes, salesRes, returnsRes, issued]] = await Promise.all([
     fetchStaffNameMap(staff),
     supabase
       .rpc('shift_expected_cash', { p_shift: shiftId })
@@ -239,39 +136,13 @@ export async function fetchActiveShift(
         (r) => (!r.error && r.data != null ? Number(r.data) : null),
         () => null,
       ),
-    supabase
-      .from('cash_ops')
-      .select('id,shift_id,point_id,type,method,amount,ref,note,staff_id,created_at')
-      .eq('shift_id', shiftId)
-      .order('created_at', { ascending: false })
-      .limit(500)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('sales')
-      .select('id,num,total,tradein_amount,status,created_at,sale_payments(method,amount)')
-      .eq('shift_id', shiftId)
-      .limit(1000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
-    supabase
-      .from('returns')
-      .select('id,num,amount,method,created_at')
-      .eq('shift_id', shiftId)
-      .limit(500)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+    readShiftDocuments(pointId, [shiftId], String(row.opened_at)),
   ]);
 
   const mappedOps = cashOpsRes.map((op) => mapCashOpRow(op, staffMap));
   const manualOps = mappedOps.filter((op) => op.type === 'cashin' || op.type === 'cashout');
-  const metrics = computeShiftMetricsFromRows({
+  const { metrics, operations } = shiftLedger({
+    issuedRepairs: repairsInShift(issued, row),
     openCash,
     expectedCashRpc: expectedRes,
     cashOps: mappedOps,
@@ -292,6 +163,7 @@ export async function fetchActiveShift(
     openCash,
     expectedCash: metrics.expectedCashInDrawer,
     metrics,
+    operations,
     manualOps,
   });
 }
@@ -316,33 +188,9 @@ export async function fetchShiftsHistory(
 
   const shiftIds = rawShifts.map((s) => String(s.id));
 
-  const [staffMap, opsRes, salesRes, returnsRes] = await Promise.all([
+  const [staffMap, [opsRes, salesRes, returnsRes, issued]] = await Promise.all([
     fetchStaffNameMap(staff),
-    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-      supabase
-        .from('cash_ops')
-        .select('id,shift_id,point_id,type,method,amount,ref,note,staff_id,created_at')
-        .in('shift_id', shiftIds)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-    ),
-    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-      supabase
-        .from('sales')
-        .select('id,shift_id,total,tradein_amount,sale_payments(method,amount)')
-        .in('shift_id', shiftIds)
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-    ),
-    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-      supabase
-        .from('returns')
-        .select('id,shift_id,amount,method')
-        .in('shift_id', shiftIds)
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-    ),
+    readShiftDocuments(pointId, shiftIds, String(rawShifts[rawShifts.length - 1].opened_at)),
   ]);
 
   const opsByShift = new Map<string, CashOperationRecord[]>();
@@ -380,7 +228,8 @@ export async function fetchShiftsHistory(
     const shiftReturns = returnsByShift.get(id) ?? [];
     const storedExpected = row.expected_cash != null ? Number(row.expected_cash) : null;
 
-    const metrics = computeShiftMetricsFromRows({
+    const { metrics, operations } = shiftLedger({
+      issuedRepairs: repairsInShift(issued, row),
       openCash,
       expectedCashRpc: storedExpected,
       cashOps: shiftOps,
@@ -409,6 +258,7 @@ export async function fetchShiftsHistory(
       diff: row.diff != null ? Number(row.diff) : null,
       closeNote: String(row.close_note ?? ''),
       metrics,
+      operations,
       manualOps: shiftOps.filter((op) => op.type === 'cashin' || op.type === 'cashout'),
     });
   });
@@ -570,38 +420,36 @@ export async function fetchReceiptsList(params: {
   const cols = await resolveAllowedColumns();
   const saleItemCols = cols.sale_items || SAFE_SALE_ITEM_COLUMNS;
 
-  let query = supabase
-    .from('sales')
-    .select(
-      'id,num,point_id,warehouse_id,shift_id,customer_id,channel,subtotal,discount,tradein_device,tradein_imei,imei,tradein_amount,total,status,staff_id,created_at',
-    )
-    .order('created_at', { ascending: false })
-    .limit(300);
+  const rawSales = await documentPages('sales', (from, to) => {
+    let query = supabase
+      .from('sales')
+      .select(
+        'id,num,point_id,warehouse_id,shift_id,customer_id,channel,subtotal,discount,tradein_device,tradein_imei,imei,tradein_amount,total,status,staff_id,created_at',
+      )
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
 
-  if (params.period === 'shift' && params.shiftId) {
-    query = query.eq('shift_id', params.shiftId);
-  } else {
-    if (params.cashWhId) {
-      query = query.or(`point_id.eq.${params.pointId},warehouse_id.eq.${params.cashWhId}`);
+    if (params.period === 'shift' && params.shiftId) {
+      query = query.eq('shift_id', params.shiftId);
     } else {
-      query = query.eq('point_id', params.pointId);
+      if (params.cashWhId) {
+        query = query.or(`point_id.eq.${params.pointId},warehouse_id.eq.${params.cashWhId}`);
+      } else {
+        query = query.eq('point_id', params.pointId);
+      }
+
+      if (params.period === 'today') {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        query = query.gte('created_at', startOfToday.toISOString());
+      } else if (params.period === '7d') {
+        const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+        sevenDaysAgo.setHours(0, 0, 0, 0);
+        query = query.gte('created_at', sevenDaysAgo.toISOString());
+      }
     }
-
-    if (params.period === 'today') {
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
-      query = query.gte('created_at', startOfToday.toISOString());
-    } else if (params.period === '7d') {
-      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-      sevenDaysAgo.setHours(0, 0, 0, 0);
-      query = query.gte('created_at', sevenDaysAgo.toISOString());
-    }
-  }
-
-  const { data: salesRows, error: salesErr } = await query;
-  if (salesErr) throw mapBackendError(salesErr, 'sales');
-
-  const rawSales = (salesRows ?? []) as Array<Record<string, unknown>>;
+    return query.range(from, to);
+  });
   if (rawSales.length === 0) return [];
 
   const saleIds = rawSales.map((s) => String(s.id));
@@ -609,63 +457,22 @@ export async function fetchReceiptsList(params: {
     new Set(rawSales.map((s) => (s.customer_id ? String(s.customer_id) : '')).filter(Boolean)),
   );
 
-  const fetchItemsSafe = async () => {
-    try {
-      return await fetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-        supabase
-          .from('sale_items')
-          .select(saleItemCols)
-          .in('sale_id', saleIds)
-          .order('id', { ascending: true })
-          .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-      );
-    } catch {
-      return fetchAllPostgrestRows<Record<string, unknown>>(
-        (from, to) =>
-          supabase
-            .from('sale_items')
-            .select(MINIMAL_SALE_ITEM_COLUMNS)
-            .in('sale_id', saleIds)
-            .order('id', { ascending: true })
-            .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-        { context: 'sale_items' },
-      );
-    }
-  };
-
+  const readItems = (columns: string) => documentGroups(saleIds, ids =>
+    documentPages('sale_items', (from, to) => supabase.from('sale_items')
+      .select(columns).in('sale_id', ids).order('id').range(from, to)));
   const [staffMap, rawItems, rawPayments, rawCustomers, rawReturns] = await Promise.all([
     fetchStaffNameMap(params.staff),
-    fetchItemsSafe(),
-    safeFetchAllPostgrestRows<Record<string, unknown>>((from, to) =>
-      supabase
-        .from('sale_payments')
-        .select('id,sale_id,method,amount')
-        .in('sale_id', saleIds)
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: unknown[] | null; error: unknown }>,
-    ),
-    customerIds.length > 0
-      ? supabase
-          .from('customers')
-          .select('id,name,phone')
-          .in('id', customerIds)
-          .then(
-            (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-            () => [] as Array<Record<string, unknown>>,
-          )
-      : Promise.resolve([] as Array<Record<string, unknown>>),
-    supabase
+    readItems(saleItemCols).catch(() => readItems(MINIMAL_SALE_ITEM_COLUMNS)),
+    documentGroups(saleIds, ids => documentPages('sale_payments', (from, to) =>
+      supabase.from('sale_payments').select('id,sale_id,method,amount')
+        .in('sale_id', ids).order('id').range(from, to))),
+    documentGroups(customerIds, ids => documentPages('customers', (from, to) =>
+      supabase.from('customers').select('id,name,phone').in('id', ids).order('id').range(from, to)))
+      .catch(() => [] as Record<string, unknown>[]),
+    documentGroups(saleIds, ids => documentPages('returns', (from, to) => supabase
       .from('returns')
-      .select(
-        'id,num,sale_id,amount,method,reason,note,is_defect,created_at,return_items(sale_item_id,qty)',
-      )
-      .in('sale_id', saleIds)
-      .order('created_at', { ascending: false })
-      .limit(1000)
-      .then(
-        (r) => (Array.isArray(r.data) ? (r.data as Array<Record<string, unknown>>) : []),
-        () => [] as Array<Record<string, unknown>>,
-      ),
+      .select('id,num,sale_id,amount,method,reason,note,is_defect,created_at,return_items(sale_item_id,qty)')
+      .in('sale_id', ids).order('created_at', { ascending: false }).order('id').range(from, to))),
   ]);
 
   const customerMap = new Map<string, { name: string; phone: string }>();
