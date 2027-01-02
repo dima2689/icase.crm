@@ -20,6 +20,23 @@ async function capture(page: Page, name: string) {
   // Wait for table measurement, lazy PDF designer and chart rendering.
   await page.waitForTimeout(/printing|analytics|summary|receive/.test(name) ? 2500 : 1100);
   await expect(page.locator('body')).not.toContainText(/Invalid Date|\bNaN\b|\bundefined\b|\[object Object\]/);
+  // Pixel comparison tolerates minor raster colour noise. Check exact CSS colours separately.
+  const palette = await page.evaluate(() => {
+    const colours = new Set<string>();
+    for (const element of document.body.querySelectorAll('*')) {
+      if (!element.getClientRects().length) continue;
+      const s = getComputedStyle(element);
+      for (const value of [s.color,s.backgroundColor,s.borderTopColor,s.borderRightColor,
+        s.borderBottomColor,s.borderLeftColor,s.fill,s.stroke,s.boxShadow,s.textShadow]) colours.add(value);
+    }
+    return [...colours].sort();
+  });
+  const paletteFile = '/' + name + '.json';
+  fs.writeFileSync('ui-results/' + pass + paletteFile, JSON.stringify(palette,null,2));
+  if (pass === 'actual') {
+    expect.soft(palette, name + ' CSS colours').toEqual(
+      JSON.parse(fs.readFileSync('ui-results/expected' + paletteFile,'utf8')));
+  }
   const png = name + '.png';
   const options = { animations: 'disabled', caret: 'hide', fullPage: true } as const;
   let image = await page.screenshot(options);
@@ -34,7 +51,7 @@ async function capture(page: Page, name: string) {
   expect(stable, 'Unstable screenshot: ' + name).toBe(2);
   if (pass === 'actual') {
     expect(fs.existsSync('ui-results/expected/' + png)).toBe(true);
-    expect.soft(image).toMatchSnapshot(png, { threshold: 0, maxDiffPixels: 0 });
+    expect.soft(image).toMatchSnapshot(png, { threshold: 0.1, maxDiffPixels: 0 });
   }
 }
 async function start(page: Page, role: string, route: string) {

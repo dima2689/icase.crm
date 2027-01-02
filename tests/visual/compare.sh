@@ -17,3 +17,7 @@ UI_PASS=expected "${pw[@]}"
 export UI_DIST="$PWD/dist"
 UI_PASS=actual "${pw[@]}"
 diff -u <(ls ui-results/expected/*.png | xargs -n1 basename | sort) <(ls ui-results/actual/*.png | xargs -n1 basename | sort)
+# Keep authored styles, theme and icons byte-identical.
+for path in src/styles src/theme.ts public/icons; do
+  diff -qr "$ref/$path" "$path"
+done
