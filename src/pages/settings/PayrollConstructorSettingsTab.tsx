@@ -26,7 +26,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { pushSpaHistoryUrl } from '../../hooks/useUrlEntityId';
+import { openPayrollSheet } from '../../hooks/useUrlEntityId';
 import { useRepairStaffOptions } from '../../api/repairs';
 import type { StaffProfile } from '../../api/types';
 import { isOwnerOrAdminUser } from '../../core/rbac';
@@ -316,15 +316,7 @@ export function PayrollConstructorSettingsTab({ staff }: PayrollConstructorSetti
               size="xs"
               color="blue"
               leftSection={<ExternalLink size={14} />}
-              onClick={() => {
-                try {
-                  window.localStorage.setItem('crm_analytics_active_tab', JSON.stringify('payroll'));
-                } catch {
-                  // ignore storage errors
-                }
-                pushSpaHistoryUrl('/analytics#analytics');
-                window.dispatchEvent(new PopStateEvent('popstate'));
-              }}
+              onClick={openPayrollSheet}
               data-testid="payroll-open-sheet-btn"
             >
               Открыть ведомость зарплат

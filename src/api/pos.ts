@@ -1,3 +1,4 @@
+import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import {
   cleanScannedSerialOrImei,
   recordPosSaleManualSerials,
@@ -948,7 +949,7 @@ export function usePosCatalog(
   allowCost = false,
 ) {
   const queryClient = useQueryClient();
-  const queryKey = ['posCatalog', pointId, cashWhId, allowCost] as const;
+  const queryKey = queryKeys.catalog(pointId, cashWhId, allowCost);
   return useQuery({
     queryKey,
     queryFn: () =>
@@ -965,7 +966,7 @@ export function usePosCatalog(
 export function useCustomerLookup(phone: string) {
   const queryClient = useQueryClient();
   const phoneKey = extractPhone10(phone);
-  const queryKey = ['customerLookup', phoneKey] as const;
+  const queryKey = queryKeys.lookup(phoneKey);
   return useQuery({
     queryKey,
     queryFn: () =>
@@ -992,18 +993,7 @@ export function useCreateSale(staff: StaffProfile) {
         reason: 'pos_sale',
         productIds: soldProductIds,
       });
-      void queryClient.invalidateQueries({ queryKey: ['posCatalog', variables.point.id] });
-      void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-      void queryClient.invalidateQueries({ queryKey: ['stock'] });
-      void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-      void queryClient.invalidateQueries({ queryKey: ['shift'] });
-      void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-      void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-      void queryClient.invalidateQueries({ queryKey: ['receipts'] });
-      void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
-      void queryClient.invalidateQueries({ queryKey: ['preorders'] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
-      void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+      invalidateChange(queryClient, 'sale');
     },
   });
 }

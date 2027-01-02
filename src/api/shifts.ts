@@ -1,3 +1,4 @@
+import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { broadcastTabShiftChanged } from '../utils/tabSyncChannel';
 import { normalizeApiShift } from '../core/api';
 import { invokeIdempotentRpcWithOutbox } from '../services/offlineOutbox';
@@ -974,31 +975,18 @@ export async function refundReceiptAction(input: {
 /* ── Инвалидация кэша TanStack Query ──────────────────────────────────────── */
 
 function invalidateShiftQueries(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: ['shift'] });
-  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-  void queryClient.invalidateQueries({ queryKey: ['receipts'] });
-  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+  invalidateChange(queryClient, 'shift');
 }
 
 function invalidateRefundQueries(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: ['receipts'] });
-  void queryClient.invalidateQueries({ queryKey: ['shift'] });
-  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-  void queryClient.invalidateQueries({ queryKey: ['stock'] });
-  void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-  void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-  void queryClient.invalidateQueries({ queryKey: ['imeiHistory'] });
-  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
-  void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+  invalidateChange(queryClient, 'refund');
 }
 
 /* ── Хуки TanStack Query ──────────────────────────────────────────────────── */
 
 export function useCurrentShift(pointId: string | null, staff?: StaffProfile) {
   return useQuery({
-    queryKey: ['shift', 'current', pointId],
+    queryKey: queryKeys.shift(pointId),
     queryFn: () => fetchActiveShift(pointId!, staff),
     enabled: Boolean(pointId),
     refetchInterval: 45_000,
@@ -1012,7 +1000,7 @@ export function useShiftsHistory(
   enabled = true,
 ) {
   return useQuery({
-    queryKey: ['shifts', 'history', pointId],
+    queryKey: queryKeys.shifts(pointId),
     queryFn: () => fetchShiftsHistory(pointId!, staff, pointName),
     enabled: Boolean(pointId && enabled),
     staleTime: 60_000,
@@ -1080,7 +1068,7 @@ export function useReceiptsList(params: {
   staff: StaffProfile;
 }) {
   return useQuery({
-    queryKey: ['receipts', params.pointId, params.cashWhId, params.period, params.shiftId],
+    queryKey: queryKeys.receipts(params.pointId, params.cashWhId, params.period, params.shiftId),
     queryFn: () =>
       fetchReceiptsList({
         pointId: params.pointId!,

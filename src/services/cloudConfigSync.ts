@@ -1,3 +1,5 @@
+import { notifications } from '@mantine/notifications';
+import { generateUuid } from '../utils/format';
 import {
   isClientSecretAccessBlocked,
   purgeIntegrationSecretsFromLocalStorage,
@@ -183,60 +185,112 @@ export function getCachedCloudServicesMeta(): CloudServicesMetaMap {
   return cachedServicesMeta;
 }
 
-async function flushPendingSlotUpdates(): Promise<void> {
-  const patch = { ...pendingSlotUpdates };
+type JsonMap = Record<string, unknown>;
+let generation = 0;
+let flushing: Promise<void> = Promise.resolve();
+let observed: JsonMap | undefined;
+const queuedBase = new Map<string, unknown>();
+const pending = (key: string) => Object.prototype.hasOwnProperty.call(pendingSlotUpdates, key);
+const asObject = (value: unknown): JsonMap => isPlainRecord(value) ? value : {};
+
+export function resetCloudConfigSession(): void {
+  generation++;
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = null;
   pendingSlotUpdates = {};
-  if (Object.keys(patch).length === 0) return;
+  cachedServicesMeta = {};
+  observed = undefined;
+  queuedBase.clear();
+  flushing = Promise.resolve();
+}
 
-  try {
-    const { data, error } = await supabase
-      .from('settings')
-      .select('fin_config')
-      .eq('id', 1)
-      .maybeSingle();
-    if (error) return;
-
-    const currentFinConfig =
-      data &&
-      typeof (data as { fin_config?: unknown }).fin_config === 'object' &&
-      (data as { fin_config?: unknown }).fin_config !== null
-        ? (data as { fin_config: Record<string, unknown> }).fin_config
-        : {};
-
-    const currentCrmUi =
-      typeof currentFinConfig.crm_ui === 'object' && currentFinConfig.crm_ui !== null
-        ? (currentFinConfig.crm_ui as Record<string, unknown>)
-        : {};
-
-    const nextCrmUi: Record<string, unknown> = {
-      ...currentCrmUi,
-      ...patch,
-    };
-
-    if (patch.services_meta && typeof patch.services_meta === 'object') {
-      const prevMeta =
-        typeof currentCrmUi.services_meta === 'object' && currentCrmUi.services_meta !== null
-          ? (currentCrmUi.services_meta as Record<string, unknown>)
-          : {};
-      nextCrmUi.services_meta = {
-        ...prevMeta,
-        ...(patch.services_meta as Record<string, unknown>),
-      };
-    }
-
-    await supabase
-      .from('settings')
-      .update({
-        fin_config: {
-          ...currentFinConfig,
-          ...nextCrmUi,
-          crm_ui: nextCrmUi,
-        },
-      })
-      .eq('id', 1);
-  } catch {
-    // Тихий fallback для ролей без права w_settings (seller) или при работе офлайн
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
   }
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(k => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k]));
+}
+
+// Независимые поля сливаются. Конкурентное изменение одного поля требует сверки.
+// Массива с неизвестным смыслом не касаемся по индексам.
+export function mergeConfigValue(base: unknown, local: unknown, remote: unknown): unknown {
+  if (sameValue(local, remote) || sameValue(base, remote)) return local;
+  if (sameValue(base, local)) return remote;
+  if ((base === undefined || isPlainRecord(base)) && isPlainRecord(local) && isPlainRecord(remote)) {
+    const before = asObject(base);
+    const merged: JsonMap = {};
+    for (const k of new Set([...Object.keys(before), ...Object.keys(local), ...Object.keys(remote)])) {
+      if (k === '__proto__') continue;
+      const value = k === 'updatedAt' && typeof remote[k] === 'string' && typeof local[k] === 'string'
+        ? [remote[k], local[k]].sort()[1] : mergeConfigValue(before[k], local[k], remote[k]);
+      if (value !== undefined) merged[k] = value;
+    }
+    return merged;
+  }
+  throw new Error('conflicting-setting');
+}
+
+async function savePending(session: number): Promise<void> {
+  const patch = { ...pendingSlotUpdates };
+  const names = Object.keys(patch) as CloudUiConfigSlot[];
+  if (!names.length || generation !== session) return;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const read = await supabase.from('settings').select('fin_config').eq('id', 1).maybeSingle();
+      if (generation !== session) return;
+      if (read.error || !read.data) throw new Error('read');
+      const current = asObject(read.data.fin_config);
+      const ui = asObject(current.crm_ui);
+      const changes: JsonMap = {};
+      for (const name of names) {
+        if (!queuedBase.has(name)) queuedBase.set(name, ui[name]);
+        const before = queuedBase.get(name);
+        const local = name === 'services_meta' ? { ...asObject(before), ...asObject(patch[name]) } : patch[name];
+        changes[name] = mergeConfigValue(before, local, ui[name]);
+      }
+      // Одна условная запись. В URL нет JSON с данными магазина.
+      const revision = generateUuid();
+      const update = supabase.from('settings').update({
+        fin_config: { ...current, ...changes, crm_ui: { ...ui, ...changes }, crm_ui_revision: revision },
+      }).eq('id', 1);
+      const guarded = current.crm_ui_revision == null
+        ? update.is('fin_config->>crm_ui_revision', null)
+        : update.eq('fin_config->>crm_ui_revision', String(current.crm_ui_revision));
+      const write = await guarded.select('id').maybeSingle();
+      if (generation !== session) return;
+      if (write.error) throw new Error('write');
+      if (!write.data) continue;
+      observed = { ...ui, ...changes };
+      for (const name of names) {
+        if (pendingSlotUpdates[name] === patch[name]) {
+          delete pendingSlotUpdates[name];
+          queuedBase.delete(name);
+        } else {
+          queuedBase.set(name, patch[name]);
+        }
+      }
+      return;
+    }
+    throw new Error('conflicting-setting');
+  } catch (error) {
+    if (generation !== session) return;
+    const conflict = error instanceof Error && error.message === 'conflicting-setting';
+    notifications.show({ id: 'cloud-settings-state', color: 'orange', autoClose: false,
+      title: conflict ? 'Настройки изменились в другом окне' : 'Изменения не отправлены',
+      message: conflict
+        ? 'Облачная запись остановлена. Сверьте изменения перед повторным сохранением.'
+        : 'Проверьте подключение и доступ. Изменения ожидают повторной отправки в этом сеансе.',
+    });
+  }
+}
+
+function flushPendingSlotUpdates(): Promise<void> {
+  const session = generation;
+  flushing = flushing.then(() => savePending(session));
+  return flushing;
 }
 
 export async function flushPendingCloudUiSettings(): Promise<void> {
@@ -272,7 +326,9 @@ export function pushCloudUiSetting(slot: CloudUiConfigSlot, payload: unknown): v
       ...(sanitizedPayload as CloudServicesMetaMap),
     };
   }
-  pendingSlotUpdates[slot] = sanitizedPayload;
+  if (observed && !queuedBase.has(slot)) queuedBase.set(slot, observed[slot]);
+  pendingSlotUpdates[slot] = slot === 'services_meta'
+    ? { ...asObject(pendingSlotUpdates[slot]), ...asObject(sanitizedPayload) } : sanitizedPayload;
   if (flushTimer) {
     clearTimeout(flushTimer);
   }
@@ -359,6 +415,7 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
   if (typeof window === 'undefined') return {};
   ensureModuleConfigCloudListener();
 
+  const session = generation;
   const [settingsRes, reservationsRes, serialsRes] = await Promise.all([
     supabase
       .from('settings')
@@ -391,6 +448,7 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
       ),
   ]);
 
+  if (generation !== session) return {};
   let servicesMeta: CloudServicesMetaMap = cachedServicesMeta;
 
   if (settingsRes?.fin_config && typeof settingsRes.fin_config === 'object') {
@@ -400,13 +458,14 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         ? (finObj.crm_ui as Record<string, unknown>)
         : null;
 
+    observed = crmUi ?? {};
     if (crmUi) {
-      if (crmUi.services_meta && typeof crmUi.services_meta === 'object') {
+      if (!pending('services_meta') && crmUi.services_meta && typeof crmUi.services_meta === 'object') {
         servicesMeta = crmUi.services_meta as CloudServicesMetaMap;
         cachedServicesMeta = servicesMeta;
       }
 
-      if (crmUi.module_config && typeof crmUi.module_config === 'object') {
+      if (!pending('module_config') && crmUi.module_config && typeof crmUi.module_config === 'object') {
         try {
           const hadLocalModule = window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY) !== null;
           const remoteModuleCfg = normalizeCrmModuleConfig(crmUi.module_config);
@@ -425,11 +484,12 @@ export async function hydrateSharedStoreConfigFromSupabase(): Promise<CloudServi
         } catch {
           // ignore storage errors
         }
-      } else if (window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY) !== null) {
+      } else if (!pending('module_config') && window.localStorage.getItem(MODULE_CONFIG_STORAGE_KEY) !== null) {
         pushCloudUiSetting('module_config', loadModuleConfig());
       }
 
       for (const [slotKey, meta] of Object.entries(SLOT_TO_LOCAL_KEY_AND_EVENT)) {
+        if (pending(slotKey)) continue;
         const remoteVal = crmUi[slotKey];
         if (remoteVal === undefined || remoteVal === null) {
           const existingLocalRaw = window.localStorage.getItem(meta.storageKey);

@@ -1,3 +1,4 @@
+import { transact } from '../core/workspace/database';
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
 import { supabase } from '../api/client';
@@ -78,6 +79,82 @@ let initializedFromStorage = false;
 let cachedSnapshot: OfflineOutboxSnapshot | null = null;
 const subscribers = new Set<() => void>();
 
+export interface OutboxWorkspace {
+  key: string;
+  employeeId: string;
+  pointId: string;
+  shiftId: string | null;
+  confirmed: boolean;
+}
+
+// undefined — прежний синхронный API для автономных потребителей.
+// После запуска приложения без подтверждённого сотрудника отправка всегда запрещена.
+let workspace: OutboxWorkspace | null | undefined;
+const queueKey = (owner: OutboxWorkspace) => 'outbox:' + owner.key;
+const quietResult = (): FlushOutboxResult => ({
+  sentCount: 0, pausedForAuth: isPausedAuth, newConflictsCount: 0, remainingCount: outboxItems.length,
+});
+
+export function bindOutbox(next: OutboxWorkspace | null): void {
+  workspace = next;
+  initializedFromStorage = true;
+  outboxItems = [];
+  isPausedAuth = false;
+  lastFlushAt = null;
+  emitOutboxChange();
+  if (next) void refreshOutbox(next).then(() => {
+    if (workspace === next && next.confirmed && navigator.onLine && outboxItems.length) {
+      void resumeOutboxAfterAuth();
+    }
+  }).catch(storageWarning);
+}
+
+function storageWarning() {
+  notifications.show({
+    id: 'outbox-disk', color: 'red', autoClose: false, title: 'Отправка приостановлена',
+    message: 'Не удалось подтвердить запись очереди. Не повторяйте продажу до сверки с сервером.',
+  });
+}
+
+function updateSnapshot(owner: OutboxWorkspace, rows: OutboxOperationRecord[]) {
+  if (workspace !== owner) return;
+  outboxItems = rows;
+  isPausedAuth = rows.some(item => item.status === 'paused_auth');
+  emitOutboxChange();
+}
+
+async function refreshOutbox(owner: OutboxWorkspace) {
+  const rows = await transact<OutboxOperationRecord[]>(queueKey(owner));
+  if (rows && !Array.isArray(rows)) throw new Error('Не удалось прочитать очередь');
+  updateSnapshot(owner, rows ?? []);
+}
+
+async function changeQueue(owner: OutboxWorkspace, update: (items: OutboxOperationRecord[]) => OutboxOperationRecord[]) {
+  const rows = await transact<OutboxOperationRecord[]>(queueKey(owner), current => update(current ?? []));
+  if (!rows) throw new Error('Очередь не записана');
+  updateSnapshot(owner, rows);
+  return rows;
+}
+
+export function matchesOutboxWorkspace(args: Record<string, unknown>, owner: OutboxWorkspace) {
+  if (!owner.confirmed) return false;
+  if (args.p_point != null && args.p_point !== owner.pointId) return false;
+  if ('p_shift' in args && (args.p_shift ?? null) !== owner.shiftId) return false;
+  return true;
+}
+
+async function persistRpc(owner: OutboxWorkspace, input: Parameters<typeof enqueueOutboxOperation>[0]) {
+  const record = makeOutboxRecord(input, false);
+  try {
+    const rows = await changeQueue(owner, items =>
+      items.some(row => row.idempotencyKey === record.idempotencyKey) ? items : [...items, record]);
+    return rows.find(row => row.idempotencyKey === record.idempotencyKey)!;
+  } catch {
+    storageWarning();
+    throw new Error('Нет подтверждения записи операции. Сверьте результат на сервере перед повтором.');
+  }
+}
+
 function normalizeOutboxRecord(raw: unknown): OutboxOperationRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
@@ -157,6 +234,7 @@ function ensureLoadedFromStorage(): void {
 }
 
 function persistOutboxToStorage(): void {
+  if (workspace !== undefined) return;
   if (typeof window === 'undefined') return;
   try {
     if (outboxItems.length === 0) {
@@ -168,7 +246,7 @@ function persistOutboxToStorage(): void {
       );
     }
   } catch {
-    // Ошибки переполнения localStorage перехватываются без падения очереди в памяти
+    throw new Error('Не удалось записать очередь на устройстве');
   }
 }
 
@@ -290,6 +368,7 @@ async function resolveDeferredCustomerOnline(
 
 // Стандартный универсальный исполнитель RPC-вызовов Supabase
 registerOutboxExecutor('supabase_rpc', async (item) => {
+  const initialWorkspace = workspace;
   const fnName = String(item.payload.rpcName ?? '').trim();
   const baseArgs =
     item.payload.args && typeof item.payload.args === 'object'
@@ -319,6 +398,7 @@ registerOutboxExecutor('supabase_rpc', async (item) => {
     }
   }
 
+  if (workspace !== initialWorkspace) throw { status: 401, message: 'Сеанс изменился' };
   const { data, error } = await supabase.rpc(fnName, baseArgs);
   if (error) {
     throw error;
@@ -412,25 +492,19 @@ export function classifyOutboxServerError(error: unknown): ClassifiedOutboxError
   };
 }
 
-export function enqueueOutboxOperation(input: {
+interface EnqueueInput {
   id?: string;
   idempotencyKey?: string;
   kind: string;
   title: string;
   payload: Record<string, unknown>;
-}): OutboxOperationRecord {
-  ensureLoadedFromStorage();
+}
+
+function makeOutboxRecord(input: EnqueueInput, paused: boolean): OutboxOperationRecord {
   const now = new Date().toISOString();
   const resolvedId = input.id?.trim() || generateUuid();
   const resolvedIdempotencyKey = input.idempotencyKey?.trim() || generateUuid();
-
-  // Дедупликация при повторной постановке той же операции в очередь
-  const existing = outboxItems.find((it) => it.idempotencyKey === resolvedIdempotencyKey);
-  if (existing) {
-    return existing;
-  }
-
-  const record: OutboxOperationRecord = {
+  return {
     id: resolvedId,
     idempotencyKey: resolvedIdempotencyKey,
     kind: input.kind.trim(),
@@ -442,7 +516,7 @@ export function enqueueOutboxOperation(input: {
           ? input.payload.idempotencyKey.trim()
           : resolvedIdempotencyKey,
     },
-    status: isPausedAuth ? 'paused_auth' : 'pending',
+    status: paused ? 'paused_auth' : 'pending',
     attempts: 0,
     createdAt: now,
     updatedAt: now,
@@ -450,8 +524,18 @@ export function enqueueOutboxOperation(input: {
     serverError: null,
     serverResponse: null,
   };
-  outboxItems = [...outboxItems, record];
-  persistOutboxToStorage();
+}
+
+export function enqueueOutboxOperation(input: EnqueueInput): OutboxOperationRecord {
+  if (workspace !== undefined) throw new Error('Требуется подтверждение записи в рабочую очередь');
+  ensureLoadedFromStorage();
+  const record = makeOutboxRecord(input, isPausedAuth);
+  const existing = outboxItems.find(it => it.idempotencyKey === record.idempotencyKey);
+  if (existing) return existing;
+  const previous = outboxItems;
+  outboxItems = [...previous, record];
+  try { persistOutboxToStorage(); }
+  catch (error) { outboxItems = previous; throw error; }
   emitOutboxChange();
   return record;
 }
@@ -468,8 +552,10 @@ export async function invokeIdempotentRpcWithOutbox<T = unknown>(params: {
   title: string;
   deferredCustomer?: OutboxDeferredCustomer | null;
 }): Promise<{ data: T | null; error: unknown }> {
-  const buildQueueRecord = (): OutboxOperationRecord =>
-    enqueueOutboxOperation({
+  // Фиксируем владельца ДО сети. При выходе запись попадёт только в его раздел.
+  const owner = workspace;
+  const buildQueueRecord = async (): Promise<OutboxOperationRecord> => {
+    const input = {
       idempotencyKey: params.requestId,
       kind: 'supabase_rpc',
       title: params.title,
@@ -478,12 +564,15 @@ export async function invokeIdempotentRpcWithOutbox<T = unknown>(params: {
         args: params.args,
         ...(params.deferredCustomer ? { deferredCustomer: params.deferredCustomer } : {}),
       },
-    });
+    };
+    if (owner === null) throw new Error('Нет активного рабочего места. Сверьте результат операции.');
+    return owner ? persistRpc(owner, input) : enqueueOutboxOperation(input);
+  };
 
   try {
     const res = await supabase.rpc(params.rpcName, params.args);
     if (res.error && classifyOutboxServerError(res.error).category === 'network') {
-      const record = buildQueueRecord();
+      const record = await buildQueueRecord();
       throw new OfflineQueuedOperationError(record);
     }
     return { data: (res.data as T | null) ?? null, error: res.error };
@@ -492,7 +581,7 @@ export async function invokeIdempotentRpcWithOutbox<T = unknown>(params: {
       throw err;
     }
     if (classifyOutboxServerError(err).category === 'network') {
-      const record = buildQueueRecord();
+      const record = await buildQueueRecord();
       throw new OfflineQueuedOperationError(record);
     }
     throw err;
@@ -518,9 +607,41 @@ export interface FlushOutboxResult {
  * - `401` / `403`: НЕ помечает запись `failed` и НЕ удаляет — ставит очередь на паузу (`paused_auth`);
  * - `409` / `400`: переводит запись в `conflict`, сохраняет ответ сервера и отображает предупреждение.
  */
-export async function flushOutbox(
-  options?: FlushOutboxOptions,
+export async function flushOutbox(options?: FlushOutboxOptions): Promise<FlushOutboxResult> {
+  const owner = workspace;
+  if (owner === undefined) return sendBatch(options, owner);
+  if (!owner?.confirmed || isFlushing || !navigator.onLine) return quietResult();
+  if (!navigator.locks?.request) {
+    notifications.show({ id: 'outbox-lock', color: 'orange', title: 'Очередь сохранена',
+      message: 'Для безопасной отправки откройте CRM в браузере с поддержкой Web Locks через HTTPS.' });
+    return quietResult();
+  }
+  try {
+    return await navigator.locks.request(queueKey(owner), async () => {
+      if (workspace !== owner) return quietResult();
+      await refreshOutbox(owner);
+      if (workspace !== owner) return quietResult();
+      const session = await supabase.auth.getSession();
+      if (workspace !== owner || session.data.session?.user.id !== owner.employeeId) return quietResult();
+      return sendBatch(options, owner);
+    });
+  } catch {
+    storageWarning();
+    return quietResult();
+  }
+}
+
+async function sendBatch(
+  options: FlushOutboxOptions | undefined, owner: OutboxWorkspace | undefined,
 ): Promise<FlushOutboxResult> {
+  // Удаляем или заменяем только обработанную запись, не затирая поступления из других вкладок.
+  const commit = async (targetId: string) => {
+    if (!owner) { persistOutboxToStorage(); return; }
+    const updated = outboxItems.find(item => item.id === targetId);
+    await changeQueue(owner, rows => updated
+      ? rows.map(item => item.id === targetId ? updated : item)
+      : rows.filter(item => item.id !== targetId));
+  };
   ensureLoadedFromStorage();
   if (isFlushing) {
     return {
@@ -553,15 +674,22 @@ export async function flushOutbox(
 
   try {
     for (const targetId of actionableIds) {
+      if (workspace !== owner) break;
       const idx = outboxItems.findIndex((it) => it.id === targetId);
       if (idx < 0) continue;
       const current = outboxItems[idx];
+      if (owner && !matchesOutboxWorkspace((current.payload.args ?? {}) as Record<string, unknown>, owner)) {
+        outboxItems[idx] = { ...current, status: 'conflict', serverError: 'Точка или смена изменилась. Сверьте операцию.' };
+        newConflictsCount++;
+        await commit(targetId);
+        continue;
+      }
 
       // Если эта операция уже успешно проведена и зафиксирована в реестре последних 200 operationId —
       // тихо снимаем запись из очереди без повторной отправки на сервер!
       if (isOperationCompleted(current.idempotencyKey)) {
         outboxItems = outboxItems.filter((it) => it.id !== targetId);
-        persistOutboxToStorage();
+        await commit(targetId);
         emitOutboxChange();
         continue;
       }
@@ -583,17 +711,22 @@ export async function flushOutbox(
       try {
         const result = await withScopedIdempotencyKey(
           outboxItems[idx].idempotencyKey,
-          () => executor(outboxItems[idx]),
+          () => {
+            if (workspace !== owner) throw new Error('Сеанс изменился');
+            return executor(current);
+          },
         );
-        markOperationCompleted(outboxItems[idx].idempotencyKey, {
+        if (workspace !== owner) break;
+        markOperationCompleted(current.idempotencyKey, {
           kind: current.kind,
           result,
         });
         outboxItems = outboxItems.filter((it) => it.id !== targetId);
         sentCount += 1;
-        persistOutboxToStorage();
+        await commit(targetId);
         emitOutboxChange();
       } catch (err) {
+        if (workspace !== owner) break;
         const classified = classifyOutboxServerError(err);
         const now = new Date().toISOString();
 
@@ -612,7 +745,7 @@ export async function flushOutbox(
                 }
               : it,
           );
-          persistOutboxToStorage();
+          await commit(targetId);
           emitOutboxChange();
 
           if (!options?.silentNotifications) {
@@ -642,7 +775,7 @@ export async function flushOutbox(
                 }
               : it,
           );
-          persistOutboxToStorage();
+          await commit(targetId);
           emitOutboxChange();
 
           if (!options?.silentNotifications) {
@@ -664,7 +797,7 @@ export async function flushOutbox(
               ? { ...it, status: 'pending', updatedAt: now }
               : it,
           );
-          persistOutboxToStorage();
+          await commit(targetId);
           emitOutboxChange();
           break;
         }
@@ -681,7 +814,7 @@ export async function flushOutbox(
               }
             : it,
         );
-        persistOutboxToStorage();
+        await commit(targetId);
         emitOutboxChange();
       }
     }
@@ -716,6 +849,15 @@ export async function resumeOutboxAfterAuth(
   options?: FlushOutboxOptions,
 ): Promise<FlushOutboxResult> {
   ensureLoadedFromStorage();
+  if (workspace !== undefined) {
+    if (!workspace) return quietResult();
+    const owner = workspace;
+    try {
+      await changeQueue(owner, rows => rows.map(item => item.status === 'paused_auth'
+        ? { ...item, status: 'pending', updatedAt: new Date().toISOString() } : item));
+    } catch { storageWarning(); return quietResult(); }
+    return workspace === owner ? flushOutbox(options) : quietResult();
+  }
   const hasPausedOrPending = outboxItems.some(
     (it) => it.status === 'paused_auth' || it.status === 'pending',
   );
@@ -743,6 +885,10 @@ export async function resumeOutboxAfterAuth(
 }
 
 export function dismissOutboxItem(id: string): void {
+  if (workspace !== undefined) {
+    if (workspace && !isFlushing) void changeQueue(workspace, items => items.filter(it => it.id !== id)).catch(storageWarning);
+    return;
+  }
   ensureLoadedFromStorage();
   outboxItems = outboxItems.filter((it) => it.id !== id);
   if (!outboxItems.some((it) => it.status === 'paused_auth')) {
@@ -753,6 +899,13 @@ export function dismissOutboxItem(id: string): void {
 }
 
 export function retryOutboxItem(id: string): void {
+  if (workspace !== undefined) {
+    const owner = workspace;
+    if (owner && !isFlushing) void changeQueue(owner, items => items.map(it => it.id !== id ? it : {
+      ...it, status: 'pending', serverError: null, serverResponse: null, lastStatusCode: null,
+    })).then(() => { if (owner === workspace) void flushOutbox(); }).catch(storageWarning);
+    return;
+  }
   ensureLoadedFromStorage();
   const now = new Date().toISOString();
   outboxItems = outboxItems.map((it) =>

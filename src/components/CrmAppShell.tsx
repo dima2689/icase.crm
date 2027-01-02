@@ -1,3 +1,4 @@
+import { WorkspaceProvider } from '../core/workspace/Workspace';
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useQueryClient } from '@tanstack/react-query';
@@ -933,12 +934,19 @@ export function CrmAppShell({
               </Group>
             </Alert>
           )}
-          {children({
-            currentStore,
-            currentShift: shiftQuery.data ?? null,
-            isShiftLoading: shiftQuery.isLoading,
-            onRequestOpenShift: showOpenShiftModal,
-          })}
+          <WorkspaceProvider
+            staff={staff}
+            store={currentStore}
+            shiftId={shiftQuery.data?.id ?? null}
+            confirmed={shiftQuery.isSuccess && !shiftQuery.isPlaceholderData}
+          >
+            {children({
+              currentStore,
+              currentShift: shiftQuery.data ?? null,
+              isShiftLoading: shiftQuery.isLoading,
+              onRequestOpenShift: showOpenShiftModal,
+            })}
+          </WorkspaceProvider>
         </AppShell.Main>
       </AppShell>
 

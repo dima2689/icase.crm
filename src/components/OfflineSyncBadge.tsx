@@ -1,3 +1,4 @@
+import { useRealtimeStatus } from '../hooks/useSupabaseRealtimeSync';
 import { useState } from 'react';
 import {
   ActionIcon,
@@ -55,6 +56,13 @@ function formatServerResponsePreview(raw: unknown): string {
 export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps) {
   const { isMobile } = useResponsive();
   const { online: isOnline } = useCrmNetworkStatus();
+  const realtime = useRealtimeStatus();
+  const liveHint = {
+    idle: 'Живые обновления отключены',
+    connecting: 'Подключение к живым обновлениям',
+    connected: 'Живые обновления подключены',
+    disconnected: 'Связь с живыми обновлениями потеряна. При возврате в окно данные обновятся.',
+  }[realtime];
   const queryClient = useQueryClient();
   const outbox = useOfflineOutboxState();
   const [detailsOpened, setDetailsOpened] = useState(false);
@@ -144,6 +152,8 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             component="span"
             visibleFrom="sm"
             data-testid="crm-online-status-badge"
+            data-realtime={realtime}
+            title={liveHint}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -213,6 +223,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
         }
       >
         <Stack gap="sm">
+          <Text size="xs" c="dimmed">{liveHint}</Text>
           {hasPausedAuth && (
             <Alert color="orange" variant="light" icon={<KeyRound size={16} />}>
               <Text size="xs" fw={600}>

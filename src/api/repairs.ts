@@ -1,3 +1,4 @@
+import { queryKeys, invalidateChange } from '../core/workspace/queryKeys';
 import { withOfflineQueryFallback } from '../utils/offlineCache';
 import { normalizeApiRepair } from '../core/api';
 import { useEffect } from 'react';
@@ -1788,28 +1789,18 @@ export async function completeRepairAction(input: {
 /* ── Инвалидация кэшей TanStack Query ─────────────────────────────────────── */
 
 function invalidateRepairsAndStock(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: ['repairs'] });
-  void queryClient.invalidateQueries({ queryKey: ['serviceParts'] });
-  void queryClient.invalidateQueries({ queryKey: ['stock'] });
-  void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-  void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
+  invalidateChange(queryClient, 'repairStock');
 }
 
 function invalidateRepairsAndShift(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: ['repairs'] });
-  void queryClient.invalidateQueries({ queryKey: ['shift'] });
-  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-  void queryClient.invalidateQueries({ queryKey: ['receipts'] });
-  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
-  void queryClient.invalidateQueries({ queryKey: ['warranty-lookup'] });
+  invalidateChange(queryClient, 'repairPayment');
 }
 
 /* ── Хуки TanStack Query ──────────────────────────────────────────────────── */
 
 export function useRepairsList(pointId: string | null, points: StorePoint[], enabled = true) {
   return useQuery({
-    queryKey: ['repairs', 'list', pointId],
+    queryKey: queryKeys.repairs(pointId),
     queryFn: () => fetchRepairsList({ pointId, points }),
     enabled,
     staleTime: 30_000,
@@ -1819,7 +1810,7 @@ export function useRepairsList(pointId: string | null, points: StorePoint[], ena
 
 export function useRepairDetails(repairId: string | null, points: StorePoint[]) {
   return useQuery({
-    queryKey: ['repairs', 'detail', repairId],
+    queryKey: queryKeys.repair(repairId),
     queryFn: () => fetchRepairDetails(repairId!, points),
     enabled: Boolean(repairId),
     staleTime: 5_000,

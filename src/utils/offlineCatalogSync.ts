@@ -1,3 +1,4 @@
+import { queryKeys } from '../core/workspace/queryKeys';
 import { useEffect, useState } from 'react';
 import { useNetwork } from '@mantine/hooks';
 import type { QueryClient } from '@tanstack/react-query';
@@ -97,7 +98,7 @@ export async function warmAndRefreshOfflineCatalogs(params: {
   if (currentStore?.id && currentStore.cashWh) {
     tasks.push(
       queryClient.fetchQuery({
-        queryKey: ['posCatalog', currentStore.id, currentStore.cashWh, allowCost] as const,
+        queryKey: queryKeys.catalog(currentStore.id, currentStore.cashWh, allowCost),
         queryFn: () =>
           fetchPointCatalogAndStock(currentStore.id, currentStore.cashWh, allowCost),
         staleTime: 0,
@@ -108,7 +109,7 @@ export async function warmAndRefreshOfflineCatalogs(params: {
   if (checkSectionAccessForStaff(staff, 'stock')) {
     tasks.push(
       queryClient.fetchQuery({
-        queryKey: ['stockList', staff.id, normalizeUserRole(staff) ?? 'seller', allowCost] as const,
+        queryKey: queryKeys.stock(staff.id, normalizeUserRole(staff) ?? 'seller', allowCost),
         queryFn: () => fetchStockList(staff),
         staleTime: 0,
       }),
@@ -118,7 +119,7 @@ export async function warmAndRefreshOfflineCatalogs(params: {
   if (checkSectionAccessForStaff(staff, 'clients')) {
     tasks.push(
       queryClient.fetchQuery({
-        queryKey: ['clients', 'list'] as const,
+        queryKey: queryKeys.clients(),
         queryFn: fetchClientsList,
         staleTime: 0,
       }),
