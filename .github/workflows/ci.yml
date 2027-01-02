@@ -197,6 +197,17 @@ jobs:
           npm ci
           npm run build
           (cd services/price-monitor && npm ci && npm run build && npm prune --omit=dev)
+      - name: Источники пакетов временного сервера Ubuntu
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The hosted image also ships third-party feeds unrelated to the CRM.
+          # Use its signed Ubuntu sources for this isolated server job only.
+          if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo install -d /etc/apt/icase-ci.sources.d
+            sudo install -m 644 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/icase-ci.sources.d/
+            echo 'Dir::Etc::sourceparts "/etc/apt/icase-ci.sources.d";' | sudo tee /etc/apt/apt.conf.d/99icase-ci
+          fi
+          echo 'Acquire::Retries "3";' | sudo tee -a /etc/apt/apt.conf.d/99icase-ci
       - name: Чистая машина — sshd, ключ deploy, /etc/icase/icase.env
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server >/dev/null && sudo systemctl start ssh
@@ -244,6 +255,10 @@ jobs:
         run: |
           tests/ci-run.sh owner sudo env OWNER_PASSWORD="$OWNER_PASSWORD" /opt/icase/app/deploy/create-owner.sh "$OWNER_EMAIL" "Владелец CI"
           API=https://api.icase.localhost ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke tests/smoke.sh
+      - name: Приёмка этапов 1–5 на отдельном HTTPS-сервере
+        run: |
+          bash tests/staging/setup.sh
+          ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs before
       - name: Ночной бэкап (systemd) → S3
         run: |
           tests/ci-run.sh backup sudo systemctl start icase-backup.service
@@ -256,6 +271,9 @@ jobs:
           tests/ci-run.sh restore sudo /opt/icase/app/deploy/restore.sh "s3:$S3F" --fresh --yes
           tests/ci-run.sh health2 sudo /opt/icase/app/deploy/healthcheck.sh
           API=https://api.icase.localhost ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) EMAIL=$OWNER_EMAIL PASS=$OWNER_PASSWORD tests/ci-run.sh smoke2 tests/smoke.sh
+      - name: Сверка документов и мобильного интерфейса после восстановления
+        run: |
+          ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs restored
       - name: Новая версия и откат
         run: |
           V2="ci2-${GITHUB_SHA::7}"
@@ -267,6 +285,16 @@ jobs:
           tests/ci-run.sh rollback $S "sudo /opt/icase/bin/icase-release --rollback"
           [ "$(cat /opt/icase/CURRENT)" = "$V1" ] && echo "откат на $V1" || { echo "::error::после отката CURRENT=$(cat /opt/icase/CURRENT)"; exit 1; }
           curl -fsS https://crm.icase.localhost/js/config.js | grep -q "$V1" && echo "CRM снова $V1"
+      - name: Проверка документов и рабочего места после отката
+        run: |
+          ANON=$(sudo grep -m1 '^ANON_KEY=' /opt/icase/supabase/.env | cut -d= -f2-) node tests/staging/acceptance.mjs rollback
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase6-staging
+          path: stage6-results/*.png
+          retention-days: 14
+          if-no-files-found: warn
       - name: Логи при ошибке
         if: failure()
         run: |

@@ -283,13 +283,14 @@ function mergeInitialAndFetchedPoints(
  * с наложенными `overrides`, статусом архива и признаком `isDefault`.
  * Используется на экране Настроек («Точки и склады»).
  */
-export function useAllLocations(initialStores?: StorePoint[]) {
+export function useAllLocations(initialStores?: StorePoint[], enabled = true) {
   const queryClient = useQueryClient();
   const { config, updateConfig } = useLocationsConfig();
 
   const allQueryKey = ['stores', 'all'] as const;
   const query = useQuery({
     queryKey: allQueryKey,
+    enabled,
     queryFn: () =>
       withOfflineQueryFallback(queryClient, allQueryKey, async () => {
         try {
@@ -372,8 +373,8 @@ export function useAllLocations(initialStores?: StorePoint[]) {
  * Защищает CRM от пустого списка: если в localStorage по ошибке скрыли вообще все точки,
  * автоматически оставляет доступной первую активную точку БД.
  */
-export function useVisibleLocations(initialStores?: StorePoint[]) {
-  const all = useAllLocations(initialStores);
+export function useVisibleLocations(initialStores?: StorePoint[], enabled = true) {
+  const all = useAllLocations(initialStores, enabled);
 
   const visibleLocations = useMemo<VisibleLocationPoint[]>(() => {
     const active = all.locations.filter((loc) => !loc.isArchived);

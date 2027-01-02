@@ -70,6 +70,8 @@ export function TaskList({ state, openRepair }: {
   const [closed, setClosed] = useState(false);
   const [confirm, setConfirm] = useState('');
   const { tasks, form, today, save, blocked, query, mutation } = state;
+  // Subscribe to validity on the first render, even while the initial list request blocks submission.
+  const { isValid } = form.formState;
   const visible = tasks.filter(t => (t.status !== 'open') === closed);
   return (
     <Stack gap="sm">
@@ -80,7 +82,7 @@ export function TaskList({ state, openRepair }: {
           <TextInput label="Поручение" {...form.register('title')} maxLength={160} disabled={mutation.isPending}
             style={{ flex: '1 1 190px', minWidth: 0 }} />
           <TextInput type="date" label="Срок" {...form.register('due')} disabled={mutation.isPending} />
-          <Button type="submit" disabled={blocked || !form.formState.isValid}>Добавить задачу</Button>
+          <Button type="submit" disabled={blocked || !isValid}>Добавить задачу</Button>
         </Group>
       </form>
       <Checkbox label="Показать закрытые" checked={closed} onChange={e => setClosed(e.currentTarget.checked)} />

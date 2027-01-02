@@ -174,7 +174,7 @@ export function useWorkspaceSession(applyGuardedRoute: ApplyGuardedRoute, resetH
     };
   }, [hydrateSession, endSession]);
 
-  const visibleLocationsState = useVisibleLocations(initialStores);
+  const visibleLocationsState = useVisibleLocations(initialStores, Boolean(staff));
   const boundPoint = staff && evaluatePermissions(staff).isBoundToAssignedPoint ? staff.pointId : null;
   const stores = staff ? visibleLocationsState.locations.filter(store =>
     (!boundPoint || store.id === boundPoint) && initialStores.some(s => s.id === store.id && s.isActive)
