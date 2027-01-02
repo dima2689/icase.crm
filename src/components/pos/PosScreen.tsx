@@ -1,3 +1,5 @@
+import { useWorkspace } from '../../core/workspace/Workspace';
+import { OfflineQueuedOperationError } from '../../services/offlineOutbox';
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import {
   createOperationId,
@@ -102,7 +104,7 @@ import {
   writePersistedState,
 } from '../../hooks/usePersistedState';
 import { parkedCartToFormValues, useParkedCarts } from '../../hooks/useParkedCarts';
-import { publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
+import { displayId, DEFAULT_CUSTOMER_DISPLAY_STATE, publishCustomerDisplayState } from '../../features/pos/customerDisplaySync';
 import { createCatalogFuse, searchCatalogEntriesWithHint } from '../../utils/search';
 import {
   calculateReceiptTotals,
@@ -186,6 +188,8 @@ const POS_ACTIVE_CART_STORAGE_KEY = 'crm_pos_active_cart_v1';
 const POS_CATALOG_PAGE_STEP = 60;
 
 interface PosPersistedCartDraftV1 {
+  operationId?: string;
+  customFields?: CustomFieldValuesMap;
   storeId: string | null;
   formValues: SaleFormValues;
   activePreorderCheckout: PendingPreorderCheckoutContext | null;
@@ -338,8 +342,13 @@ export function PosScreen({
   const [preorderSeedModel, setPreorderSeedModel] = useState<QuickPreorderInitialModel | null>(null);
   const [preorderSeedQuery, setPreorderSeedQuery] = useState('');
   const [preorderSeedPrice, setPreorderSeedPrice] = useState<number | undefined>(undefined);
+  const book = useWorkspace()?.drafts;
+  const clearCartDraft = useCallback(() => {
+    if (book) book.save('cart', null);
+    else clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
+  }, [book]);
   const initialPersistedCart = useMemo(() => {
-    const saved = readPersistedState<PosPersistedCartDraftV1 | null>(
+    const saved = book ? book.read<PosPersistedCartDraftV1>('cart') : readPersistedState<PosPersistedCartDraftV1 | null>(
       POS_ACTIVE_CART_STORAGE_KEY,
       null,
       'local',
@@ -354,6 +363,8 @@ export function PosScreen({
     }
     return {
       storeId: saved.storeId ?? currentStore?.id ?? null,
+      operationId: saved.operationId,
+      customFields: saved.customFields,
       formValues: sanitizeHydratedPosFormValues(saved.formValues, canViewCostPrice),
       activePreorderCheckout: saved.activePreorderCheckout ?? null,
     };
@@ -402,10 +413,13 @@ export function PosScreen({
   const [isCartBumping, setIsCartBumping] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<CreatedSaleReceipt | null>(null);
 
-  const requestIdRef = useRef<string>(createOperationId());
+  const requestIdRef = useRef<string>(initialPersistedCart?.operationId ?? createOperationId());
+  const restoredId = useRef(initialPersistedCart?.operationId);
   const { config: moduleConfig } = useModuleConfig();
   const posCfg = moduleConfig.pos;
-  const [posCustomFieldValues, setPosCustomFieldValues] = useState<CustomFieldValuesMap>({});
+  const [posCustomFieldValues, setPosCustomFieldValues] = useState<CustomFieldValuesMap>(
+    () => initialPersistedCart?.customFields ?? {},
+  );
   const enablePosQuickCrossSell =
     useFeatureFlag('enablePosQuickCrossSell') && posCfg.toggles.showCrossSellChips;
   const emitPosScanSound = useCallback(
@@ -480,6 +494,8 @@ export function PosScreen({
           i.imei,
           i.serialNo,
         ]),
+        customer: [watchedCustomerName, watchedPhone],
+        customFields: posCustomFieldValues,
         tradeIn: watchedTradeIn,
         prepaidDeposit: watchedPrepaidDeposit,
         preorderId: activePreorderCheckout?.preorderId ?? null,
@@ -492,6 +508,9 @@ export function PosScreen({
       watchedTradeIn,
       watchedPrepaidDeposit,
       activePreorderCheckout?.preorderId,
+      watchedCustomerName,
+      watchedPhone,
+      posCustomFieldValues,
       watchedPaymentMode,
       watchedSplitCash,
       watchedSplitCard,
@@ -501,7 +520,8 @@ export function PosScreen({
 
   if (draftSignature !== lastDraftSignatureRef.current && !createSaleMutation.isPending) {
     lastDraftSignatureRef.current = draftSignature;
-    requestIdRef.current = createOperationId();
+    requestIdRef.current = restoredId.current ?? createOperationId();
+    restoredId.current = undefined;
   }
 
   useEffect(() => {
@@ -512,63 +532,23 @@ export function PosScreen({
     return () => window.clearTimeout(timer);
   }, [currentStore?.id, isTouchDevice]);
 
+  // Записываем последнюю версию сразу. Переход на другой экран не отменяет сохранение.
   useEffect(() => {
-    if (completedReceipt) return;
-    const currentVals = getValues();
-    const hasCartContent =
-      currentVals.items.length > 0 ||
-      Boolean(currentVals.customerName.trim()) ||
-      Boolean(String(currentVals.customerPhone ?? '').trim()) ||
-      Boolean(currentVals.tradeIn.enabled) ||
-      Boolean(activePreorderCheckout);
-
-    if (!hasCartContent) {
-      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
-      return undefined;
+    if (completedReceipt || createSaleMutation.isPending) return;
+    const values = getValues();
+    if (!values.items.length && !values.customerName.trim() && !String(values.customerPhone ?? '').trim()
+      && !values.tradeIn.enabled && !activePreorderCheckout && !Object.keys(posCustomFieldValues).length) {
+      clearCartDraft();
+      return;
     }
-
-    const flushDraft = () => {
-      const latestVals = getValues();
-      writePersistedState<PosPersistedCartDraftV1>(
-        POS_ACTIVE_CART_STORAGE_KEY,
-        {
-          storeId: currentStore?.id ?? null,
-          formValues: latestVals,
-          activePreorderCheckout,
-        },
-        'local',
-      );
+    const draft: PosPersistedCartDraftV1 = {
+      storeId: currentStore?.id ?? null, formValues: values, activePreorderCheckout,
+      operationId: requestIdRef.current, customFields: posCustomFieldValues,
     };
-
-    const timerId = window.setTimeout(flushDraft, 250);
-    window.addEventListener('pagehide', flushDraft);
-    return () => {
-      window.clearTimeout(timerId);
-      window.removeEventListener('pagehide', flushDraft);
-    };
-  }, [
-    draftSignature,
-    watchedCustomerName,
-    watchedPhone,
-    watchedCashReceived,
-    activePreorderCheckout,
-    completedReceipt,
-    currentStore?.id,
-    getValues,
-  ]);
-
-  const prevStoreIdRef = useRef<string | null>(currentStore?.id ?? null);
-  useEffect(() => {
-    if (prevStoreIdRef.current && currentStore?.id && prevStoreIdRef.current !== currentStore.id) {
-      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
-      reset(INITIAL_FORM_VALUES);
-      setActivePreorderCheckout(null);
-      setClientOpen(false);
-      setTradeInOpen(false);
-      requestIdRef.current = generateUuid();
-    }
-    prevStoreIdRef.current = currentStore?.id ?? null;
-  }, [currentStore?.id, reset]);
+    if (book) book.save('cart', draft);
+    else writePersistedState(POS_ACTIVE_CART_STORAGE_KEY, draft, 'local');
+  }, [book, clearCartDraft, draftSignature, watchedCustomerName, watchedPhone, watchedCashReceived,
+    activePreorderCheckout, posCustomFieldValues, completedReceipt, currentStore?.id, getValues]);
 
   useEffect(() => {
     if (errors.customerPhone) {
@@ -658,6 +638,14 @@ export function PosScreen({
     if (!pendingPreorderCheckout) return;
 
     const po = pendingPreorderCheckout;
+    if (getValues('items').length > 0) {
+      onConsumePendingPreorderCheckout?.();
+      if (activePreorderCheckout?.preorderId !== po.preorderId) {
+        notifications.show({ color: 'orange', title: 'В кассе открыт чек',
+          message: 'Отложите или завершите текущий чек, затем повторите выдачу предзаказа.' });
+      }
+      return;
+    }
     const cleanImei = /^\d{15}$/.test(po.imei) ? po.imei : '';
     const canSellFromStock =
       po.dbStatus === 'arrived' || (Boolean(po.productId) && po.availableStockQty > 0);
@@ -779,6 +767,10 @@ export function PosScreen({
     (acc, _, idx) => acc + (Number(watchedItems[idx]?.qty) || 0),
     0,
   );
+
+  useEffect(() => () => {
+    publishCustomerDisplayState({ ...DEFAULT_CUSTOMER_DISPLAY_STATE, updatedAt: Date.now() });
+  }, []);
 
   // Синхронизация корзины с экраном покупателя (/customer-display) с лёгким debounce
   useEffect(() => {
@@ -2105,7 +2097,7 @@ export function PosScreen({
         });
       }
 
-      clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
+      clearCartDraft();
       setPosCustomFieldValues({});
       setMobileCartOpen(false);
       setCompletedReceipt(receipt);
@@ -2113,6 +2105,12 @@ export function PosScreen({
         void printSalesReceipt80mm([receiptToThermalPrintData(receipt)]).catch(() => undefined);
       }
     } catch (err) {
+      if (err instanceof OfflineQueuedOperationError) {
+        handleClearReceipt();
+        notifications.show({ color: 'orange', title: 'Чек сохранён в очереди',
+          message: 'Подтверждения сервера пока нет. Проверьте очередь перед повторной продажей.' });
+        return;
+      }
       if (isDuplicateOperationError(err)) {
         requestIdRef.current = createOperationId();
         notifications.show({
@@ -2305,7 +2303,8 @@ export function PosScreen({
   };
 
   const handleClearReceipt = () => {
-    clearPersistedState(POS_ACTIVE_CART_STORAGE_KEY, 'local');
+    clearCartDraft();
+    setPosCustomFieldValues({});
     reset(INITIAL_FORM_VALUES);
     setActivePreorderCheckout(null);
     setEditingItemIndex(null);
@@ -2329,12 +2328,15 @@ export function PosScreen({
     void handleSubmit((vals) => onValidSubmit(vals), onInvalidSubmit)();
   };
 
-  const handleParkCurrentCart = () => {
+  const cartContext = () => ({
+    preorder: activePreorderCheckout, operationId: requestIdRef.current, customFields: posCustomFieldValues,
+  });
+  const handleParkCurrentCart = async () => {
     if (createSaleMutation.isPending || completedReceipt) return;
     const currentValues = getValues();
     if (currentValues.items.length === 0) return;
 
-    const parked = parkCart(currentValues);
+    const parked = await parkCart(currentValues, cartContext());
     if (!parked) return;
 
     handleClearReceipt();
@@ -2350,18 +2352,21 @@ export function PosScreen({
     }
   };
 
-  const handleRestoreParkedCart = (cartId: string, openMobileDrawer = false) => {
+  const handleRestoreParkedCart = async (cartId: string, openMobileDrawer = false) => {
     if (createSaleMutation.isPending) return;
     const currentValues = getValues();
-    const { restored, autoParked } = restoreParkedCart(
+    const { restored, autoParked } = await restoreParkedCart(
       cartId,
       currentValues.items.length > 0 ? currentValues : null,
+      cartContext(),
     );
     if (!restored) return;
 
     const restoredForm = sanitizeHydratedPosFormValues(parkedCartToFormValues(restored), canViewCostPrice);
+    restoredId.current = restored.operationId;
     reset(restoredForm);
-    setActivePreorderCheckout(null);
+    setActivePreorderCheckout(restored.preorder ?? null);
+    setPosCustomFieldValues(restored.customFields ?? {});
     setEditingItemIndex(null);
     setClientOpen(
       Boolean(
@@ -2369,7 +2374,7 @@ export function PosScreen({
       ),
     );
     setTradeInOpen(Boolean(restoredForm.tradeIn.enabled && restoredForm.tradeIn.amount > 0));
-    requestIdRef.current = generateUuid();
+    requestIdRef.current = restored.operationId ?? createOperationId();
 
     if (openMobileDrawer && isBelowDesktop) {
       setMobileCartOpen(true);
@@ -2644,7 +2649,7 @@ export function PosScreen({
                   size="sm"
                   aria-label="Открыть экран покупателя"
                   onClick={() => {
-                    window.open('/customer-display', 'icase-customer-display', 'noopener,noreferrer');
+                    window.open('/customer-display?display=' + displayId, 'icase-customer-display', 'noopener,noreferrer');
                   }}
                 >
                   <Monitor size={14} />

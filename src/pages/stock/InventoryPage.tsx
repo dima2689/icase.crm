@@ -1,3 +1,5 @@
+import { useWorkspace } from '../../core/workspace/Workspace';
+import type { DraftBook } from '../../core/workspace/drafts';
 import {
   filterOperationalWarehouses,
   useVisibleLocations,
@@ -203,12 +205,11 @@ function matchesCategoryScope(
   return true;
 }
 
-function readDraftFromStorage(): InventoryDraftSession | null {
+function readDraftFromStorage(book?: DraftBook): InventoryDraftSession | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(INVENTORY_DRAFT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<InventoryDraftSession>;
+    const parsed = book ? book.read<Partial<InventoryDraftSession>>('inventory')
+      : JSON.parse(localStorage.getItem(INVENTORY_DRAFT_STORAGE_KEY) ?? 'null') as Partial<InventoryDraftSession>;
     if (
       !parsed ||
       typeof parsed !== 'object' ||
@@ -239,7 +240,8 @@ function readDraftFromStorage(): InventoryDraftSession | null {
   }
 }
 
-function writeDraftToStorage(draft: InventoryDraftSession | null): void {
+function writeDraftToStorage(draft: InventoryDraftSession | null, book?: DraftBook): void {
+  if (book) { book.save('inventory', draft); return; }
   if (typeof window === 'undefined') return;
   try {
     if (!draft) {
@@ -318,11 +320,12 @@ export function InventoryPage({
     [categories],
   );
 
-  const [draft, setDraft] = useState<InventoryDraftSession | null>(() => readDraftFromStorage());
+  const book = useWorkspace()?.drafts;
+  const [draft, setDraft] = useState<InventoryDraftSession | null>(() => readDraftFromStorage(book));
   // Если в браузере уже есть активный черновик (например, после F5 при сканировании 200 устройств),
   // сразу открываем режим сверки, но также даём кнопку возврата к экрану старта.
   const [viewMode, setViewMode] = useState<'setup' | 'audit'>(() =>
-    readDraftFromStorage() ? 'audit' : 'setup',
+    draft ? 'audit' : 'setup',
   );
 
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('');
@@ -356,7 +359,10 @@ export function InventoryPage({
     }
   }, [warehouses, currentStore, selectedWarehouseId]);
 
-  // Синхронное сохранение каждого изменения сессии в localStorage
+  // React может повторить вычисление состояния. Запись только после принятого обновления.
+  useEffect(() => {
+    if (draft) writeDraftToStorage(draft, book);
+  }, [draft, book]);
   const updateDraft = useCallback(
     (updater: (prev: InventoryDraftSession) => InventoryDraftSession) => {
       setDraft((prev) => {
@@ -366,7 +372,6 @@ export function InventoryPage({
           ...next,
           updatedAt: new Date().toISOString(),
         };
-        writeDraftToStorage(stamped);
         return stamped;
       });
     },
@@ -539,7 +544,6 @@ export function InventoryPage({
       serverCountRevision: 0,
     };
 
-    writeDraftToStorage(newSession);
     setDraft(newSession);
     setActiveTab('all');
     setViewMode('audit');
@@ -552,7 +556,7 @@ export function InventoryPage({
   };
 
   const handleClearDraft = () => {
-    writeDraftToStorage(null);
+    writeDraftToStorage(null, book);
     setDraft(null);
     setFinishModalOpened(false);
     setViewMode('setup');

@@ -39,6 +39,9 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // CI замеряет холодное построение каталога по настенному времени.
+    // Не конкурируем с тяжёлыми jsdom-сценариями за процессор того же runner.
+    fileParallelism: !process.env.CI,
     environment: 'jsdom',
     setupFiles: ['./tests/unit/setup.ts'],
     include: [
