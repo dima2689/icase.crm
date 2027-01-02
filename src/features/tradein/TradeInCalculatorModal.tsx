@@ -29,6 +29,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { input as FormInput } from 'zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import {
   ArrowRightLeft,
@@ -112,7 +113,7 @@ const TradeInChecklistRowSchema = z.object({
   id: z.string(),
   label: z.string(),
   checked: z.boolean(),
-  deductionRub: z.coerce.number().min(0).default(0),
+  deductionRub: z.coerce.number<number>().min(0).default(0),
 });
 
 const TradeInCalculatorFormSchema = z.object({
@@ -123,11 +124,11 @@ const TradeInCalculatorFormSchema = z.object({
   imeiOrSerial: z.string().trim().max(64).default(''),
   batteryPercent: z.union([z.number().min(0).max(100), z.literal('')]).default(90),
   usedComment: z.string().max(320).default('Состояние: Отличное • Комплект: Только устройство'),
-  basePrice: z.coerce.number().min(0, 'Сумма выкупа не может быть отрицательной').default(0),
+  basePrice: z.coerce.number<number>().min(0, 'Сумма выкупа не может быть отрицательной').default(0),
   retailPrice: z.union([z.number().min(0), z.literal('')]).default(''),
   checklist: z.array(TradeInChecklistRowSchema),
   customAdjustMode: z.enum(['deduct', 'bonus']).default('deduct'),
-  customAdjustAmount: z.coerce.number().min(0).default(0),
+  customAdjustAmount: z.coerce.number<number>().min(0).default(0),
   customAdjustComment: z.string().max(160).default(''),
   manualFinalPrice: z.union([z.number().min(0), z.literal('')]).default(''),
   sellerName: z.string().max(140).default(''),
@@ -318,7 +319,7 @@ export function TradeInCalculatorModal({
     clearErrors,
     reset,
     formState: { errors },
-  } = useForm<TradeInCalculatorFormValues>({
+  } = useForm<FormInput<typeof TradeInCalculatorFormSchema>, unknown, TradeInCalculatorFormValues>({
     resolver: zodResolver(TradeInCalculatorFormSchema),
     defaultValues: {
       warehouseId: '',

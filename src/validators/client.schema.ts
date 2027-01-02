@@ -50,7 +50,7 @@ export const ClientFormSchema = z
         message: 'Укажите корректную дату рождения',
       }),
     discount: z
-      .number({ invalid_type_error: 'Укажите число от 0 до 100' })
+      .number({ error: 'Укажите число от 0 до 100' })
       .min(0, 'Скидка не может быть меньше 0%')
       .max(100, 'Скидка не может превышать 100%'),
     source: z.string().trim().max(80, 'Слишком длинное название источника'),

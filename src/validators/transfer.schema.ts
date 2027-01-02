@@ -7,7 +7,7 @@ export const TransferLineItemSchema = z.object({
   model: z.string().min(1),
   imei: z.string().default(''),
   maxQty: z.number().int().min(1),
-  qty: z.coerce.number().int().min(1, 'Минимум 1 шт.'),
+  qty: z.coerce.number<number>().int().min(1, 'Минимум 1 шт.'),
 });
 
 export const TransferStockSchema = z

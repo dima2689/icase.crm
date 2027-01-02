@@ -25,6 +25,7 @@ import {
 import { useResponsive } from '../../hooks/useResponsive';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { input as FormInput } from 'zod';
 import { Controller, useForm } from 'react-hook-form';
 import {
   AlertTriangle,
@@ -80,7 +81,7 @@ export function OpenShiftModal({ opened, onClose, store, staff = null }: OpenShi
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<OpenShiftFormValues>({
+  } = useForm<FormInput<typeof OpenShiftSchema>, unknown, OpenShiftFormValues>({
     resolver: zodResolver(OpenShiftSchema),
     defaultValues: { openCash: 0, note: '' },
   });
@@ -238,7 +239,7 @@ export function CashOperationModal({
     setValue,
     reset,
     formState: { errors },
-  } = useForm<CashOperationFormValues>({
+  } = useForm<FormInput<typeof CashOperationSchema>, unknown, CashOperationFormValues>({
     resolver: zodResolver(CashOperationSchema),
     defaultValues: {
       kind: allowCashOut ? initialKind : 'in',
@@ -493,7 +494,7 @@ export function CloseShiftModal({ opened, onClose, store, shift, staff = null }:
     setValue,
     reset,
     formState: { errors },
-  } = useForm<CloseShiftFormValues>({
+  } = useForm<FormInput<typeof schema>, unknown, CloseShiftFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       countedCash: expectedCash,

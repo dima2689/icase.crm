@@ -66,11 +66,7 @@ export interface PricedDictionaryItem {
   hidden?: boolean;
 }
 
-export const PricedDictionaryItemSchema: z.ZodType<
-  PricedDictionaryItem,
-  z.ZodTypeDef,
-  unknown
-> = RawPricedDictionaryItemSchema;
+export const PricedDictionaryItemSchema: z.ZodType<PricedDictionaryItem> = RawPricedDictionaryItemSchema;
 
 export const OffsetDictionaryItemSchema = z.object({
   id: z.string().trim().min(1),

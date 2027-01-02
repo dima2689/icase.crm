@@ -15,51 +15,24 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Review locked packages
         run: |
           set -euo pipefail
           node -v
           npm -v
-          report() {
-            local rc=0
-            npm audit --json "$@" > "$RUNNER_TEMP/report.json" || rc=$?
-            test "$rc" -le 1
-            node - "$RUNNER_TEMP/report.json" <<'NODE'
-          const r = require(process.argv[2])
-          if (r.error || !r.vulnerabilities) throw Error('npm audit failed')
-          console.log('SCOPE',process.cwd().split('/').pop(),JSON.stringify(r.metadata.vulnerabilities))
-          for (const [k,v] of Object.entries(r.vulnerabilities)) {
-            console.log('DEP',k, v.severity, v.range, JSON.stringify(v.fixAvailable),v.via.filter(x=>typeof x==='string').join(','))
-            for (const a of v.via.filter(x=>typeof x==='object')) console.log('ADV',k,a.range,a.url)
-          }
-          NODE
-          }
-          node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify(JSON.parse(process.argv[2]),null,2)+"\n")' services/price-monitor/package.json '{"name":"@icase/price-monitor","version":"1.0.0","private":true,"description":"Autonomous Telegram & Website supplier/competitor price parser and HTTP service for iCase CRM","main":"dist/index.js","scripts":{"typecheck":"tsc --noEmit","build":"tsc","parse":"npm run build && node dist/index.js","serve":"npm run build && node dist/server.js","start":"node dist/server.js","test":"npm run build && node dist/selfTest.js"},"engines":{"node":"^20.19.0 || ^22.12.0 || >=24.0.0"},"dependencies":{"jsdom":"27.4.0"},"devDependencies":{"@types/node":"^20.17.0","typescript":"^5.6.3","@types/jsdom":"30.0.0"}}'
-          for dir in services/price-monitor; do
-            (
-              cd "$dir"
-              echo "CHECK $dir"
-              npm install --package-lock-only --ignore-scripts --no-fund --no-audit
-              report
-              node <<'NODE'
-          const {execFileSync} = require('node:child_process')
-          const old=JSON.parse(execFileSync('git',['show','HEAD:./package-lock.json'],{maxBuffer:2e6})).packages
-          const next=require('./package-lock.json').packages
-          const scope=process.cwd().split('/').pop()
-          console.log('ORDER',scope,JSON.stringify(Object.keys(next)))
-          for(const [k,v] of Object.entries(next)) {
-            if(k && (!v.resolved?.startsWith('https://registry.npmjs.org/') || !v.integrity)) throw Error('Unexpected lock source '+k)
-            if(JSON.stringify(v)!==JSON.stringify(old[k])) console.log('PKG',scope,JSON.stringify([k,v]))
-          }
-          NODE
-              echo "DIFF $dir $(git hash-object package-lock.json)"
-              npm ci --no-fund --ignore-scripts
-              if [ "$dir" = . ]; then
-                npx tsc --noEmit --pretty false
-              else
-                npm test
-                npm prune --omit=dev && node dist/selfTest.js
-              fi
-            ) || echo "CHECK failed $dir"
+          for dir in . services/price-monitor; do
+            (cd "$dir" && npm audit && npm audit --omit=dev)
           done
+          npm ci
+          npm ls --all > /dev/null
+          npm --prefix services/price-monitor ci
+          npm --prefix services/price-monitor test
+      - name: Check types
+        run: npm run typecheck
+      - name: Run tests
+        if: always()
+        run: npm run test:unit
+      - name: Bundle
+        if: always()
+        run: npx --no-install vite build

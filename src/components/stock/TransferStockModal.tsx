@@ -16,6 +16,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { input as FormInput } from 'zod';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { ArrowLeftRight, Barcode, Trash2 } from 'lucide-react';
 import { useTransferStock } from '../../api/stock';
@@ -82,7 +83,7 @@ export function TransferStockModal({
     watch,
     reset,
     formState: { errors },
-  } = useForm<TransferFormValues>({
+  } = useForm<FormInput<typeof TransferStockSchema>, unknown, TransferFormValues>({
     resolver: zodResolver(TransferStockSchema),
     defaultValues: {
       fromWarehouseId: '',

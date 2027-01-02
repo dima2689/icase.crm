@@ -16,14 +16,14 @@ export const QuickPreorderFormSchema = z
     memory: z.string().trim().max(32).default(''),
     color: z.string().trim().max(64).default(''),
     price: z.coerce
-      .number({ invalid_type_error: 'Укажите ориентировочную цену' })
+      .number<number>({ error: 'Укажите ориентировочную цену' })
       .positive('Ориентировочная цена должна быть больше 0 ₽')
       .max(50_000_000, 'Проверьте цену устройства'),
     customerId: z.string().nullable().default(null),
     customerPhone: z.string().default(''),
     customerName: z.string().trim().max(120, 'Имя слишком длинное').default(''),
     deposit: z.coerce
-      .number({ invalid_type_error: 'Укажите сумму предоплаты' })
+      .number<number>({ error: 'Укажите сумму предоплаты' })
       .min(0, 'Предоплата не может быть отрицательной')
       .default(0),
     depositMethod: z.enum(PREORDER_DEPOSIT_METHODS).default('cash'),
