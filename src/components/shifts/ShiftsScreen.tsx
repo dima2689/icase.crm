@@ -1,3 +1,4 @@
+import { notifyOperationError } from '../notifyOperationError';
 import { receiptPeriod } from '../../core/money/receiptPeriod';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SafeSelect } from '../../core/ui';
@@ -392,11 +393,7 @@ export function ShiftsScreen({
         message: `Сумма ${formatMoney(record.amount)} возвращена в расчётный остаток кассы`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось отменить запись',
-        message: err instanceof Error ? err.message : 'Ошибка отмены кассовой операции',
-      });
+      notifyOperationError(err, 'Не удалось отменить запись', 'Ошибка отмены кассовой операции');
     } finally {
       setCancellingOpId(null);
     }
@@ -423,11 +420,7 @@ export function ShiftsScreen({
         message: `Экспортировано чеков: ${filteredReceipts.length}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка экспорта чеков',
-        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
-      });
+      notifyOperationError(err, 'Ошибка экспорта чеков', 'Не удалось сформировать .xlsx файл');
     } finally {
       setExportingReceiptsExcel(false);
     }
@@ -454,11 +447,7 @@ export function ShiftsScreen({
         message: `Экспортировано смен: ${list.length}`,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка экспорта смен',
-        message: err instanceof Error ? err.message : 'Не удалось сформировать .xlsx файл',
-      });
+      notifyOperationError(err, 'Ошибка экспорта смен', 'Не удалось сформировать .xlsx файл');
     } finally {
       setExportingShiftsExcel(false);
     }

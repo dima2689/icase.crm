@@ -1,3 +1,5 @@
+import { settlementPayments } from '../../core/money/settlement';
+import { notifyOperationError } from '../notifyOperationError';
 import { useWorkspace } from '../../core/workspace/Workspace';
 import { OfflineQueuedOperationError } from '../../services/offlineOutbox';
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
@@ -81,18 +83,7 @@ import {
   usePosCatalog,
   useShopSettings,
 } from '../../api/pos';
-import type {
-  CatalogItem,
-  CreatedSaleReceipt,
-  PendingClientContext,
-  PendingPosCartItem,
-  PendingPreorderCheckoutContext,
-  ProductUnit,
-  SalePaymentPayload,
-  ShiftRecord,
-  StaffProfile,
-  StorePoint,
-} from '../../api/types';
+import type { CatalogItem, CreatedSaleReceipt, PendingClientContext, PendingPosCartItem, PendingPreorderCheckoutContext, ProductUnit, ShiftRecord, StaffProfile, StorePoint } from '../../api/types';
 import { usePermissions } from '../../auth/permissions';
 import { cleanImeiDigits, extractPhone10, formatMoney, formatPhoneDisplay, fromKopeks, generateUuid, toKopeks } from '../../utils/format';
 import { playScanError, playScanSuccess, playScanWarning } from '../../utils/scannerAudio';
@@ -1957,25 +1948,9 @@ export function PosScreen({
     }
 
     const computed = calculateReceiptTotals(values);
-    let payments: SalePaymentPayload[] = [];
-
-    if (values.paymentMode === 'split') {
-      payments = [
-        { method: 'cash' as const, amount: fromKopeks(toKopeks(values.splitCash)) },
-        { method: 'card' as const, amount: fromKopeks(toKopeks(values.splitCard)) },
-        { method: 'sbp' as const, amount: fromKopeks(toKopeks(values.splitSbp)) },
-      ].filter((p) => toKopeks(p.amount) > 0);
-    } else if (computed.totalKopeks > 0) {
-      payments = [
-        {
-          method: values.paymentMode,
-          amount: fromKopeks(computed.totalKopeks),
-        },
-      ];
-    }
-
     const currentSaleOpId = requestIdRef.current;
     try {
+      const payments = settlementPayments(values, computed.totalKopeks);
       const receipt = await executeIdempotentOperation(
         currentSaleOpId,
         () =>
@@ -2134,11 +2109,7 @@ export function PosScreen({
         });
         return;
       }
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка проведения продажи',
-        message: err instanceof Error ? err.message : 'Не удалось сохранить чек',
-      });
+      notifyOperationError(err, 'Ошибка проведения продажи', 'Не удалось сохранить чек');
     }
   };
 

@@ -204,6 +204,7 @@ export function App() {
   }
 
   const staffPerms = evaluatePermissions(staff);
+  const defaultAllowedSection = resolveDefaultSectionForProfile(staff);
   const resolvedCurrentStore =
     stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
 
@@ -381,8 +382,7 @@ export function App() {
               return (
                 <RedirectToDefaultSection
                   onRedirect={() => {
-                    const target = resolveDefaultSectionForProfile(staff);
-                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                    applyGuardedRoute(staff, { section: defaultAllowedSection, stockSubView: 'list' }, false);
                   }}
                 />
               );
@@ -403,8 +403,7 @@ export function App() {
               return (
                 <RedirectToDefaultSection
                   onRedirect={() => {
-                    const target = resolveDefaultSectionForProfile(staff);
-                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                    applyGuardedRoute(staff, { section: defaultAllowedSection, stockSubView: 'list' }, false);
                   }}
                 />
               );
@@ -429,8 +428,7 @@ export function App() {
               return (
                 <RedirectToDefaultSection
                   onRedirect={() => {
-                    const target = resolveDefaultSectionForProfile(staff);
-                    applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                    applyGuardedRoute(staff, { section: defaultAllowedSection, stockSubView: 'list' }, false);
                   }}
                 />
               );
@@ -452,8 +450,7 @@ export function App() {
                 fallback={
                   <RedirectToDefaultSection
                     onRedirect={() => {
-                      const target = resolveDefaultSectionForProfile(staff);
-                      applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                      applyGuardedRoute(staff, { section: defaultAllowedSection, stockSubView: 'list' }, false);
                     }}
                   />
                 }
@@ -497,8 +494,7 @@ export function App() {
                 fallback={
                   <RedirectToDefaultSection
                     onRedirect={() => {
-                      const target = resolveDefaultSectionForProfile(staff);
-                      applyGuardedRoute(staff, { section: target, stockSubView: 'list' }, false);
+                      applyGuardedRoute(staff, { section: defaultAllowedSection, stockSubView: 'list' }, false);
                     }}
                   />
                 }

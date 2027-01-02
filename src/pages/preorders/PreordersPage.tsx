@@ -1,3 +1,4 @@
+import { notifyOperationError } from '../../components/notifyOperationError';
 import { usePreorderCheckout } from '../../hooks/usePreorderCheckout';
 import { PreorderUnitScanField } from '../../components/preorders/PreorderUnitScanField';
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
@@ -223,11 +224,7 @@ export function PreordersPage({
           : order.displayModelName,
       });
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Не удалось обновить статус',
-        message: err instanceof Error ? err.message : 'Ошибка обновления предзаказа',
-      });
+      notifyOperationError(err, 'Не удалось обновить статус', 'Ошибка обновления предзаказа');
     }
   };
 
@@ -277,11 +274,7 @@ export function PreordersPage({
       });
       setCancellingOrder(null);
     } catch (err) {
-      notifications.show({
-        color: 'red',
-        title: 'Ошибка отмены предзаказа',
-        message: err instanceof Error ? err.message : 'Не удалось отменить предзаказ',
-      });
+      notifyOperationError(err, 'Ошибка отмены предзаказа', 'Не удалось отменить предзаказ');
     }
   };
 
