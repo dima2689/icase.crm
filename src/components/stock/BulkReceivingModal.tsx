@@ -1,5 +1,10 @@
 import { normalizeScannerCode } from '../../utils/scannerNormalizer';
 import { MoneyInput, SafeModal, SafeSelect } from '../../core/ui';
+import {
+  isValidImeiOrAppleSerial,
+  lookupExternalImei,
+  type ExternalImeiResult,
+} from '../../core/imei';
 import { appendCustomFieldsToText, detectKnownBrandFromText, getVisibleDictionaryLabels, mergeBrandOptions, useModuleConfig, type CustomFieldValuesMap } from '../../core/config';
 import { CreatableSelect, DynamicCustomFields } from '../../core/ui';
 import { cleanHardwareScan } from '../../core/scanner/cleanHardwareScan';
@@ -38,6 +43,7 @@ import {
   Group,
   Image,
   Kbd,
+  Loader,
   NumberInput,
   Paper,
   Progress,
@@ -471,6 +477,9 @@ export function BulkReceivingModal({
   }, [rawCategoriesProp, localCategories]);
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedDevicePhoto[]>([]);
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatusState | null>(null);
+  const [externalImeiLoading, setExternalImeiLoading] = useState(false);
+  const [externalImeiResult, setExternalImeiResult] = useState<ExternalImeiResult | null>(null);
+  const externalImeiResultRef = useRef<ExternalImeiResult | null>(null);
   const [smartBoxInput, setSmartBoxInput] = useState('');
   const [scannedBoxState, setScannedBoxState] = useState<ScannedBoxState | null>(() => initialReceiveDraft?.scannedBoxState ?? null);
   const [sessionAccepted, setSessionAccepted] = useState<SessionAcceptedEntry[]>([]);
@@ -1327,12 +1336,133 @@ export function BulkReceivingModal({
   );
 
   /**
-   * Серверное дообогащение по PostgreSQL RPC `public.device_lookup(p_code)` (`tac_db` + `device_hints` + `units`).
+   * Проверка IMEI / Apple S/N через внешний IMEI-API (с локальным кэшем 90 дней и таймаутом 5с).
+   */
+  const runExternalImeiLookup = useCallback(
+    async (
+      rawCode: string,
+      mode: ReceivingTrackingType,
+      options?: { manual?: boolean },
+    ): Promise<ExternalImeiResult | null> => {
+      const stockLogic = moduleConfig.stock.logic;
+      if (!stockLogic.externalImeiEnabled) return null;
+      const cleanCode =
+        mode === 'imei' ? cleanImeiDigits(rawCode) : normalizeTrackingCode(rawCode);
+      if (!isValidImeiOrAppleSerial(cleanCode)) {
+        if (options?.manual) {
+          notifications.show({
+            color: 'orange',
+            title: 'Неверный код для IMEI-API',
+            message: 'Введите корректный 15-значный IMEI или серийный номер Apple (10–12 символов).',
+          });
+        }
+        return null;
+      }
+
+      setExternalImeiLoading(true);
+      try {
+        const res = await lookupExternalImei(cleanCode, {
+          endpoint: stockLogic.externalImeiEndpoint,
+          provider: stockLogic.externalImeiProvider,
+        });
+
+        const currentEntered =
+          mode === 'imei'
+            ? cleanImeiDigits(getValues('serialOrImei') ?? '')
+            : normalizeTrackingCode(getValues('serialOrImei') ?? '');
+        if (currentEntered && currentEntered !== cleanCode) {
+          return res;
+        }
+
+        externalImeiResultRef.current = res;
+        setExternalImeiResult(res);
+
+        if (!res) {
+          if (options?.manual) {
+            notifications.show({
+              color: 'yellow',
+              title: 'IMEI-API недоступен',
+              message: 'Внешний провайдер не ответил — используйте локальную базу TAC или ручной ввод.',
+            });
+          }
+          return null;
+        }
+
+        const displayTitle = formatSuggestedTacProductName({
+          brand: res.brand,
+          model: res.modelName,
+        });
+        if (displayTitle) {
+          applyInlineModelAutofill({
+            brand: res.brand,
+            modelName: displayTitle,
+            trackingType: mode,
+            storage: res.storage || null,
+            color: res.color || null,
+            simType: res.simType || undefined,
+          });
+          lastAutofilledCodeRef.current = cleanCode;
+          modelLockedByUserRef.current = false;
+          setDetectionStatus({
+            kind: 'builtin_tac',
+            tac: cleanCode.slice(0, 8),
+            label: `${displayTitle} (${res.source === 'cache' ? 'IMEI-кэш' : 'IMEI-API'})`,
+          });
+        } else {
+          if (res.storage) {
+            setValue('storage', res.storage, { shouldValidate: true, shouldDirty: true });
+          }
+          if (res.color) {
+            setValue('color', res.color, { shouldValidate: true, shouldDirty: true });
+          }
+          if (res.simType) {
+            setValue('simType', res.simType, { shouldValidate: true, shouldDirty: true });
+          }
+        }
+
+        if (res.fmiStatus === 'ON' || res.simLock === 'LOCKED') {
+          notifications.show({
+            color: 'red',
+            title: 'Блокировка устройства (IMEI-API)',
+            message:
+              res.fmiStatus === 'ON' && res.simLock === 'LOCKED'
+                ? 'Включён Find My iPhone (FMI ON) и SIM-Lock. Автодобавление заблокировано.'
+                : res.fmiStatus === 'ON'
+                  ? 'Включён Find My iPhone (FMI ON). Автодобавление заблокировано.'
+                  : 'Устройство имеет операторский SIM-Lock. Автодобавление заблокировано.',
+          });
+        }
+
+        return res;
+      } finally {
+        setExternalImeiLoading(false);
+      }
+    },
+    [applyInlineModelAutofill, getValues, moduleConfig.stock.logic, setValue],
+  );
+
+  /**
+   * Серверное дообогащение по PostgreSQL RPC `public.device_lookup(p_code)` (`tac_db` + `device_hints` + `units`)
+   * с автоматическим fallback на внешний IMEI-API при включённом режиме `auto_on_scan`.
    */
   const enrichFromServerDeviceLookup = useCallback(
     async (digitsOrCode: string, mode: ReceivingTrackingType) => {
+      externalImeiResultRef.current = null;
+      setExternalImeiResult(null);
+
       const serverRes = await queryServerDeviceLookup(digitsOrCode);
-      if (!serverRes) return;
+      const stockLogic = moduleConfig.stock.logic;
+      const shouldCallExternalAuto =
+        stockLogic.externalImeiEnabled &&
+        stockLogic.externalImeiMode === 'auto_on_scan' &&
+        isValidImeiOrAppleSerial(digitsOrCode);
+
+      if (!serverRes) {
+        if (shouldCallExternalAuto) {
+          await runExternalImeiLookup(digitsOrCode, mode);
+        }
+        return;
+      }
 
       const currentEntered =
         mode === 'imei'
@@ -1372,7 +1502,12 @@ export function BulkReceivingModal({
         return;
       }
 
-      if (!serverRes.modelName) return;
+      if (!serverRes.modelName) {
+        if (shouldCallExternalAuto) {
+          await runExternalImeiLookup(digitsOrCode, mode);
+        }
+        return;
+      }
 
       // Если локально модель уже нашлась — мягко дополняем только пустые Память и Цвет из серверной статистики
       const curModelName = String(getValues('modelName') ?? '').trim();
@@ -1446,7 +1581,9 @@ export function BulkReceivingModal({
       applyProductAutofill,
       categories,
       getValues,
+      moduleConfig.stock.logic,
       productById,
+      runExternalImeiLookup,
       setValue,
     ],
   );
@@ -2897,6 +3034,11 @@ export function BulkReceivingModal({
       getInspectionValidation(usedInspectionState).hasCriticalWarning &&
       !usedInspectionOverride;
 
+    const activeExtImei = externalImeiResultRef.current;
+    const extMatchesCurrent =
+      Boolean(activeExtImei) &&
+      activeExtImei?.imei === (tracking === 'imei' ? normCode : normalizeTrackingCode(rawSerial));
+
     const readiness = evaluateAutoAddReadiness({
       trackingType: tracking,
       serialOrImei: rawSerial,
@@ -2908,6 +3050,8 @@ export function BulkReceivingModal({
       retailPrice: snapshot.retailPrice,
       condition: cond,
       hasUnconfirmedFmiWarning: inspectionWarn,
+      externalImeiFmiStatus: extMatchesCurrent ? activeExtImei?.fmiStatus : null,
+      externalImeiSimLock: extMatchesCurrent ? activeExtImei?.simLock : null,
     });
 
     if (!readiness.ready) {
@@ -4113,6 +4257,8 @@ export function BulkReceivingModal({
       (!batchStreamMode && showLiveLuhnWarning) ||
       (!batchStreamMode && liveDuplicateStockInfo) ||
       detectionStatus ||
+      externalImeiLoading ||
+      externalImeiResult ||
       (autoAddEnabled && autoAddMissingFields.length > 0) ||
       (safeWarehouseValue && warehouseZoneById.get(safeWarehouseValue) === 'service'),
   );
@@ -4551,6 +4697,34 @@ export function BulkReceivingModal({
                 >
                   Камера
                 </Button>
+
+                {moduleConfig.stock.logic.externalImeiEnabled && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    h={36}
+                    px={isMobile ? 10 : 12}
+                    variant="light"
+                    color="violet"
+                    radius="md"
+                    style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                    leftSection={<Sparkles size={14} />}
+                    loading={externalImeiLoading}
+                    disabled={
+                      externalImeiLoading ||
+                      !isValidImeiOrAppleSerial(String(watchedSerialOrImei ?? ''))
+                    }
+                    data-testid="receive-external-imei-btn"
+                    onClick={() => {
+                      const mode = (getValues('trackingType') ?? 'imei') as ReceivingTrackingType;
+                      void runExternalImeiLookup(String(getValues('serialOrImei') ?? ''), mode, {
+                        manual: true,
+                      });
+                    }}
+                  >
+                    Проверить по IMEI
+                  </Button>
+                )}
               </Group>
 
               {/* Компактная статус-строка (появляется ТОЛЬКО при скане, предупреждении или ошибке) */}
@@ -4580,6 +4754,55 @@ export function BulkReceivingModal({
                       )}
                     </Group>
                   )}
+
+                  {externalImeiLoading && (
+                    <Group gap={6} align="center" data-testid="receive-external-imei-loading">
+                      <Loader size={12} color="violet" />
+                      <Text size="xs" fw={600} c="violet.8">
+                        Проверка IMEI...
+                      </Text>
+                    </Group>
+                  )}
+
+                  {externalImeiResult &&
+                    (externalImeiResult.fmiStatus === 'ON' ||
+                      externalImeiResult.simLock === 'LOCKED') && (
+                      <Alert
+                        py={8}
+                        px="xs"
+                        radius="sm"
+                        color="red"
+                        variant="filled"
+                        icon={<AlertTriangle size={16} />}
+                        data-testid="receive-external-imei-lock-alert"
+                      >
+                        <Text size="xs" fw={700} c="white">
+                          {externalImeiResult.fmiStatus === 'ON' &&
+                          externalImeiResult.simLock === 'LOCKED'
+                            ? 'ОПАСНО: включён Найти iPhone (FMI ON) и SIM-Lock оператора! Автодобавление заблокировано.'
+                            : externalImeiResult.fmiStatus === 'ON'
+                              ? 'ОПАСНО: включён Найти iPhone (FMI ON)! Автодобавление заблокировано.'
+                              : 'ВНИМАНИЕ: операторская блокировка (SIM-Lock)! Автодобавление заблокировано.'}
+                        </Text>
+                      </Alert>
+                    )}
+
+                  {externalImeiResult &&
+                    externalImeiResult.fmiStatus === 'OFF' &&
+                    externalImeiResult.simLock !== 'LOCKED' && (
+                      <Group gap={6} wrap="wrap">
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color="teal"
+                          data-testid="receive-external-imei-ok-badge"
+                          styles={{ root: { textTransform: 'none' } }}
+                        >
+                          FMI Выключен ({externalImeiResult.source === 'cache' ? 'кэш' : 'API'})
+                          {externalImeiResult.simLock === 'UNLOCKED' ? ' · Unlocked' : ''}
+                        </Badge>
+                      </Group>
+                    )}
 
                   {autoAddEnabled && autoAddMissingFields.length > 0 && (
                     <Alert

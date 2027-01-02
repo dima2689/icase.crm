@@ -49,6 +49,11 @@ import {
   type HorizontalPillItem,
 } from '../../core/ui';
 import { formatMoney } from '../../utils/format';
+import {
+  clearExternalImeiCache,
+  getExternalImeiCacheStats,
+  testExternalImeiConnection,
+} from '../../core/imei';
 
 interface ToggleDescriptor {
   key: string;
@@ -404,6 +409,7 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
     removeOption,
     resetDictionary,
     resetSection,
+    setLogic,
     resetAllSections,
     addCustomField,
     removeCustomField,
@@ -413,6 +419,8 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
   const [activeSectionKey, setActiveSectionKey] = useState<ModuleSectionKey>('repairs');
   const [drawerSection, setDrawerSection] = useState<ModuleSectionKey | null>(null);
   const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
+  const [imeiApiTesting, setImeiApiTesting] = useState(false);
+  const [imeiApiCacheCount, setImeiApiCacheCount] = useState(() => getExternalImeiCacheStats().count);
   const [activeDictBySection, setActiveDictBySection] = useState<Partial<Record<ModuleSectionKey, string>>>({
     repairs: 'services',
     stock: 'memories',
@@ -1252,6 +1260,125 @@ export function ModuleBuilderSettingsTab({ staff }: ModuleBuilderSettingsTabProp
         </Stack>
       </Paper>
     
+      {/* Внешний IMEI-API (прокси Nginx + кэш 90 дней) */}
+      <Paper p="md" radius="md" withBorder style={{ borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' }} data-testid="settings-external-imei-api-card">
+        <Stack gap="sm">
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Box>
+              <Text fw={700} size="sm">
+                Внешний IMEI-API (iFreeiCloud / Sickw / JSON-прокси)
+              </Text>
+              <Text size="xs" c="dimmed">
+                Запросы идут через серверный Nginx-прокси без хранения ключа API в браузере. Повторные проверки берутся из локального кэша (90 дней).
+              </Text>
+            </Box>
+            <Switch
+              label="Включить IMEI-API"
+              checked={config.stock.logic.externalImeiEnabled}
+              data-testid="settings-external-imei-enabled-switch"
+              onChange={(e) =>
+                setLogic('stock', { externalImeiEnabled: e.currentTarget.checked })
+              }
+            />
+          </Group>
+
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+            <SafeSelect
+              size="xs"
+              label="Режим работы"
+              value={config.stock.logic.externalImeiMode}
+              onChange={(val) =>
+                setLogic('stock', {
+                  externalImeiMode: val === 'auto_on_scan' ? 'auto_on_scan' : 'manual',
+                })
+              }
+              data={[
+                { value: 'manual', label: 'Вручную по кнопке «Проверить IMEI»' },
+                { value: 'auto_on_scan', label: 'Автоматически при каждом скане' },
+              ]}
+            />
+            <SafeSelect
+              size="xs"
+              label="Провайдер"
+              value={config.stock.logic.externalImeiProvider}
+              onChange={(val) =>
+                setLogic('stock', {
+                  externalImeiProvider:
+                    val === 'sickw' || val === 'custom' ? val : 'ifreeicloud',
+                })
+              }
+              data={[
+                { value: 'ifreeicloud', label: 'iFreeiCloud' },
+                { value: 'sickw', label: 'Sickw' },
+                { value: 'custom', label: 'Кастомный JSON-прокси' },
+              ]}
+            />
+            <TextInput
+              size="xs"
+              label="Endpoint Nginx-прокси"
+              placeholder="/ext/imei-check"
+              value={config.stock.logic.externalImeiEndpoint}
+              onChange={(e) =>
+                setLogic('stock', { externalImeiEndpoint: e.currentTarget.value })
+              }
+            />
+          </SimpleGrid>
+
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Button
+              type="button"
+              size="xs"
+              variant="light"
+              color="blue"
+              loading={imeiApiTesting}
+              data-testid="settings-test-imei-api-btn"
+              onClick={async () => {
+                setImeiApiTesting(true);
+                try {
+                  const res = await testExternalImeiConnection(
+                    config.stock.logic.externalImeiEndpoint,
+                    config.stock.logic.externalImeiProvider,
+                  );
+                  notifications.show({
+                    color: res.ok ? 'teal' : 'orange',
+                    title: res.ok ? 'Подключение к IMEI-API работает' : 'Ошибка подключения IMEI-API',
+                    message: res.message,
+                  });
+                } finally {
+                  setImeiApiTesting(false);
+                }
+              }}
+            >
+              Тест подключения IMEI-API
+            </Button>
+
+            <Group gap="xs" wrap="nowrap">
+              <Badge variant="light" color="blue" size="sm" className="tabular-nums" data-testid="settings-imei-cache-count">
+                Сохранено в кэше: {imeiApiCacheCount} IMEI
+              </Badge>
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                color="red"
+                data-testid="settings-clear-imei-cache-btn"
+                onClick={() => {
+                  clearExternalImeiCache();
+                  setImeiApiCacheCount(0);
+                  notifications.show({
+                    color: 'blue',
+                    title: 'Кэш очищен',
+                    message: 'Все кэшированные ответы внешнего IMEI-API удалены',
+                  });
+                }}
+              >
+                Очистить кэш
+              </Button>
+            </Group>
+          </Group>
+        </Stack>
+      </Paper>
+
       {drawerSection && (
         <SectionSettingsDrawer
           opened={drawerSection !== null}
