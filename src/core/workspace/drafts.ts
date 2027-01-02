@@ -7,7 +7,7 @@ import { transact } from './database';
 export const draftNames = ['cart', 'parked', 'receiving', 'inventory'] as const;
 type Name = typeof draftNames[number];
 type Values = Partial<Record<Name, unknown>>;
-const entry = z.object({ id: z.string(), value: z.unknown() });
+const entry = z.object({ id: z.string(), parent: z.string().optional(), value: z.unknown() });
 type Entry = z.infer<typeof entry>;
 type Book = Partial<Record<Name, Entry>>;
 
@@ -26,6 +26,7 @@ export class DraftBook {
   private records: Book = {};
   private readonly key: string;
   private durable = false;
+  private readonly conflicts = new Set<Name>();
   constructor(private readonly scope: string) {
     this.key = 'drafts:' + scope;
   }
@@ -37,16 +38,33 @@ export class DraftBook {
       warn('IndexedDB недоступна. Доступны только резервные копии этого браузера.');
     }
     for (const name of draftNames) {
-      const pending = journal(this.scope, name).read();
-      if (pending) this.records[name] = pending;
+      const slot = journal(this.scope, name);
+      const pending = slot.read();
+      if (!pending) continue;
+      if (!this.durable) { this.records[name] = pending; continue; }
+      try {
+        const saved = await transact<Book>(this.key, current => {
+          if (current && current[name]?.id === pending.id) return current;
+          if (current?.[name]?.id !== pending.parent) throw new Error('conflict');
+          return { ...current, [name]: pending };
+        });
+        if (saved) this.records = saved;
+        if (slot.read()?.id === pending.id) slot.clear();
+      } catch {
+        this.conflicts.add(name);
+        warn('Есть две версии черновика. Автоматическая замена остановлена. Сверьте открытые вкладки.');
+      }
     }
   }
   read<T>(name: Name): T | null {
     return (this.records[name]?.value as T | null | undefined) ?? null;
   }
   save(name: Name, value: unknown): boolean {
-    if (value == null && !this.records[name]?.value) return true;
-    const next = { id: generateUuid(), value };
+    if (this.conflicts.has(name)) return false;
+    const previous = this.records[name];
+    if (value == null && previous?.value == null) return true;
+    if (previous && JSON.stringify(previous.value) === JSON.stringify(value)) return true;
+    const next = { id: generateUuid(), parent: previous?.id, value };
     const slot = journal(this.scope, name);
     const staged = slot.write(next);
     if (!staged && !this.durable) {
@@ -55,11 +73,20 @@ export class DraftBook {
     }
     this.records[name] = next;
     if (this.durable) {
-      void transact<Book>(this.key, previous => ({ ...previous, [name]: next })).then(() => {
+      void transact<Book>(this.key, current => {
+        if (current && current[name]?.id === next.id) return current;
+        if (current?.[name]?.id !== next.parent) throw new Error('conflict');
+        return { ...current, [name]: next };
+      }).then(() => {
         if (slot.read()?.id === next.id) slot.clear();
-      }).catch(() => warn(staged
-        ? 'Черновик сохранён в резервном журнале браузера.'
-        : 'Не удалось сохранить черновик. Не закрывайте форму.'));
+      }).catch(error => {
+        if (error instanceof Error && error.message === 'conflict') {
+          this.conflicts.add(name);
+          warn('В другой вкладке изменился документ. Запись приостановлена, проверьте обе версии.');
+        } else warn(staged
+          ? 'Черновик сохранён в резервном журнале браузера.'
+          : 'Не удалось сохранить черновик. Не закрывайте форму.');
+      });
     }
     return true;
   }
@@ -69,14 +96,18 @@ export class DraftBook {
       warn('Для переключения чеков нужен доступ к IndexedDB. Текущий чек оставлен открытым.');
       return false;
     }
-    const before = this.records.parked?.id;
+    const before = { ...this.records };
     const additions: Book = {};
     for (const name of draftNames) {
       if (name in values) additions[name] = { id: generateUuid(), value: values[name] };
     }
     try {
       const saved = await transact<Book>(this.key, previous => {
-        if (previous?.parked?.id !== before) throw new Error('conflict');
+        for (const name of draftNames) {
+          if (name in additions && (this.conflicts.has(name) || previous?.[name]?.id !== before[name]?.id)) {
+            throw new Error('conflict');
+          }
+        }
         return { ...previous, ...additions };
       });
       if (!saved) return false;

@@ -34,7 +34,7 @@ export const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, ReadonlyArray<st
   repairs: changeRoots.repairPayment,
   repair_parts: changeRoots.repairStock,
   repair_services: changeRoots.repair,
-  preorders: ['preorders', 'posCatalog', 'clients', 'analytics-dashboard-raw'],
+  preorders: changeRoots.preorder,
   site_orders: ['siteOrders', 'wooAdminState', 'stock', 'stockList', 'posCatalog'],
   customers: changeRoots.customer,
   points: ['stores', 'settings'],

@@ -31,6 +31,7 @@ const receive = [...stock, ...history, 'stockDocs', 'currentShift', 'preorders',
 const repair = ['repairs', ...customer, 'warranty-lookup', 'analytics-dashboard-raw'];
 export const changeRoots = {
   shift, stock, customer, sale, refund: sale, receive, repair,
+  preorder: ['preorders', ...stock, ...shift, ...customer],
   repairStock: [...repair, ...stock, 'serviceParts'],
   repairPayment: [...repair, ...shift],
   replay: [...new Set([...sale, ...receive, ...repair, 'serviceParts'])],

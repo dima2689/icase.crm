@@ -71,6 +71,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
   const hasConflicts = outbox.conflictCount > 0;
   const hasPausedAuth = outbox.isPausedAuth || outbox.pausedAuthCount > 0;
   const hasPending = outbox.pendingCount > 0;
+  const hasFailed = outbox.items.some(item => item.status === 'failed');
   const hasAttention = hasConflicts || hasPausedAuth || hasPending;
 
   const handleRefreshStockAndDismiss = async (conflictId?: string) => {
@@ -131,7 +132,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             {isMobile ? `Пауза (${outbox.unsentTotalCount})` : `Очередь на паузе (${outbox.unsentTotalCount})`}
           </Badge>
         </Tooltip>
-      ) : hasPending ? (
+      ) : hasPending || hasFailed ? (
         <Tooltip label="Есть сохранённые офлайн-операции в очереди отправки">
           <Badge
             color="blue"
@@ -143,7 +144,7 @@ export function OfflineSyncBadge({ staff, currentStore }: OfflineSyncBadgeProps)
             onClick={() => setDetailsOpened(true)}
             data-testid="offline-sync-pending-badge"
           >
-            {isMobile ? `${outbox.pendingCount}` : `В очереди: ${outbox.pendingCount}`}
+            {isMobile ? outbox.unsentTotalCount : `В очереди: ${outbox.unsentTotalCount}`}
           </Badge>
         </Tooltip>
       ) : (

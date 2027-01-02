@@ -249,7 +249,7 @@ async function savePending(session: number): Promise<void> {
         if (!queuedBase.has(name)) queuedBase.set(name, ui[name]);
         const before = queuedBase.get(name);
         const local = name === 'services_meta' ? { ...asObject(before), ...asObject(patch[name]) } : patch[name];
-        changes[name] = mergeConfigValue(before, local, ui[name]);
+        changes[name] = sanitizeCloudSlotPayload(name, mergeConfigValue(before, local, ui[name]));
       }
       // Одна условная запись. В URL нет JSON с данными магазина.
       const revision = generateUuid();

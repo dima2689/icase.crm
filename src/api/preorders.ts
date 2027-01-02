@@ -1,4 +1,4 @@
-import { queryKeys } from '../core/workspace/queryKeys';
+import { invalidateChange, queryKeys } from '../core/workspace/queryKeys';
 import { normalizeSerialComparisonKey } from '../services/posSerialPromptConfig';
 import { normalizeApiPreorder } from '../core/api';
 import {
@@ -1199,15 +1199,7 @@ export function usePreorderCustomerSearch(query: string, enabled = true) {
 }
 
 function invalidatePreorderRelatedQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  void queryClient.invalidateQueries({ queryKey: ['preorders'] });
-  void queryClient.invalidateQueries({ queryKey: ['posCatalog'] });
-  void queryClient.invalidateQueries({ queryKey: ['stock'] });
-  void queryClient.invalidateQueries({ queryKey: ['stockList'] });
-  void queryClient.invalidateQueries({ queryKey: ['shift'] });
-  void queryClient.invalidateQueries({ queryKey: ['shifts'] });
-  void queryClient.invalidateQueries({ queryKey: ['currentShift'] });
-  void queryClient.invalidateQueries({ queryKey: ['clients'] });
-  void queryClient.invalidateQueries({ queryKey: ['analytics-dashboard-raw'] });
+  invalidateChange(queryClient, 'preorder');
 }
 
 export function useCreatePreorder(cashWhId?: string | null) {

@@ -22,6 +22,10 @@ test('Предзаказ сохраняет аванс при парковке, 
   await page.reload();
   await expect(parked).toHaveCount(1);
   await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+  const serial = page.getByRole('dialog', { name: /Указать IMEI или серийный номер/i });
+  await expect(serial).toBeVisible();
+  await serial.getByRole('button', { name: 'Пропустить' }).click();
+  await expect(serial).toBeHidden();
   await expect(page.getByRole('button', { name: 'Отложить чек' })).toBeEnabled();
   await parked.first().click();
   await expect(heading).toBeVisible();
@@ -52,4 +56,35 @@ test('Ссылка на вкладку зарплаты не открывает 
   await gotoCrmRoute(page, '?analyticsTab=payroll#analytics');
   await expect(page.getByTestId('pos-catalog-top-toolbar')).toBeVisible();
   await expect(page.getByRole('tab', { name: /Зарплата и KPI/ })).toHaveCount(0);
+});
+
+test('Потеря сети после отправки не означает продажу. Очередь переживает перезагрузку', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ctrl = await setupMockCrm(page, { role: 'owner' });
+  const ids: string[] = [];
+  let offline = true;
+  await page.route('**/rest/v1/rpc/create_pos_sale_once*', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.fallback();
+    ids.push(req.postDataJSON().p_request);
+    if (offline) return route.abort('failed');
+    return route.fallback();
+  });
+  await gotoCrmRoute(page, '/pos');
+  await page.locator('main').getByText('Адаптер питания Apple 20W USB-C').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Пропустить' }).click();
+  await page.getByRole('button', { name: /Пробить чек/i }).click();
+  await expect(page.getByTestId('offline-sync-pending-badge')).toBeVisible();
+  await expect(page.getByText(/Чек №.*проведён/i)).toHaveCount(0);
+  expect(ids.length).toBeGreaterThan(0);
+  expect(ids[0]).toBeTruthy();
+  const salesBefore = ctrl.db.sales.length;
+  offline = false;
+  await page.reload();
+  await expect(page.getByTestId('pos-catalog-top-toolbar')).toBeVisible();
+  await expect.poll(() => ctrl.db.sales.length).toBe(salesBefore + 1);
+  expect(ids.length).toBeGreaterThan(1);
+  expect(new Set(ids).size).toBe(1);
+  await expect(page.getByTestId('offline-sync-pending-badge')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Отложить чек' })).toBeDisabled();
 });

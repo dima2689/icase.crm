@@ -607,23 +607,50 @@ export interface FlushOutboxResult {
  * - `401` / `403`: НЕ помечает запись `failed` и НЕ удаляет — ставит очередь на паузу (`paused_auth`);
  * - `409` / `400`: переводит запись в `conflict`, сохраняет ответ сервера и отображает предупреждение.
  */
+// IndexedDB сериализует захват при отсутствии Web Locks. После закрытия вкладки
+// блокировка истекает, повторный запрос сохраняет исходный p_request.
+async function withSenderLock(
+  owner: OutboxWorkspace, send: (owns: () => boolean) => Promise<FlushOutboxResult>,
+): Promise<FlushOutboxResult> {
+  if (navigator.locks?.request) {
+    return navigator.locks.request(queueKey(owner), () => send(() => workspace === owner));
+  }
+  type Lease = { sender: string; until: number };
+  const id = generateUuid();
+  const key = 'sender:' + owner.key;
+  const claim = () => transact<Lease>(key, previous =>
+    previous && previous.sender !== id && previous.until > Date.now()
+      ? previous : { sender: id, until: Date.now() + 60000 });
+  const held = await claim();
+  if (held?.sender !== id) return quietResult();
+  let until = held.until;
+  const owns = () => workspace === owner && until > Date.now();
+  const timer = setInterval(() => {
+    if (!owns()) return;
+    void claim().then(next => { until = next?.sender === id ? next.until : 0; })
+      .catch(() => { until = 0; });
+  }, 15000);
+  try {
+    return await send(owns);
+  } finally {
+    clearInterval(timer);
+    await transact<Lease>(key, current =>
+      current && current.sender !== id ? current : { sender: '', until: 0 });
+  }
+}
+
 export async function flushOutbox(options?: FlushOutboxOptions): Promise<FlushOutboxResult> {
   const owner = workspace;
   if (owner === undefined) return sendBatch(options, owner);
   if (!owner?.confirmed || isFlushing || !navigator.onLine) return quietResult();
-  if (!navigator.locks?.request) {
-    notifications.show({ id: 'outbox-lock', color: 'orange', title: 'Очередь сохранена',
-      message: 'Для безопасной отправки откройте CRM в браузере с поддержкой Web Locks через HTTPS.' });
-    return quietResult();
-  }
   try {
-    return await navigator.locks.request(queueKey(owner), async () => {
+    return await withSenderLock(owner, async owns => {
       if (workspace !== owner) return quietResult();
       await refreshOutbox(owner);
       if (workspace !== owner) return quietResult();
       const session = await supabase.auth.getSession();
       if (workspace !== owner || session.data.session?.user.id !== owner.employeeId) return quietResult();
-      return sendBatch(options, owner);
+      return sendBatch(options, owner, owns);
     });
   } catch {
     storageWarning();
@@ -633,13 +660,21 @@ export async function flushOutbox(options?: FlushOutboxOptions): Promise<FlushOu
 
 async function sendBatch(
   options: FlushOutboxOptions | undefined, owner: OutboxWorkspace | undefined,
+  owns: () => boolean = () => workspace === owner,
 ): Promise<FlushOutboxResult> {
   // Удаляем или заменяем только обработанную запись, не затирая поступления из других вкладок.
   const commit = async (targetId: string) => {
     if (!owner) { persistOutboxToStorage(); return; }
+    if (!owns()) return;
     const updated = outboxItems.find(item => item.id === targetId);
     await changeQueue(owner, rows => updated
-      ? rows.map(item => item.id === targetId ? updated : item)
+      ? rows.map(item => {
+          if (item.id === targetId) return updated;
+          if (updated.status === 'paused_auth' && item.status === 'pending') {
+            return { ...item, status: 'paused_auth' as const };
+          }
+          return item;
+        })
       : rows.filter(item => item.id !== targetId));
   };
   ensureLoadedFromStorage();
@@ -652,6 +687,7 @@ async function sendBatch(
     };
   }
 
+  if (owner && isPausedAuth) return quietResult();
   const actionableIds = outboxItems
     .filter((it) => it.status === 'pending' || (!isPausedAuth && it.status === 'paused_auth'))
     .map((it) => it.id);
@@ -674,11 +710,11 @@ async function sendBatch(
 
   try {
     for (const targetId of actionableIds) {
-      if (workspace !== owner) break;
+      if (!owns()) break;
       const idx = outboxItems.findIndex((it) => it.id === targetId);
       if (idx < 0) continue;
       const current = outboxItems[idx];
-      if (owner && !matchesOutboxWorkspace((current.payload.args ?? {}) as Record<string, unknown>, owner)) {
+      if (owner && (current.payload.args == null || !matchesOutboxWorkspace((current.payload.args ?? {}) as Record<string, unknown>, owner))) {
         outboxItems[idx] = { ...current, status: 'conflict', serverError: 'Точка или смена изменилась. Сверьте операцию.' };
         newConflictsCount++;
         await commit(targetId);
@@ -708,25 +744,28 @@ async function sendBatch(
       };
       emitOutboxChange();
 
+      let acknowledged = false;
       try {
         const result = await withScopedIdempotencyKey(
           outboxItems[idx].idempotencyKey,
           () => {
-            if (workspace !== owner) throw new Error('Сеанс изменился');
+            if (!owns()) throw new Error('Сеанс изменился');
             return executor(current);
           },
         );
-        if (workspace !== owner) break;
+        if (!owns()) break;
         markOperationCompleted(current.idempotencyKey, {
           kind: current.kind,
           result,
         });
+        acknowledged = true;
         outboxItems = outboxItems.filter((it) => it.id !== targetId);
         sentCount += 1;
         await commit(targetId);
         emitOutboxChange();
       } catch (err) {
-        if (workspace !== owner) break;
+        if (!owns()) break;
+        if (acknowledged) throw err;
         const classified = classifyOutboxServerError(err);
         const now = new Date().toISOString();
 

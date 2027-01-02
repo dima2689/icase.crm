@@ -2,7 +2,7 @@ import { employeeScope, allowedPoint } from './core/workspace/identity';
 import { invalidateChange, getQueryScope } from './core/workspace/queryKeys';
 import { switchOfflineSession, hydrateOfflineQueryCache } from './utils/offlineCache';
 import { bindOutbox, getOutboxSnapshot } from './services/offlineOutbox';
-import { resetCloudConfigSession } from './services/cloudConfigSync';
+import { flushPendingCloudUiSettings, resetCloudConfigSession } from './services/cloudConfigSync';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { syncServicesCatalogFromSupabase } from './services/servicesCatalog';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -376,8 +376,13 @@ export function App() {
     const onFocus = () => {
       void syncServicesCatalogFromSupabase();
     };
+    const retrySettings = () => { void flushPendingCloudUiSettings(); };
+    window.addEventListener('online', retrySettings);
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('online', retrySettings);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [staff]);
 
   // Глобальный хоткей F9 — открывает/закрывает Гарантийный чекер с любого экрана (в т.ч. из полей ввода)
@@ -486,8 +491,8 @@ export function App() {
     [applyGuardedRoute],
   );
 
-  const endSession = useCallback(() => {
-    ++sessionAttempt.current;
+  const endSession = useCallback((invalidate = true) => {
+    if (invalidate) ++sessionAttempt.current;
     bindOutbox(null);
     resetCloudConfigSession();
     switchOfflineSession(queryClient, '');
@@ -532,8 +537,7 @@ export function App() {
       const scope = employeeScope(ctx.staff);
       if (scope !== getQueryScope()) {
         if (getQueryScope()) {
-          endSession();
-          sessionAttempt.current = attempt;
+          endSession(false);
           setBootstrapping(true);
         }
         switchOfflineSession(queryClient, scope);
